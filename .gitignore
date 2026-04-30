@@ -1,0 +1,9 @@
+/public/uploads/
+/pyxaextended.online/
+/stage.pyxaextended.online/
+/vendor
+.env
+node_modules
+.DS_Store
+.idea
+*.log

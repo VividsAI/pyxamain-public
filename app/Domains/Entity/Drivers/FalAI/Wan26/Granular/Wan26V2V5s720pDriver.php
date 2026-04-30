@@ -1,0 +1,14 @@
+<?php
+
+namespace App\Domains\Entity\Drivers\FalAI\Wan26\Granular;
+
+use App\Domains\Entity\Drivers\FalAI\Wan26\Wan26V2VDriver;
+use App\Domains\Entity\Enums\EntityEnum;
+
+class Wan26V2V5s720pDriver extends Wan26V2VDriver
+{
+    public function enum(): EntityEnum
+    {
+        return EntityEnum::WAN_2_6_V2V_5S_720P;
+    }
+}

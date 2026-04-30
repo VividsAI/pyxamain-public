@@ -1,0 +1,14 @@
+<?php
+
+namespace App\Domains\Entity\Drivers\FalAI\Sora2;
+
+use App\Domains\Entity\Enums\EntityEnum;
+
+class Sora2TTV4s720pDriver extends Sora2TTVDriver
+{
+    public function enum(): EntityEnum
+    {
+        return EntityEnum::FAL_SORA2_TTV_720_4S;
+    }
+}
+
