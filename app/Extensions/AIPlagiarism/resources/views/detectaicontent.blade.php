@@ -55,9 +55,10 @@
 					@endif
 
                     <div
-                        class="tinymce hidden h-[600px] overflow-y-scroll rounded-xl border"
+                        class="tinymce hidden h-[600px] overflow-y-scroll rounded-xl border p-4 focus:outline-none"
                         id="content_result"
                         name="content_result"
+                        data-placeholder="{{ __('Content Here...') }}"
                     ></div>
 
 					@if($app_is_demo)
@@ -246,7 +247,10 @@
         $contextMenu.hide();
         $("#content_scan").on('input', function(e) {
             $("#content_length").text($(this).val().length + "/5000");
-        })
+        });
+        $("#content_result").on('input', function(e) {
+            $("#content_length").text(($(this).text() || '').length + "/5000");
+        });
         $("body").on("contextmenu", ".sentence", function(e) {
             selectedSentence = $(this);
             $contextMenu.css({
@@ -288,18 +292,31 @@
         });
     </script>
     <script>
+        function getScanInputText() {
+            var $result = $("#content_result");
+            if ($result.length && !$result.hasClass('hidden') && $result.is(':visible')) {
+                return ($result.text() || '').trim();
+            }
+            return ($("#content_scan").val() || '').trim();
+        }
+
         function sendScanRequest(ev) {
             "use strict";
             ev?.preventDefault();
 
-            if ($("#content_scan").val().length < 80) {
+            var scanText = getScanInputText();
+
+            if (scanText.length < 80) {
                 toastr.warning('The length of content should be bigger than 80 characters.');
                 return false;
             }
 
+            // Keep the hidden textarea in sync so subsequent flows still work.
+            $("#content_scan").val(scanText);
+
             var formData = new FormData();
 
-            formData.append('text', $("#content_scan").val());
+            formData.append('text', scanText);
 
             Alpine.store('appLoadingIndicator').show();
             $('#scan_btn').prop('disabled', true);
@@ -332,7 +349,7 @@
                     $(".total_percent span").text((0 + Number(percent1) + Number(percent2)));
                     let nodes = data.data.chunks;
 
-                    let content = $("#content_scan").val();
+                    let content = scanText;
 
                     let reContent = "";
 
@@ -365,7 +382,9 @@
                     console.log(reContent);
                     $("#content_result").removeClass('hidden');
                     $("#content_result").html(reContent);
+                    $("#content_result").attr('contenteditable', 'true');
                     $("#content_scan").hide();
+                    $("#content_length").text(scanText.length + "/5000");
                     var $contextMenu = $("#contextMenu");
                     $("body").on("contextmenu", ".sentence", function(e) {
                         $contextMenu.css({
@@ -381,7 +400,7 @@
 
                     var formData_ = new FormData();
 
-                    formData_.append('input', $("#content_scan").val());
+                    formData_.append('input', scanText);
                     formData_.append('percent', Number(percent1) + Number(percent2));
                     formData_.append('text', reContent);
 

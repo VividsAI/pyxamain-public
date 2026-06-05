@@ -9,11 +9,13 @@ use App\Extensions\AiChatProImageChat\System\Services\AIChatImageService;
 use App\Extensions\AIImagePro\System\Http\Requests\GenerateAIImageRequest;
 use App\Extensions\AIImagePro\System\Http\Requests\GenerateRealtimeImageRequest;
 use App\Extensions\AIImagePro\System\Models\AiImageProModel;
+use App\Helpers\Classes\RemoteImageDownloader;
 use App\Extensions\AIImagePro\System\Services\AIImageProService;
 use App\Extensions\AIImagePro\System\Services\RealtimeGenerationService;
 use App\Helpers\Classes\Helper;
 use App\Helpers\Classes\MarketplaceHelper;
 use App\Http\Controllers\Controller;
+use App\Services\Ai\AIImageClient;
 use App\Models\Faq;
 use App\Models\FrontendGenerators;
 use App\Models\OpenaiGeneratorChatCategory;
@@ -27,7 +29,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -37,6 +38,8 @@ use JsonException;
 
 class AIImageProController extends Controller
 {
+    private const STATS_PANEL_RECENT_LIMIT = 5;
+
     /**
      * Display the main AI Image Pro page.
      */
@@ -158,14 +161,12 @@ class AIImageProController extends Controller
         if ($request->hasFile('image_reference')) {
             $files = $request->file('image_reference');
 
-            // Check if it's (multiple files) or single file
             if (is_array($files)) {
-                // Multiple files - process each one
-                $validated['image_reference'] = array_map(static function ($file) use ($isFullUrl) {
-                    return getSelectedOrUploadedFile($file, $isFullUrl);
-                }, $files);
+                $validated['image_reference'] = array_values(array_filter(array_map(
+                    static fn ($file) => $file ? getSelectedOrUploadedFile($file, $isFullUrl) : null,
+                    $files
+                )));
             } else {
-                // Single file - process it directly
                 $validated['image_reference'] = getSelectedOrUploadedFile($files, $isFullUrl);
             }
         }
@@ -201,100 +202,119 @@ class AIImageProController extends Controller
         $userImageCredits = auth()->check() ? (int) (auth()->user()?->image_credits ?? 0) : 0;
 
         if (auth()->check()) {
-            $userId = auth()->id();
-            $query = AiImageProModel::with('user')->where('user_id', $userId);
+            $baseQuery = AiImageProModel::query()->where('user_id', auth()->id());
         } else {
             $userIp = $request->header('cf-connecting-ip') ?? $request->ip();
-            $query = AiImageProModel::with('user')->where('guest_ip', $userIp);
+            $baseQuery = AiImageProModel::query()->where('guest_ip', $userIp);
         }
 
-        // Get in-progress images
-        $inProgressImages = (clone $query)
-            ->whereIn('status', [
-                AiImageStatusEnum::PENDING->value,
-                AiImageStatusEnum::PROCESSING->value,
-            ])
-            ->orderBy('created_at', 'desc')
-            ->get();
+        $pending = AiImageStatusEnum::PENDING->value;
+        $processing = AiImageStatusEnum::PROCESSING->value;
+        $completed = AiImageStatusEnum::COMPLETED->value;
+        $failed = AiImageStatusEnum::FAILED->value;
 
-        // Failed images (most recent first)
-        $failedTotalCount = (clone $query)
-            ->where('status', AiImageStatusEnum::FAILED->value)
-            ->count();
-        $failedImages = (clone $query)
-            ->where('status', AiImageStatusEnum::FAILED->value)
-            ->orderBy('completed_at', 'desc')
-            ->take(20)
-            ->get();
+        $statusCounts = (clone $baseQuery)
+            ->selectRaw(
+                'SUM(CASE WHEN status IN (?, ?) THEN 1 ELSE 0 END) as in_progress_count,
+                SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as completed_count,
+                SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as failed_count',
+                [$pending, $processing, $completed, $failed]
+            )
+            ->first();
 
-        // Get total count of completed images for pagination info
-        $completedTotalCount = (clone $query)
-            ->where('status', AiImageStatusEnum::COMPLETED->value)
-            ->count();
+        $panelColumns = [
+            'id',
+            'prompt',
+            'status',
+            'error_message',
+            'metadata',
+            'generated_images',
+            'completed_at',
+            'created_at',
+        ];
 
-        // Get first page of completed images (20 items)
-        $completedImages = (clone $query)
-            ->where('status', AiImageStatusEnum::COMPLETED->value)
-            ->orderBy('completed_at', 'desc')
-            ->take(20)
-            ->get();
+        $inProgressImages = (clone $baseQuery)
+            ->whereIn('status', [$pending, $processing])
+            ->orderByDesc('created_at')
+            ->get(['id', 'prompt', 'status', 'created_at']);
 
-        $userId = auth()->check() ? auth()->id() : null;
-        $guestIp = $userId ? null : ($request->header('cf-connecting-ip') ?? $request->ip());
+        $recentLimit = self::STATS_PANEL_RECENT_LIMIT;
 
-        $formattedInProgressImages = $inProgressImages->map(function ($image) use ($userId, $guestIp) {
-            return $this->formatImageData($image, $userId, $guestIp);
-        })->toArray();
+        $failedImages = (clone $baseQuery)
+            ->where('status', $failed)
+            ->orderByDesc('completed_at')
+            ->orderByDesc('created_at')
+            ->limit($recentLimit)
+            ->get($panelColumns);
 
-        $formattedFailedImages = $failedImages->map(function ($image) use ($userId, $guestIp) {
-            return $this->formatImageData($image, $userId, $guestIp);
-        })->toArray();
-
-        $formattedCompletedImages = $completedImages->map(function ($image) use ($userId, $guestIp) {
-            return $this->formatImageData($image, $userId, $guestIp);
-        })->toArray();
+        $completedImages = (clone $baseQuery)
+            ->where('status', $completed)
+            ->whereNotNull('generated_images')
+            ->orderByDesc('completed_at')
+            ->limit($recentLimit)
+            ->get($panelColumns);
 
         return [
             'user_image_credits'  => $userImageCredits,
-            'in_progress_count'  => $inProgressImages->count(),
-            'in_progress_images' => $formattedInProgressImages,
-            'failed_images'      => $formattedFailedImages,
-            'failed_count'       => $failedTotalCount,
-            'completed_images'   => $formattedCompletedImages,
-            'completed_count'    => $completedTotalCount,
+            'in_progress_count'   => (int) ($statusCounts->in_progress_count ?? 0),
+            'in_progress_images'  => $inProgressImages
+                ->map(fn (AiImageProModel $image) => $this->formatStatsPanelInProgressImage($image))
+                ->values()
+                ->all(),
+            'failed_images'       => $failedImages
+                ->map(fn (AiImageProModel $image) => $this->formatStatsPanelImage($image))
+                ->values()
+                ->all(),
+            'failed_count'        => (int) ($statusCounts->failed_count ?? 0),
+            'completed_images'    => $completedImages
+                ->map(fn (AiImageProModel $image) => $this->formatStatsPanelImage($image))
+                ->values()
+                ->all(),
+            'completed_count'     => (int) ($statusCounts->completed_count ?? 0),
+            'recent_limit'        => $recentLimit,
+        ];
+    }
+
+    /**
+     * Lightweight payload for the generations sidebar (in-progress rows).
+     */
+    protected function formatStatsPanelInProgressImage(AiImageProModel $image): array
+    {
+        return [
+            'id'     => $image->id,
+            'prompt' => $image->prompt,
+            'status' => (string) ($image->status?->value ?? $image->status),
+        ];
+    }
+
+    /**
+     * Lightweight payload for the generations sidebar (recent completed / failed rows).
+     */
+    protected function formatStatsPanelImage(AiImageProModel $image): array
+    {
+        $generatedImages = $image->generated_images ?? [];
+        $firstImage = $generatedImages[0] ?? null;
+        $thumbnail = $firstImage
+            ? $this->getThumbnailUrl($firstImage, 48, 48, 70)
+            : null;
+
+        return [
+            'id'               => $image->id,
+            'prompt'           => $image->prompt,
+            'status'           => (string) ($image->status?->value ?? $image->status),
+            'error_message'    => $image->error_message ?? ($image->metadata['error'] ?? null),
+            'metadata'         => [
+                'error' => $image->metadata['error'] ?? null,
+            ],
+            'generated_images' => $generatedImages,
+            'thumbnail'        => $thumbnail,
+            'url'              => $firstImage,
         ];
     }
 
     private function resolveImagePayload(string $imageUrl, string $fallbackMimeType = ''): ?array
     {
-        if (str_starts_with($imageUrl, 'data:image')) {
-            if (! preg_match('/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/', $imageUrl, $matches)) {
-                return null;
-            }
-            $binary = base64_decode(str_replace(' ', '+', $matches[2]), true);
-            if ($binary === false) {
-                return null;
-            }
-
-            return ['binary' => $binary, 'mime' => $matches[1]];
-        }
-
-        $response = Http::timeout(120)->get($imageUrl);
-        if (! $response->successful()) {
-            return null;
-        }
-
-        $mimeType = $response->header('Content-Type');
-        if (is_string($mimeType)) {
-            $mimeType = trim(strtok($mimeType, ';'));
-        } else {
-            $mimeType = '';
-        }
-
-        return [
-            'binary' => $response->body(),
-            'mime'   => $mimeType ?: $fallbackMimeType,
-        ];
+        return RemoteImageDownloader::fetch($imageUrl, $fallbackMimeType);
     }
 
     /**
@@ -1125,11 +1145,34 @@ class AIImageProController extends Controller
         // Process file uploads
         $processedData = $this->processToolInputs($validated, $tool['data']['inputs']);
 
-        // Determine which model/engine to use based on tool type
-        $modelConfig = $this->getModelForTool(! empty($processedData));
+        // Use edit model only when the tool actually uploaded image file inputs
+        $modelConfig = $this->getModelForTool($this->hasToolImageInputs($processedData));
 
-        $driver = auth()->check() ? Entity::driver(EntityEnum::fromSlug($modelConfig['model']))->inputImageCount(1)->calculateCredit() : null;
-        if ($driver && ! $driver->hasCreditBalanceForInput()) {
+        $modelEntity = EntityEnum::fromSlug($modelConfig['model']) ?? EntityEnum::NANO_BANANA;
+        $driver = auth()->check() ? Entity::driver($modelEntity)->forUser(auth()->user()) : null;
+        $deductedAmount = 0;
+        $calculatedCostForRecord = 0;
+        $isUnlimited = false;
+        if (auth()->check() && $driver) {
+            $isUnlimited = $driver->isUnlimitedCredit();
+            $creditData = $driver->getCredit();
+            $costPerImage = (int) ($creditData['credit'] ?? 0);
+            $calculatedCostForRecord = $costPerImage;
+
+            if (! $isUnlimited) {
+                $deductedAmount = $calculatedCostForRecord;
+                if ((int) auth()->user()->image_credits < $deductedAmount) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => __('You do not have enough image credits for the selected model.'),
+                    ], 403);
+                }
+
+                auth()->user()->decrement('image_credits', $deductedAmount);
+            }
+        }
+
+        if (auth()->check() && $driver && ! $isUnlimited && $deductedAmount <= 0) {
             return response()->json([
                 'success' => false,
                 'message' => __('You have no credits left. Please consider upgrading your plan.'),
@@ -1141,14 +1184,16 @@ class AIImageProController extends Controller
 
         // Create the generation payload
         $payload = [
-            'model'        => $modelConfig['model'],
-            'engine'       => $modelConfig['engine'],
-            'slug'         => $modelConfig['slug'],
-            'tool_name'    => $toolName,
-            'tool_id'      => $toolId,
-            'prompt'       => $this->buildPromptFromToolInputs($toolName, $processedData),
-            'aspect_ratio' => $aspectRatio,
-            'image_count'  => 1,
+            'model'         => $modelConfig['model'],
+            'engine'        => $modelConfig['engine'],
+            'slug'          => $modelConfig['slug'],
+            'tool_name'     => $toolName,
+            'tool_id'       => $toolId,
+            'prompt'        => $this->buildPromptFromToolInputs($toolName, $processedData),
+            'aspect_ratio'  => $aspectRatio,
+            'image_count'   => 1,
+            '_credit_total' => $calculatedCostForRecord,
+            '_is_unlimited' => $isUnlimited,
         ];
 
         // Add tool-specific parameters based on tool type
@@ -1161,7 +1206,12 @@ class AIImageProController extends Controller
             $payload['image_reference'] = $processedData['user_photo'];
         }
         if (isset($processedData['reference_image'])) {
-            $payload['style_reference'] = $processedData['reference_image'];
+            $payload['image_reference'] = isset($payload['image_reference'])
+                ? array_merge(
+                    is_array($payload['image_reference']) ? $payload['image_reference'] : [$payload['image_reference']],
+                    is_array($processedData['reference_image']) ? $processedData['reference_image'] : [$processedData['reference_image']]
+                )
+                : $processedData['reference_image'];
         }
 
         try {
@@ -1354,6 +1404,20 @@ class AIImageProController extends Controller
     }
 
     /**
+     * Whether the tool submission includes uploaded image file inputs.
+     */
+    protected function hasToolImageInputs(array $processedData): bool
+    {
+        foreach (['product_image', 'model_image', 'user_photo', 'reference_image'] as $key) {
+            if (! empty($processedData[$key])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Get the appropriate model configuration for a tool.
      */
     protected function getModelForTool(bool $hasImage): array
@@ -1369,7 +1433,7 @@ class AIImageProController extends Controller
 
         return [
             'model'  => $model->value,
-            'engine' => $model->engine()->slug(),
+            'engine' => AIImageClient::usesLegacyKieBackend($model) ? 'kie' : $model->engine()->slug(),
             'slug'   => $model->slug(),
         ];
     }

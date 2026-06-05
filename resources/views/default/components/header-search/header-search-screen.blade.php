@@ -1,5 +1,10 @@
 @php
     $style = $attributes->get('style') ?? setting('default_search', 'compact');
+    $headerSearchInputClass = @twMerge(
+        'header-search-input border-none bg-heading-foreground/5 transition-colors placeholder-shown:text-ellipsis',
+        $showIcon ? 'ps-10' : '',
+        $attributes->get('class:input'),
+    );
 @endphp
 
 <form
@@ -36,7 +41,7 @@
         @endif
 
         <x-forms.input
-            :class="@twMerge('header-search-input border-none bg-heading-foreground/5 transition-colors placeholder-shown:text-ellipsis', $attributes->get('class:input'))"
+            :class="$headerSearchInputClass"
             :container-class="@twMerge('peer', $attributes->get('class:input-container'))"
             type="text"
             @click.prevent="toggleModal(true)"

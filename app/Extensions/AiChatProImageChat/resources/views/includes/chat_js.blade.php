@@ -46,6 +46,154 @@
         });
     @endif
 
+    // Keep chat image payload aligned with AI Image Pro submit behavior.
+    function resolveConcreteImageModel(selectedModel, formData) {
+        if (selectedModel === 'nano-banana-pro') {
+            const resolution = (formData.get('resolution') || '1K').toString().trim().toLowerCase();
+            const normalized = ['1k', '2k', '4k'].includes(resolution) ? resolution : '1k';
+            return `nano-banana-pro/${normalized}`;
+        }
+        if (selectedModel === 'nano-banana-2') {
+            const resolution = (formData.get('resolution') || '1K').toString().trim().toLowerCase();
+            const normalized = ['1k', '2k', '4k'].includes(resolution) ? resolution : '1k';
+            return `nano-banana-2/${normalized}`;
+        }
+        if (selectedModel === 'gpt-image') {
+            const quality = (formData.get('quality') || 'medium').toString().trim().toLowerCase();
+            return `gpt-image-1.5/${quality === 'high' ? 'high' : 'medium'}`;
+        }
+        if (selectedModel === 'gpt-image-t2i') {
+            const quality = (formData.get('quality') || 'medium').toString().trim().toLowerCase();
+            return `gpt-image-1.5-text-to-image/${quality === 'high' ? 'high' : 'medium'}`;
+        }
+        if (selectedModel === 'ideogram-v3') {
+            const speed = (formData.get('rendering_speed') || 'BALANCED').toString().trim().toUpperCase();
+            const normalized = ['TURBO', 'BALANCED', 'QUALITY'].includes(speed) ? speed : 'BALANCED';
+            return `ideogram/v3-text-to-image/${normalized}`;
+        }
+        if (selectedModel === 'ideogram-character') {
+            const speed = (formData.get('rendering_speed') || 'balanced').toString().trim().toLowerCase();
+            const normalizedSpeed = ['turbo', 'balanced', 'quality'].includes(speed) ? speed : 'balanced';
+            const numImages = (formData.get('num_images') || '1').toString().trim();
+            const normalizedNum = ['1', '2', '3', '4'].includes(numImages) ? numImages : '1';
+            return `ideogram/character/${normalizedSpeed}/${normalizedNum}`;
+        }
+        if (selectedModel === 'imagen-4-fast') {
+            const numImages = (formData.get('num_images') || '1').toString().trim();
+            const normalizedNum = ['1', '2', '3', '4'].includes(numImages) ? numImages : '1';
+            return `google/imagen4-fast/${normalizedNum}`;
+        }
+        return selectedModel;
+    }
+
+    function formDataHasImageReferenceUpload(formData) {
+        const refs = formData.getAll('image_reference[]').concat(formData.getAll('image_reference'));
+
+        return refs.some(item => item instanceof File && item.type?.startsWith('image/'));
+    }
+
+    function findLatestGeneratedImageInConversation() {
+        const images = document.querySelectorAll('.lqd-chat-ai-bubble .chat-content img');
+        if (!images.length) {
+            return null;
+        }
+
+        for (let i = images.length - 1; i >= 0; i--) {
+            const src = images[i]?.currentSrc || images[i]?.src;
+            if (!src || src.startsWith('blob:') || src.startsWith('data:')) {
+                continue;
+            }
+
+            return src;
+        }
+
+        return null;
+    }
+
+    function getLatestGeneratedImageUrl() {
+        return findLatestGeneratedImageInConversation()
+            || Alpine.store('chatsV2')?.lastGeneratedImageUrl
+            || null;
+    }
+
+    function attachLatestGeneratedImageReference(formData) {
+        if (formDataHasImageReferenceUpload(formData)) {
+            return;
+        }
+
+        const reimagineUrl = (formData.get('reimagine_image_url') || '').toString().trim();
+        if (reimagineUrl) {
+            return;
+        }
+
+        const latestUrl = getLatestGeneratedImageUrl();
+        if (!latestUrl) {
+            return;
+        }
+
+        formData.append('image_reference', latestUrl);
+    }
+
+    function normalizeChatImageFormData(form, formData) {
+        const chatsV2Store = Alpine.store('chatsV2');
+        const currentModel = chatsV2Store?.currentModel || null;
+        const selectedModel = chatsV2Store?.selectedModel || formData.get('model') || '';
+        const formComponentEl = form.querySelector('[x-data*="aiImageProChatGeneratorForm"]');
+        const formComponentData = formComponentEl ? Alpine.$data(formComponentEl) : null;
+        const formValues = formComponentData?.formValues || {};
+
+        // Ensure each current model input has a deterministic value (default if empty).
+        (currentModel?.inputs || []).forEach((input) => {
+            if (!input?.name || input.type === 'image' || input.type === 'file') return;
+
+            const currentValue = formData.get(input.name);
+            const currentValueIsEmptyString = typeof currentValue === 'string' && currentValue.trim() === '';
+            const fallbackValue =
+                formValues[input.name] !== undefined && formValues[input.name] !== null && formValues[input.name] !== ''
+                    ? formValues[input.name]
+                    : input.default;
+
+            if (currentValue === null || currentValueIsEmptyString) {
+                if (fallbackValue !== undefined && fallbackValue !== null && fallbackValue !== '') {
+                    formData.set(input.name, String(fallbackValue));
+                }
+            }
+        });
+
+        if (selectedModel === 'ideogram-character') {
+            formData.set('num_images', '1');
+        }
+
+        // Match AI Image Pro model serialization (grouped key -> concrete key).
+        if (selectedModel) {
+            formData.set('model', resolveConcreteImageModel(selectedModel, formData));
+        }
+        formData.set('engine', currentModel?.engine || (formData.get('engine') || ''));
+        formData.set('slug', currentModel?.slug || (formData.get('slug') || ''));
+    }
+
+    function finishImageChatStreamResponse(responseObj) {
+        if (!responseObj) {
+            return;
+        }
+
+        responseObj.responseStreaming = false;
+        responseObj.abortController = null;
+
+        if (responseObj.bubbleEl) {
+            responseObj.bubbleEl.classList.remove('loading', 'animating-words', 'streaming-on');
+            responseObj.bubbleEl.classList.add('streaming-started', 'animating-words-done');
+        }
+
+        if (typeof switchGenerateButtonsStatus === 'function') {
+            const stillStreaming = typeof aiResponses !== 'undefined'
+                && Array.isArray(aiResponses)
+                && aiResponses.some(res => res?.responseStreaming);
+
+            switchGenerateButtonsStatus(stillStreaming);
+        }
+    }
+
     // sendRequest function for chat_js.blade.php
 
     function sendRequest(type, images, responseObj, sharedMessageUUID = null) {
@@ -55,7 +203,20 @@
             return toastr.error('{{ __('Could not find the form element') }}');
         };
 
+        const formComponentEl = form.querySelector('[x-data*="aiImageProChatGeneratorForm"]');
+        const formAlpine = formComponentEl ? Alpine.$data(formComponentEl) : null;
+
+        if (formAlpine && typeof formAlpine.hasEnoughCredits === 'function' && !formAlpine.hasEnoughCredits()) {
+            if (typeof switchGenerateButtonsStatus === 'function') {
+                switchGenerateButtonsStatus(false);
+            }
+
+            return toastr.error(@json(__('You do not have enough image credits for the selected model.')));
+        }
+
         const formData = new FormData(form);
+        normalizeChatImageFormData(form, formData);
+        attachLatestGeneratedImageReference(formData);
 
         // Save important hidden values before reset
         const chatId = form.querySelector('#chat_id')?.value;
@@ -184,6 +345,47 @@
         }
         const throttledOnAiResponse = _.throttle(onAiResponse, 100);
         const abortController = new AbortController();
+        responseObj.responseStreaming = true;
+        responseObj._imageStreamDoneHandled = false;
+
+        const handleImageChatStreamDone = (streamResponseObj) => {
+            if (!streamResponseObj || streamResponseObj._imageStreamDoneHandled) {
+                return;
+            }
+
+            streamResponseObj._imageStreamDoneHandled = true;
+
+            messages.push({
+                role: 'assistant',
+                content: getAiResponseString({ responseObj: streamResponseObj }),
+            });
+
+            if (messages.length >= 6) {
+                messages.splice(1, 2);
+            }
+
+            const activeChatId = document.querySelector('#chat_id')?.value;
+            if (activeChatId && typeof tryApplyChatTitleFromStreamResponse === 'function') {
+                tryApplyChatTitleFromStreamResponse(activeChatId, streamResponseObj);
+            }
+
+            if (streamResponseObj.responseId && typeof changeChatTitle === 'function') {
+                setTimeout(() => changeChatTitle(streamResponseObj.responseId), 400);
+            }
+
+            finishImageChatStreamResponse(streamResponseObj);
+            throttledOnAiResponse(streamResponseObj);
+
+            const chatsV2Store = Alpine.store('chatsV2');
+            if (chatsV2Store?.ensurePollingForResponse) {
+                chatsV2Store.ensurePollingForResponse(streamResponseObj);
+            }
+
+            if (typeof aiResponses !== 'undefined' && aiResponses.length > 0
+                && aiResponses[aiResponses.length - 1] === streamResponseObj) {
+                window.removeEventListener('beforeunload', onBeforePageUnload);
+            }
+        };
 
         // Track received events to prevent duplicates
         let receivedMessageId = false;
@@ -220,6 +422,7 @@
                 if (e.event) {
                     if (e.event === 'message') eventType = 'message';
                     else if (e.event === 'title') eventType = 'title';
+                    else if (e.event === 'stop') eventType = 'stop';
                     else if (e.event === 'function_call') eventType = 'function_call';
                     else if (e.event === 'image_record') eventType = 'image_record';
                 }
@@ -257,6 +460,7 @@
                         if (chatsV2Store?.handleImageGenerationStarted) {
                             chatsV2Store.handleImageGenerationStarted(responseObj);
                         }
+                        responseObj.pendingImageGeneration = true;
                     }
                     return; // CRITICAL: Don't add to response
                 }
@@ -280,46 +484,32 @@
                     processedRecordIds.add(recordId);
                     receivedImageRecord = true;
 
-                    // Dispatch to Alpine component
+                    responseObj.pendingImageRecordId = recordId;
+                    responseObj.bubbleEl?.setAttribute('data-pending-image-record-id', String(recordId));
+
                     const chatsV2Store = Alpine.store('chatsV2');
                     if (chatsV2Store?.handleImageRecordReceived) {
                         chatsV2Store.handleImageRecordReceived(recordId, responseObj);
                     }
 
+                    const chatFormEl = document.querySelector('#chatImageProForm [x-data*="aiImageProChatGeneratorForm"]');
+                    const chatFormAlpine = chatFormEl ? Alpine.$data(chatFormEl) : null;
+                    if (chatFormAlpine?.applyOptimisticCreditDeduction) {
+                        chatFormAlpine.applyOptimisticCreditDeduction();
+                    }
+
                     return; // CRITICAL: Don't add to response
                 }
 
-                // Handle regular data events (actual content)
-                if (txt == null) return;
-
-                const responseIndex = aiResponses.findIndex(
-                    response => response.responseId === responseObj.responseId
-                );
-                const isDoneSignal = txt === '[DONE]';
+                const isDoneSignal = txt === '[DONE]' || eventType === 'stop';
 
                 if (isDoneSignal) {
-                    messages.push({
-                        role: 'assistant',
-                        content: getAiResponseString({
-                            responseObj
-                        }),
-                    });
+                    handleImageChatStreamDone(responseObj);
+                    return;
+                }
 
-                    // Keep message history manageable
-                    if (messages.length >= 6) {
-                        messages.splice(1, 2);
-                    }
-
-                    // Don't push [DONE] to visible response
-                    responseObj.responseStreaming = false;
-                    responseObj.abortController = null;
-
-                    throttledOnAiResponse(responseObj);
-
-                    if (responseIndex === aiResponses.length - 1) {
-                        window.removeEventListener('beforeunload', onBeforePageUnload);
-                    }
-
+                // Handle regular data events (actual content)
+                if (txt == null) {
                     return;
                 }
 
@@ -333,14 +523,17 @@
                 }
             },
 
+            onclose() {
+                if (!responseObj._imageStreamDoneHandled) {
+                    handleImageChatStreamDone(responseObj);
+                }
+            },
+
             onerror: err => {
                 console.error('Stream error:', err);
                 window.removeEventListener('beforeunload', onBeforePageUnload);
 
-                switchGenerateButtonsStatus(false);
-
-                responseObj.abortController = null;
-                responseObj.responseStreaming = false;
+                finishImageChatStreamResponse(responseObj);
                 responseObj.response.push(`Error: ${err.message}`);
 
                 throttledOnAiResponse(responseObj);

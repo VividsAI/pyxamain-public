@@ -50,6 +50,11 @@
         name="openChatAreaContainerUrl"
         value="@yield('openChatAreaContainerUrl', '/dashboard/user/openai/chat/open-chat-area-container')"
     />
+    <input
+        id="chatDownloadImageUrl"
+        type="hidden"
+        value="{{ route('dashboard.user.openai.chat.download-image') }}"
+    />
 
     <div class="py-10">
         <div
@@ -139,17 +144,28 @@
     <template id="chat_bot_image_bubble">
         <div class="lqd-chat-image-bubble mb-2 flex content-end gap-2 lg:ms-auto">
             <div class="mb-2 flex w-4/5 justify-start rounded-3xl text-heading-foreground dark:text-heading-foreground md:w-1/2">
-                <a
-                    data-fslightbox="gallery"
-                    data-type="image"
-                    href="#"
-                    target="_blank"
-                >
-                    <img
-                        class="img-content rounded-3xl"
-                        loading="lazy"
-                    />
-                </a>
+                <div class="group/image relative inline-block">
+                    <a
+                        data-fslightbox="gallery"
+                        data-type="image"
+                        href="#"
+                        target="_blank"
+                    >
+                        <img
+                            class="img-content rounded-3xl"
+                            loading="lazy"
+                        />
+                    </a>
+                    <a
+                        class="chat-image-download absolute end-2 top-2 inline-flex size-8 items-center justify-center rounded-full bg-black/55 text-white opacity-80 transition-all hover:scale-105 hover:opacity-100"
+                        data-message-id=""
+                        href="#"
+                        title="{{ __('Download image') }}"
+                        onclick="window.downloadSingleImage(event, this)"
+                    >
+                        <x-tabler-download class="size-4" />
+                    </a>
+                </div>
             </div>
         </div>
     </template>
@@ -217,6 +233,19 @@
                     </div>
                     <div
                         class="lqd-chat-actions-wrap pointer-events-auto invisible absolute -end-5 bottom-0 flex flex-col gap-2 opacity-0 transition-all group-hover:!visible group-hover:!opacity-100">
+                        <button
+                            class="lqd-download-images lqd-chat-bubble-image-download group/btn hidden relative inline-flex size-10 items-center justify-center rounded-full border-none bg-white p-0 text-[12px] text-black shadow-lg transition-all hover:-translate-y-[2px] hover:scale-110"
+                            type="button"
+                            title="{{ __('Download images') }}"
+                            onclick="window.downloadChatBubbleImages(event, this)"
+                        >
+                            <span
+                                class="pointer-events-none absolute end-full top-1/2 me-1 inline-block -translate-y-1/2 translate-x-1 whitespace-nowrap rounded-full bg-white px-3 py-1 font-medium leading-5 opacity-0 shadow-lg transition-all group-hover/btn:translate-x-0 group-hover/btn:opacity-100"
+                            >
+                                {{ __('Download images') }}
+                            </span>
+                            <x-tabler-download class="size-4" />
+                        </button>
                         <div class="lqd-clipboard-copy-wrap group/copy-wrap flex flex-col gap-2 transition-all">
                             <button
                                 class="lqd-clipboard-copy group/btn relative inline-flex size-10 items-center justify-center rounded-full border-none bg-white p-0 text-[12px] text-black shadow-lg transition-all hover:-translate-y-[2px] hover:scale-110"

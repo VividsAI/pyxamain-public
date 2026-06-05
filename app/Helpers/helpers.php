@@ -16,6 +16,7 @@ use App\Models\PaymentProof;
 use App\Models\Plan;
 use App\Models\PrivacyTerms;
 use App\Models\Setting;
+use App\Models\SettingTwo;
 use App\Models\UserDocsFavorite;
 use App\Models\UserFavorite;
 use App\Models\UserOrder;
@@ -1747,6 +1748,8 @@ if (! function_exists('mimeToExtension')) {
             'text/x-python'      => 'py',
             'text/x-java-source' => 'java',
             'text/x-c'           => 'c',
+            'text/x-chdr'        => 'h',
+            'text/x-c++'         => 'cpp',
             'text/x-c++src'      => 'cpp',
             'text/x-csharp'      => 'cs',
 
@@ -1774,6 +1777,23 @@ if (! function_exists('mimeToExtension')) {
         }
 
         return 'bin';
+    }
+}
+
+if (! function_exists('resolveUploadExtension')) {
+    /**
+     * Prefer the filename extension over MIME when both are present (browsers often
+     * report .cpp/.h as text/x-c, which would otherwise become .c).
+     */
+    function resolveUploadExtension(string $mimeType, string $filename = ''): string
+    {
+        $clientExt = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+
+        if ($clientExt !== '') {
+            return $clientExt;
+        }
+
+        return mimeToExtension($mimeType);
     }
 }
 
@@ -1931,8 +1951,8 @@ if (! function_exists('isFileSecure')) {
             return false;
         }
 
-        // Plain text uploads: guessExtension()/MIME can mislabel .txt (e.g. as javascript). Content Manager + chat need .txt.
-        if ($clientExtension === 'txt') {
+        // Plain text / source uploads: guessExtension()/MIME can mislabel (e.g. .cpp/.h as c).
+        if (in_array($clientExtension, ['txt', 'cpp', 'cc', 'cxx', 'h', 'hpp', 'hxx', 'c'], true)) {
             return true;
         }
 
@@ -2031,6 +2051,18 @@ if (! function_exists('isFileSecure')) {
 
                     return $parser->setPath($tempPath)->parse();
 
+                case 'txt':
+                case 'cpp':
+                case 'cc':
+                case 'cxx':
+                case 'h':
+                case 'hpp':
+                case 'hxx':
+                case 'c':
+                    $text = file_get_contents($tempPath);
+
+                    return mb_check_encoding($text, 'UTF-8') ? $text : mb_convert_encoding($text, 'UTF-8', mb_detect_encoding($text) ?: 'UTF-8');
+
                 default:
                     throw new RuntimeException('Unsupported file type');
             }
@@ -2093,10 +2125,11 @@ if (! function_exists('isFileSecure')) {
             $extension = strtolower($extension);
             $clientExtension = strtolower((string) ($clientExtension ?? ''));
 
-            // Plain text: MIME/guessExtension often yields js/log/text instead of txt — use path + client + param.
-            if (in_array($pathExt, ['txt', 'csv'], true)
-                || in_array($extension, ['txt', 'csv'], true)
-                || in_array($clientExtension, ['txt', 'csv'], true)) {
+            // Plain text / source: MIME/guessExtension often mismatches — trust path + client + param.
+            $textLikeExtensions = ['txt', 'csv', 'cpp', 'cc', 'cxx', 'h', 'hpp', 'hxx', 'c'];
+            if (in_array($pathExt, $textLikeExtensions, true)
+                || in_array($extension, $textLikeExtensions, true)
+                || in_array($clientExtension, $textLikeExtensions, true)) {
                 return true;
             }
 
@@ -2340,27 +2373,145 @@ if (! function_exists('getAudioDurationSeconds')) {
     }
 }
 
+if (! function_exists('resolveLocalUploadPathFromUrl')) {
+    /**
+     * Resolve a local filesystem path from a public /uploads/ URL (same-origin media library files).
+     */
+    function resolveLocalUploadPathFromUrl(?string $url): ?string
+    {
+        if ($url === null || $url === '') {
+            return null;
+        }
+
+        $path = parse_url($url, PHP_URL_PATH);
+        if (! is_string($path) || ! str_contains($path, '/uploads/')) {
+            return null;
+        }
+
+        $relative = ltrim(substr($path, strpos($path, '/uploads/') + strlen('/uploads/')), '/');
+        if ($relative === '' || str_contains($relative, '..')) {
+            return null;
+        }
+
+        $candidates = [
+            public_path('uploads/' . $relative),
+        ];
+
+        try {
+            $candidates[] = Storage::disk('public')->path($relative);
+        } catch (Throwable) {
+            // ignore
+        }
+
+        foreach ($candidates as $candidate) {
+            if (is_readable($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+}
+
+if (! function_exists('getVideoDurationSecondsViaFfprobe')) {
+    /**
+     * Get video duration via ffprobe when getID3 cannot read the file.
+     */
+    function getVideoDurationSecondsViaFfprobe(string $filePath): ?float
+    {
+        if (! is_readable($filePath)) {
+            return null;
+        }
+
+        try {
+            $process = new Symfony\Component\Process\Process([
+                'ffprobe',
+                '-v', 'error',
+                '-show_entries', 'format=duration',
+                '-of', 'default=noprint_wrappers=1:nokey=1',
+                $filePath,
+            ]);
+            $process->setTimeout(30);
+            $process->run();
+
+            if (! $process->isSuccessful()) {
+                return null;
+            }
+
+            $duration = (float) trim($process->getOutput());
+
+            return $duration > 0 ? $duration : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+}
+
 if (! function_exists('getVideoDurationSeconds')) {
     /**
-     * Get video file duration in seconds using getID3.
+     * Get video file duration in seconds using getID3, with ffprobe fallback.
      *
      * @param  string  $filePath  Path to the video file (e.g. .mp4, .mov)
      * @return float|null Duration in seconds, or null on failure
      */
     function getVideoDurationSeconds($filePath): ?float
     {
+        if (! is_readable($filePath)) {
+            return null;
+        }
+
         try {
             $getID3 = new getID3;
             $fileInfo = $getID3->analyze($filePath);
 
             if (isset($fileInfo['playtime_seconds'])) {
-                return (float) $fileInfo['playtime_seconds'];
+                $duration = (float) $fileInfo['playtime_seconds'];
+                if ($duration > 0) {
+                    return $duration;
+                }
             }
 
-            return null;
-        } catch (Throwable $e) {
-            return null;
+            if (isset($fileInfo['video']['duration'])) {
+                $duration = (float) $fileInfo['video']['duration'];
+                if ($duration > 0) {
+                    return $duration;
+                }
+            }
+        } catch (Throwable) {
+            // fall through to ffprobe
         }
+
+        return getVideoDurationSecondsViaFfprobe($filePath);
+    }
+}
+
+if (! function_exists('resolvePublicUploadUrl')) {
+    /**
+     * Return a publicly reachable URL for an uploaded file (R2/S3 when configured).
+     */
+    function resolvePublicUploadUrl(string $absolutePath, string $relative, bool $full = true): string
+    {
+        $imageStorage = SettingTwo::getCache()?->ai_image_storage ?? 'public';
+
+        if (in_array($imageStorage, ['r2', 's3'], true) && is_readable($absolutePath)) {
+            $storageRelative = ltrim(str_replace('/uploads/', '', $relative), '/');
+
+            try {
+                Storage::disk($imageStorage)->put($storageRelative, file_get_contents($absolutePath));
+                $cloudUrl = Storage::disk($imageStorage)->url($storageRelative);
+
+                if (is_string($cloudUrl) && $cloudUrl !== '') {
+                    return $cloudUrl;
+                }
+            } catch (Throwable $e) {
+                Log::warning('Cloud upload failed for user upload', [
+                    'error' => $e->getMessage(),
+                    'path'  => $storageRelative,
+                ]);
+            }
+        }
+
+        return $full ? url($relative) : $relative;
     }
 }
 
@@ -2411,7 +2562,7 @@ if (! function_exists('getSelectedOrUploadedFile')) {
             if ($existingHash === $currentHash) {
                 $relative = $baseDirectory . $fileName;
 
-                return $full ? url($relative) : $relative;
+                return resolvePublicUploadUrl($absolutePath, $relative, $full);
             }
 
             $timestamp = now()->format('YmdHis');
@@ -2429,6 +2580,6 @@ if (! function_exists('getSelectedOrUploadedFile')) {
 
         $relative = $baseDirectory . $fileName;
 
-        return $full ? url($relative) : $relative;
+        return resolvePublicUploadUrl($absolutePath, $relative, $full);
     }
 }

@@ -15,9 +15,12 @@ function editWorkbook(workbook_slug) {
 	formData.append('workbook_text', $('#workbook_text').val());
 	formData.append('workbook_title', $('#workbook_title').val());
 
+	const saveUrl = document.querySelector('.workbook-form')?.getAttribute('action')
+		|| '/dashboard/user/openai/documents/workbook-save';
+
 	$.ajax({
 		type: 'post',
-		url: '/dashboard/user/openai/documents/workbook-save',
+		url: saveUrl,
 		data: formData,
 		contentType: false,
 		processData: false,

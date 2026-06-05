@@ -152,15 +152,4 @@ class UserOpenai extends Model
         return $this->generator?->type;
     }
 
-    /**
-     * Returns total restored image credits for a user, excluding unlimited model rows.
-     */
-    public static function getTotalRestoredImageCreditsByUserId(int $userId): int
-    {
-        return (int) self::query()
-            ->where('user_id', $userId)
-            ->whereNotNull('video_credits_restored_at')
-            ->where('is_unlimited_model', false)
-            ->sum('model_credit_cost');
-    }
 }

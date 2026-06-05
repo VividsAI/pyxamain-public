@@ -3,7 +3,6 @@
 namespace App\Extensions\AIChatProFolders\System\Http\Controllers;
 
 use App\Extensions\AIChatProFolders\System\Models\AiChatProFolder;
-use App\Helpers\Classes\MarketplaceHelper;
 use App\Http\Controllers\Controller;
 use App\Models\UserOpenaiChat;
 use Exception;
@@ -16,19 +15,25 @@ use Illuminate\Validation\Rule;
 
 class AIChatProFoldersController extends Controller
 {
+    private const DEFAULT_CONTEXT = 'chatpro';
+
     /**
      * Create a new folder
      */
     public function store(Request $request): JsonResponse
     {
+        $context = $this->resolveFolderContext($request->input('type'));
+
         $validated = $request->validate([
             'name' => [
                 'required',
                 'string',
                 'max:255',
                 Rule::unique('ai_chat_pro_folders', 'name')
-                    ->where('created_by', Auth::id()),
+                    ->where('created_by', Auth::id())
+                    ->where('type', $context),
             ],
+            'type' => 'nullable|string|max:255',
         ], [
             'name.unique'   => __('A folder with this name already exists.'),
             'name.required' => __('Folder name is required.'),
@@ -38,6 +43,7 @@ class AIChatProFoldersController extends Controller
             $folder = AiChatProFolder::create([
                 'name'       => trim($validated['name']),
                 'created_by' => Auth::id(),
+                'type' => $context,
             ]);
 
             return response()->json([
@@ -60,8 +66,11 @@ class AIChatProFoldersController extends Controller
      */
     public function update(Request $request, int $id): JsonResponse
     {
+        $context = $this->resolveFolderContext($request->input('type'));
+
         $folder = AiChatProFolder::where('id', $id)
             ->where('created_by', Auth::id())
+            ->where('type', $context)
             ->firstOrFail();
 
         $validated = $request->validate([
@@ -71,8 +80,10 @@ class AIChatProFoldersController extends Controller
                 'max:255',
                 Rule::unique('ai_chat_pro_folders', 'name')
                     ->where('created_by', Auth::id())
+                    ->where('type', $context)
                     ->ignore($folder->id),
             ],
+            'type' => 'nullable|string|max:255',
         ], [
             'name.unique'   => __('A folder with this name already exists.'),
             'name.required' => __('Folder name is required.'),
@@ -101,8 +112,11 @@ class AIChatProFoldersController extends Controller
      */
     public function destroy(int $id): JsonResponse
     {
+        $context = $this->resolveFolderContext(request()->input('type'));
+
         $folder = AiChatProFolder::where('id', $id)
             ->where('created_by', Auth::id())
+            ->where('type', $context)
             ->firstOrFail();
 
         try {
@@ -110,6 +124,8 @@ class AIChatProFoldersController extends Controller
 
             // Move all chats in this folder to uncategorized
             UserOpenaiChat::where('folder_id', $folder->id)
+                ->where('user_id', Auth::id())
+                ->tap(fn ($query) => $this->applyChatContextScope($query, $context))
                 ->update(['folder_id' => null]);
 
             $folder->delete();
@@ -141,31 +157,21 @@ class AIChatProFoldersController extends Controller
             'per_page'     => 'nullable|integer|min:1|max:100',
             'category_id'  => 'nullable|integer',
             'search'       => 'nullable|string|max:255',
+            'type'         => 'nullable|string|max:255',
         ]);
 
         $perPage = $validated['per_page'] ?? 20;
         $folderId = $validated['folder_id'] ?? null;
         $categoryId = $validated['category_id'] ?? null;
         $search = $validated['search'] ?? null;
+        $context = $this->resolveFolderContext($validated['type'] ?? null);
 
         $query = UserOpenaiChat::where('user_id', Auth::id())
             ->where('is_chatbot', 0)
-            ->where(function ($q) {
-                $q->whereNull('chat_type')
-                    ->orWhereIn('chat_type', ['chatpro', 'chatpro-temp', 'chatPro']);
-            })
             ->select(['id', 'title', 'created_at', 'is_pinned', 'updated_at', 'reference_url', 'doc_name', 'website_url', 'folder_id'])
             ->orderByDesc('is_pinned')
             ->orderByDesc('updated_at');
-
-        if (MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')) {
-            $query->whereNotExists(function ($subQuery) {
-                $subQuery->select(DB::raw(1))
-                    ->from('user_openai_chat_messages as msg')
-                    ->join('ai_chat_pro_image as ai', 'ai.message_id', '=', 'msg.id')
-                    ->whereColumn('msg.user_openai_chat_id', 'user_openai_chat.id');
-            });
-        }
+        $this->applyChatContextScope($query, $context);
 
         // Filter by folder if not searching
         if ($search === null || $search === '') {
@@ -204,9 +210,12 @@ class AIChatProFoldersController extends Controller
      */
     public function getFolders(): JsonResponse
     {
+        $context = $this->resolveFolderContext(request()->input('type'));
+
         $folders = AiChatProFolder::where('created_by', Auth::id())
+            ->where('type', $context)
             ->orderBy('name')
-            ->get(['id', 'name', 'created_at']);
+            ->get(['id', 'name', 'created_at', 'type']);
 
         return response()->json([
             'success' => true,
@@ -219,13 +228,17 @@ class AIChatProFoldersController extends Controller
      */
     public function moveChat(Request $request, int $chatId): JsonResponse
     {
+        $context = $this->resolveFolderContext($request->input('type'));
+
         $validated = $request->validate([
             'folder_id' => [
                 'nullable',
                 'integer',
                 Rule::exists('ai_chat_pro_folders', 'id')
-                    ->where('created_by', Auth::id()),
+                    ->where('created_by', Auth::id())
+                    ->where('type', $context),
             ],
+            'type' => 'nullable|string|max:255',
         ], [
             'folder_id.exists' => __('The selected folder does not exist.'),
         ]);
@@ -234,6 +247,7 @@ class AIChatProFoldersController extends Controller
             // Get the chat and verify ownership
             $chat = UserOpenaiChat::where('id', $chatId)
                 ->where('user_id', Auth::id())
+                ->tap(fn ($query) => $this->applyChatContextScope($query, $context))
                 ->firstOrFail();
 
             $chat->update(['folder_id' => $validated['folder_id']]);
@@ -250,5 +264,34 @@ class AIChatProFoldersController extends Controller
                 'message' => __('Failed to move chat'),
             ], 500);
         }
+    }
+
+    private function resolveFolderContext(?string $type): string
+    {
+        return match ($type) {
+            'chatpro-image' => 'chatpro-image',
+            'social-media-agent' => 'social-media-agent',
+            default => self::DEFAULT_CONTEXT,
+        };
+    }
+
+    private function applyChatContextScope($query, string $context): void
+    {
+        if ($context === 'chatpro-image') {
+            $query->where('chat_type', 'chatpro-image');
+
+            return;
+        }
+
+        if ($context === 'social-media-agent') {
+            $query->where('chat_type', 'social-media-agent');
+
+            return;
+        }
+
+        $query->where(function ($q) {
+            $q->whereNull('chat_type')
+                ->orWhereIn('chat_type', ['chatpro', 'chatpro-temp', 'chatPro']);
+        });
     }
 }

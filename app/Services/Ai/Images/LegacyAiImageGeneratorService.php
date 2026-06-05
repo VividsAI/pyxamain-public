@@ -123,6 +123,18 @@ class LegacyAiImageGeneratorService implements ImageGeneratorInterface
             ]),
 
             EntityEnum::NANO_BANANA => KieAIImageService::generateNanoBanana($prompt, $this->nanoBananaParams($options)),
+            EntityEnum::NANO_BANANA_EDIT => KieAIImageService::generateNanoBananaEdit($prompt, $this->nanoBananaEditParams($options)),
+
+            EntityEnum::NANO_BANANA_PRO_EDIT => KieAIImageService::generateNanoBananaPro($prompt, array_merge(
+                $this->nanoBananaProParams($options),
+                ['resolution' => strtoupper((string) ($options['resolution'] ?? '1K'))]
+            )),
+
+            EntityEnum::NANO_BANANA_2_EDIT => KieAIImageService::generateNanoBanana2($prompt, array_merge(
+                $this->nanoBanana2Params($options),
+                ['resolution' => strtoupper((string) ($options['resolution'] ?? '1K'))]
+            )),
+
             EntityEnum::NANO_BANANA_PRO_1K,
             EntityEnum::NANO_BANANA_PRO_2K,
             EntityEnum::NANO_BANANA_PRO_4K => KieAIImageService::generateNanoBananaPro($prompt, array_merge(
@@ -149,6 +161,21 @@ class LegacyAiImageGeneratorService implements ImageGeneratorInterface
             'image_size'      => $imageSize,
             'output_format'   => $options['output_format'] ?? null,
             'image_input'     => $this->normalizeImageInputs($options['image_reference'] ?? null),
+        ];
+    }
+
+    private function nanoBananaEditParams(array $options): array
+    {
+        $imageSize = $options['image_size'] ?? ($options['aspect_ratio'] ?? null);
+        $imageUrls = array_merge(
+            $this->normalizeImageInputs($options['image_reference'] ?? null),
+            $this->normalizeImageInputs($options['style_reference'] ?? null),
+        );
+
+        return [
+            'image_urls'    => $imageUrls,
+            'image_size'    => $imageSize,
+            'output_format' => $options['output_format'] ?? null,
         ];
     }
 

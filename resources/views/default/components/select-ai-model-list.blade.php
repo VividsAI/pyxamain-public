@@ -205,6 +205,7 @@
                                     $model = EntityEnum::fromSlug($engine?->value);
                                     $driver = \App\Domains\Entity\Facades\Entity::driver($model);
                                     $is_inactive = $driver->creditBalance() <= 0 && !$driver->isUnlimitedCredit();
+                                    $modelLogo = $driver->model()?->image ?: $driver->engine()->defaultLogoPath();
                                 @endphp
 
                                 <x-card
@@ -223,12 +224,12 @@
                                     <div class="w-full">
                                         <div class="mb-6 flex justify-between gap-1.5">
                                             <figure
-                                                class="{{ $driver->model()?->image ? 'bg-white' : '' }} inline-grid size-10 shrink-0 place-content-center rounded-full bg-heading-foreground/5"
+                                                class="{{ $modelLogo ? 'bg-white' : '' }} inline-grid size-10 shrink-0 place-content-center rounded-full bg-heading-foreground/5"
                                             >
-                                                @if ($driver->model()?->image)
+                                                @if ($modelLogo)
                                                     <img
                                                         class="size-6 object-contain"
-                                                        src="{{ asset($driver->model()?->image) }}"
+                                                        src="{{ asset($modelLogo) }}"
                                                         alt="{{ $driver->model()?->selected_title ?? $model?->value }}"
                                                     >
                                                 @else

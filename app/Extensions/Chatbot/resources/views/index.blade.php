@@ -29,7 +29,7 @@
     ];
 @endphp
 
-@extends('panel.layout.app', ['disable_tblr' => true, 'disable_mobile_bottom_menu' => true])
+@extends('panel.layout.app', ['disable_tblr' => true, 'disable_mobile_bottom_menu' => true, 'disableChatbot' => true])
 @section('title', $setting->site_name . __('Bots'))
 @section('titlebar_subtitle')
     {{ __('View and manage external chatbots') }}
@@ -90,6 +90,7 @@
             document.addEventListener('alpine:init', () => {
                 Alpine.data('externalChatbotEditor', () => ({
                     chatbots: @json($chatbots),
+                    isDemo: @json(\App\Helpers\Classes\Helper::appIsDemo()),
                     activeChatbot: {},
                     prevActiveChatbotId: null,
                     editingStep: 1,
@@ -277,6 +278,16 @@
                             editingStep = Math.min(4, this.editingStep + 1);
                         } else if (step === '<') {
                             editingStep = Math.max(1, this.editingStep - 1);
+                        }
+
+                        if (this.isDemo) {
+                            if (prevStep === 1 && this.activeChatbot.id === 'new_chatbot') {
+                                this.activeChatbot.id = 'demo_chatbot';
+                            }
+
+                            this.prevEditingStep = this.editingStep;
+                            this.editingStep = editingStep;
+                            return;
                         }
 
                         if (

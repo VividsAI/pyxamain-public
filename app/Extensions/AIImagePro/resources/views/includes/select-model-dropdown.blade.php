@@ -41,11 +41,21 @@
                         </span>
                     @endif
                 </span>
-                <span class="shrink-0">
-                    @php
-                        $isUnlimited = (bool) (($imageModelUnlimitedMap ?? [])[$key] ?? false);
-                        $cost = (int) (($imageModelCreditsMap ?? [])[$key] ?? 0);
-                    @endphp
+                @php
+                    $modelCredit = \App\Extensions\AIImagePro\System\Services\AIImageProService::resolveDisplayCreditForUiModel(
+                        $key,
+                        $imageModelCreditsMap ?? [],
+                        $imageModelUnlimitedMap ?? []
+                    );
+                @endphp
+                <span class="shrink-0 text-2xs font-medium text-foreground/60">
+                    @if ($modelCredit['is_unlimited'])
+                        {{ __('Unlimited') }}
+                    @elseif ($modelCredit['cost'] > 0)
+                        {{ number_format($modelCredit['cost']) }} {{ __('credits') }}
+                    @else
+                        {{ __('Free') }}
+                    @endif
                 </span>
             </button>
         @endforeach

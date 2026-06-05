@@ -3,9 +3,68 @@
 namespace App\Helpers\Classes;
 
 use App\Domains\Entity\Enums\EntityEnum;
+use OpenAI\Laravel\Facades\OpenAI;
+use Throwable;
 
 class OpenAiParamHelper
 {
+    /**
+     * Reasoning effort options for the Responses API (empty when unsupported).
+     *
+     * @return array<string, mixed>
+     */
+    public static function reasoningEffortOptions(EntityEnum $entity): array
+    {
+        if (! $entity->supportsReasoningEffort()) {
+            return [];
+        }
+
+        if (in_array($entity, [EntityEnum::GPT_5_PRO, EntityEnum::GPT_5_2_PRO], true)) {
+            $effort = setting('openai_reasoning_models_effort', 'high');
+
+            return [
+                'reasoning' => [
+                    'effort' => in_array($effort, ['medium', 'high', 'xhigh'], true) ? $effort : 'high',
+                ],
+            ];
+        }
+
+        return [
+            'reasoning' => [
+                'effort' => setting('openai_reasoning_models_effort', 'low'),
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     */
+    public static function createResponsesStream(array $options): iterable
+    {
+        try {
+            return OpenAI::responses()->createStreamed($options);
+        } catch (Throwable $e) {
+            $message = $e->getMessage();
+            $modified = false;
+
+            if (str_contains($message, "Unsupported parameter: 'reasoning.effort'") && isset($options['reasoning'])) {
+                unset($options['reasoning']);
+                $modified = true;
+            }
+
+            if (str_contains($message, "Unsupported parameter: 'temperature'") && isset($options['temperature'])) {
+                unset($options['temperature']);
+                $modified = true;
+            }
+
+            if ($modified) {
+                return OpenAI::responses()->createStreamed($options);
+            }
+
+            throw $e;
+        }
+    }
+
     /**
      * Sanitize OpenAI Chat Completions parameters based on model capabilities.
      *

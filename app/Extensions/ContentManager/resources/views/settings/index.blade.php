@@ -6,6 +6,10 @@
 @endsection
 
 @section('settings')
+	@php
+		$aiChatReadableTypes = 'png,jpg,jpeg,gif,webp,pdf,doc,docx,csv,xls,xlsx,txt,cpp,h';
+	@endphp
+
 	<form method="POST" action="{{ route('content-manager::settings.update') }}">
 		@csrf
 
@@ -52,12 +56,20 @@
 			size="lg"
 			type="text"
 			name="media_allowed_types"
-			label="{{ __('Allowed File Types (comma-separated) for Non-Admin Users')}}"
-			placeholder="{{ __('Enter allowed file types (e.g., jpg,png,gif,webp,svg,mp4,avi,mov,wmv,flv,webm)') }}"
-			tooltip="{{ __('This setting controls which file types are allowed for uploads. Use comma to separate multiple types.') }}"
-			value="{{ setting('media_allowed_types', 'jpg,png,gif,webp,svg,mp4,avi,mov,wmv,flv,webm,mp3,wav,m4a,pdf,doc,docx,xls,xlsx') }}"
+			label="{{ __('Allowed File Types (comma-separated) for Non-Admin Users') }}"
+			placeholder="{{ __('AI chat readable formats: :types', ['types' => $aiChatReadableTypes]) }}"
+			tooltip="{{ __('Use comma-separated extensions without dots. For AI chat uploads, keep this list limited to: :types', ['types' => $aiChatReadableTypes]) }}"
+			value="{{ setting('media_allowed_types', $aiChatReadableTypes) }}"
 			required
 		/>
+
+		<p class="mb-5 text-2xs opacity-70">
+			{{ __('AI chat can scan/read these file types: :types', ['types' => strtoupper(str_replace(',', ', ', $aiChatReadableTypes))]) }}
+		</p>
+
+		<p class="mb-5 text-2xs opacity-70">
+			{{ __('Current per-upload limit for regular users: :max files, :size MB each.', ['max' => setting('media_max_files', 5), 'size' => setting('media_max_size', 25)]) }}
+		</p>
 
 		<button type="submit" class="btn btn-primary">{{ __('Save Configuration') }}</button>
 	</form>

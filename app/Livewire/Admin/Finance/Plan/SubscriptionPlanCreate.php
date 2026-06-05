@@ -88,6 +88,7 @@ class SubscriptionPlanCreate extends Component
             'plan.voice_call_seconds_limit'                => 'nullable|integer|min:-1',
             'plan.video_credits'                 => 'required_if:step,1|integer|min:0',
             'plan.image_credits'                 => 'required_if:step,1|integer|min:0',
+            'plan.skills_limit'                  => 'required_if:step,1|integer|min:0',
             'plan.deep_research_request_limit'             => 'nullable|integer|min:-1',
         ],
             // Step 2

@@ -3,10 +3,15 @@
 namespace MagicAI\Updater;
 
 use App\Helpers\Classes\VersionComparator;
+use GuzzleHttp\Psr7\Response as Psr7Response;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Http\Client\Response as HttpResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 use MagicAI\Updater\Traits\HasBackup;
 use MagicAI\Updater\Traits\HasDownloader;
 use MagicAI\Updater\Traits\HasUpdater;
@@ -37,7 +42,7 @@ class Updater
         if (! $magicAIVersion) {
             $versions = $this->prepareVersion();
 
-            $magicAIVersion = $versions['version'];
+            $magicAIVersion = $versions['version'] ?? '';
         }
 
         $currentMagicAIVersion = $this->currentMagicAIVersion();
@@ -151,7 +156,27 @@ class Updater
     public function versionRequest(): Response
     {
         return once(static function () {
-            return Http::get(config('magicai-updater.version_url'));
+            $versionUrl = config('magicai-updater.version_url');
+
+            try {
+                return Http::timeout(10)
+                    ->connectTimeout(5)
+                    ->get($versionUrl);
+            } catch (ConnectionException $e) {
+                Log::warning('MagicAI updater version check failed (unreachable)', [
+                    'url'     => $versionUrl,
+                    'message' => $e->getMessage(),
+                ]);
+
+                return new HttpResponse(new Psr7Response(408, ['Content-Type' => 'application/json'], '{}'));
+            } catch (Throwable $e) {
+                Log::warning('MagicAI updater version check failed', [
+                    'url'     => $versionUrl,
+                    'message' => $e->getMessage(),
+                ]);
+
+                return new HttpResponse(new Psr7Response(503, ['Content-Type' => 'application/json'], '{}'));
+            }
         });
     }
 }

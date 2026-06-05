@@ -158,7 +158,7 @@
                 </h3>
                 <x-header-search
                     class="mb-5 w-full"
-                    class:input="bg-background border-none h-12 text-heading-foreground shadow-[0_4px_8px_rgba(0,0,0,0.05)] placeholder:text-heading-foreground"
+                    class:input="ps-10 bg-background border-none h-12 text-heading-foreground shadow-[0_4px_8px_rgba(0,0,0,0.05)] placeholder:text-heading-foreground"
                     size="lg"
                     in-content
                 />
@@ -236,7 +236,7 @@
                             </div>
                         </a>
 
-                        <a class="qs-btn image" href="{{ url('/dashboard/user/openai/generator/ai_image_generator') }}">
+                        <a class="qs-btn image" href="{{ url('/dashboard/user/ai-image-pro') }}">
                             <div class="qs-banner image">
                                 <span class="qs-bubble qs-b1"></span>
                                 <span class="qs-bubble qs-b2"></span>

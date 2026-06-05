@@ -97,16 +97,6 @@
                 <p class="lqd-audio-output mb-5">
                     {!! $entry->output !!}
                 </p>
-                @if ((int) $setting->feature_ai_advanced_editor === 1)
-                    <x-button
-                        class="w-full"
-                        size="lg"
-                        variant="ghost-shadow"
-                        href="{{ route('dashboard.user.generator.index', $entry->slug) }}"
-                    >
-                        @lang('Open in AI Editor')
-                    </x-button>
-                @endif
                 <button
                     class="lqd-clipboard-copy absolute -bottom-4 -end-4 inline-flex size-9 items-center justify-center rounded-full border bg-heading-background p-0 text-heading-foreground shadow-lg transition-all hover:-translate-y-[2px] hover:scale-110"
                     data-copy-options='{ "content": ".lqd-audio-output", "contentIn": "<.lqd-card" }'

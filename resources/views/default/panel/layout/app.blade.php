@@ -179,6 +179,7 @@
             $currentUrl = url()->current();
             $shouldShowChatbot =
                 in_array($settings_two->chatbot_status, ['dashboard', 'both']) &&
+                !Route::is('dashboard.chatbot.*') &&
                 !activeRoute('dashboard.user.openai.chat.chat', 'dashboard.user.openai.webchat.workbook', 'dashboard.user.advanced-image.index') &&
                 route('dashboard.user.openai.generator.workbook', 'ai_vision') !== $currentUrl &&
                 route('dashboard.user.openai.generator.workbook', 'ai_chat_image') !== $currentUrl &&
@@ -198,14 +199,12 @@
 
     @if (session()->has('message'))
         <script>
-            toastr.{{ session('type') }}('{{ session('message') }}');
+            toastr.{{ session('type', 'info') }}(@json(session('message')));
         </script>
-    @endif
-
-    @if ($errors->any())
+    @elseif ($errors->any())
         <script>
-            @foreach ($errors->all() as $error)
-                toastr.error('{{ $error }}');
+            @foreach (collect($errors->all())->unique() as $error)
+                toastr.error(@json($error));
             @endforeach
         </script>
     @endif
@@ -214,7 +213,7 @@
 
     <script src="{{ custom_theme_url('/assets/js/frontend.js') }}"></script>
 
-    @if ($setting->dashboard_code_before_body != null)
+    @if ($setting->dashboard_code_before_body != null && !Route::is('dashboard.chatbot.*'))
         {!! $setting->dashboard_code_before_body !!}
     @endif
 

@@ -11,6 +11,10 @@ return new class extends Migration
      */
     public function up(): void
     {
+        if (Schema::hasTable('ext_chatbot_carts')) {
+            return;
+        }
+
         Schema::create('ext_chatbot_carts', function (Blueprint $table) {
             $table->id();
             $table->bigInteger('chatbot_customer_id');

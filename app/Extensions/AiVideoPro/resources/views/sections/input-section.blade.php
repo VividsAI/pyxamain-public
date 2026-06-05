@@ -524,6 +524,15 @@
 				this.klingMotionRefVideoValidating = false;
 				this.klingMotionRefVideoCredits = null;
 				this.selectedRefVideoFileName = '';
+				const form = document.getElementById('photo-studio-form');
+				if (form) {
+					const videoInput = form.querySelector('input[name=\'kling26_video\']');
+					if (videoInput) {
+						delete videoInput.dataset.selectedVideoUrl;
+						delete videoInput.dataset.selectedVideoDuration;
+					}
+					form.querySelectorAll('input[name=\'kling26_video_url\'], input[name=\'kling26_video_known_duration\']').forEach((el) => el.remove());
+				}
 			},
 
 			getDurationBasedAudioFeatureKey() {
@@ -600,6 +609,14 @@
 				formData.append('video', file);
 				formData.append('character_orientation', orientation);
 				formData.append('kling26_mode', mode);
+				const videoUrl = input.dataset.selectedVideoUrl || '';
+				const knownDuration = input.dataset.selectedVideoDuration || '';
+				if (videoUrl) {
+					formData.append('video_url', videoUrl);
+				}
+				if (knownDuration) {
+					formData.append('kling26_video_known_duration', knownDuration);
+				}
 				const csrf = document.querySelector('meta[name=\'csrf-token\']')?.getAttribute('content') || '';
 				try {
 					const res = await fetch(this.validateKlingMotionRefVideoUrl, {
@@ -750,6 +767,92 @@
 				const targetField = textareaInput?.name || 'prompt';
 				this.formValues[targetField] = value;
 			},
+			syncFormControlFromFormValues(name) {
+				const el = document.getElementById(name);
+				if (!el || !Object.prototype.hasOwnProperty.call(this.formValues, name)) {
+					return;
+				}
+				const value = String(this.formValues[name] ?? '');
+				if (el.tagName === 'SELECT') {
+					el.value = value;
+					el.dispatchEvent(new Event('change', { bubbles: true }));
+					return;
+				}
+				if (el.type === 'checkbox') {
+					el.checked = value === true || value === '1' || value === 1;
+					return;
+				}
+				el.value = value;
+			},
+			handleAiVideoProSubmit(event) {
+				const allInputs = [
+					...(this.currentInputs || []),
+					...(this.advancedInputs || []),
+				];
+
+				// Sync Alpine formValues → native controls so optional fields (e.g. Luma audio description) POST correctly.
+				for (const input of allInputs) {
+					if (!this.shouldShowInput(input)) {
+						continue;
+					}
+					if (input.type === 'textarea' || input.type === 'text' || input.type === 'select') {
+						this.syncFormControlFromFormValues(input.name);
+					}
+				}
+
+				if (this.selectedAction === 'luma-labs') {
+					['luma_labs_audio', 'luma_labs_audio_prompt', 'luma_labs_audio_negative_prompt'].forEach((name) => {
+						this.syncFormControlFromFormValues(name);
+					});
+				}
+
+				for (const input of allInputs) {
+					if (!input.required || !this.shouldShowInput(input)) {
+						continue;
+					}
+
+					if (input.type === 'file') {
+						const id = (input.name || '').replace(/[\[\]\*]/g, '_');
+						const el = document.getElementById(id);
+						if (!el?.files?.length) {
+							event.preventDefault();
+							if (typeof toastr !== 'undefined') {
+								toastr.error((input.label || input.name) + ' {{ __("is required.") }}');
+							}
+							el?.closest('.lqd-filepicker-label')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+							return false;
+						}
+						continue;
+					}
+
+					if (input.type === 'textarea' || input.type === 'text') {
+						const value = String(this.formValues[input.name] ?? '').trim();
+						if (!value) {
+							event.preventDefault();
+							if (typeof toastr !== 'undefined') {
+								toastr.error((input.label || input.name) + ' {{ __("is required.") }}');
+							}
+							document.getElementById(input.name)?.focus();
+							return false;
+						}
+					}
+				}
+
+				if (
+					this.selectedAction === 'luma-labs'
+					&& String(this.formValues.luma_labs_audio || '0') === '1'
+					&& !String(this.formValues.luma_labs_audio_prompt || '').trim()
+				) {
+					event.preventDefault();
+					if (typeof toastr !== 'undefined') {
+						toastr.error('{{ __("Audio description is required when AI audio is enabled. Include the language you want (e.g. “Urdu dialogue: …”).") }}');
+					}
+					document.getElementById('luma_labs_audio_prompt')?.focus();
+					return false;
+				}
+
+				return true;
+			},
 			focusOnPrompt() {
 				this.$nextTick(() => {
 					const textareaInput = (this.currentInputs || []).find((input) => input.type === 'textarea' && input.name !== 'negative_prompt');
@@ -771,31 +874,36 @@
 		method="post"
 		action="{{ route('dashboard.user.ai-video-pro.store') }}"
 		enctype="multipart/form-data"
+		novalidate
+		@submit="handleAiVideoProSubmit($event)"
 	>
 		@csrf
 
 		{{-- Tagline + Video credits in same row --}}
-		<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+		<div class="mb-4 mt-4 flex flex-wrap items-center justify-between gap-3">
 			<p class="text-sm font-medium  font-semibold leading-none text-heading-foreground">
 				{{ __('You can create amazing videos with AI Video Pro') }}
 			</p>
-			<div class="flex items-center gap-3 rounded-t-xl bg-foreground/[0.06] px-4 py-2.5 shadow-sm">
+			<div class="flex items-center gap-3 rounded-full border border-foreground/10 bg-background py-1.5 ps-4 pe-1.5 shadow-sm">
 				<div class="flex items-center gap-2">
-					<span class="size-2 shrink-0 rounded-full bg-primary/70" aria-hidden="true"></span>
+					<span class="size-2 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
 					<span class="text-sm font-medium tracking-tight text-foreground/80">{{ __('Video credits') }}</span>
 					<span class="text-sm font-semibold tabular-nums tracking-tight text-heading-foreground" x-text="(userVideoCredits ?? 0).toLocaleString()"></span>
 				</div>
 				<div class="h-4 w-px shrink-0 bg-foreground/15" aria-hidden="true"></div>
-				<div class="relative h-8 w-8 shrink-0">
-					<x-credit-list
-						ai-video
-						:unique-video-drivers="$uniqueVideoDrivers ?? []"
-						modal-trigger-pos="inline"
-						show-type="button"
-						class:modal-trigger="!size-8 !rounded-full border border-foreground/15 bg-foreground/[0.06] !p-0 inline-flex items-center justify-center text-foreground/70 transition-colors hover:bg-foreground/10 hover:border-foreground/25 hover:text-foreground"
-						class="!m-0 !min-h-0 !min-w-0 !p-0 !pe-8"
-					/>
-				</div>
+				<x-credit-list
+					ai-video
+					:unique-video-drivers="$uniqueVideoDrivers ?? []"
+					modal-trigger-pos="inline"
+					show-type="button"
+					modal-trigger-variant="ghost"
+					class:modal-trigger="!mt-2 !size-8 !min-w-0 !min-h-0 !rounded-full !p-0 !shadow-none !outline-none inline-flex items-center justify-center bg-primary/10 text-primary transition-colors hover:bg-primary hover:text-primary-foreground hover:!translate-y-0 hover:!shadow-none"
+					class="!m-0 !min-h-0 !min-w-0 !p-0 shrink-0"
+				>
+					<x-slot:trigger_label>
+						<x-tabler-eye class="size-[18px]" stroke-width="2" />
+					</x-slot:trigger_label>
+				</x-credit-list>
 			</div>
 		</div>
 
@@ -957,6 +1065,7 @@
 						})()">
 							<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 							</label>
 							<x-forms.input
 								::id="input.name"
@@ -980,6 +1089,7 @@
 						<div>
 							<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 							</label>
 							<x-forms.input
 								::id="input.name"
@@ -999,6 +1109,7 @@
 						<div>
 							<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 								<template x-if="input.tooltip">
 									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 										<span class="lqd-tooltip-icon opacity-40">
@@ -1040,6 +1151,7 @@
 						>
 							<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 								<template x-if="input.tooltip">
 									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 										<span class="lqd-tooltip-icon opacity-40">
@@ -1074,6 +1186,7 @@
 						<div class="flex w-full items-center justify-between rounded-md border p-3">
 							<div class="flex gap-3">
 								<span class="text-xs font-medium text-heading-foreground" x-text="input.label"></span>
+									@include('ai-video-pro::partials.required-field-badge')
 								<template x-if="input.tooltip">
 									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 										<span class="lqd-tooltip-icon opacity-40">
@@ -1084,7 +1197,7 @@
 								</template>
 							</div>
 							<x-forms.input
-								class="bg-foreground/30 checked:bg-primary"
+								class="!bg-foreground/30 checked:!bg-primary checked:!border-primary dark:checked:!bg-primary dark:checked:!border-primary"
 								type="checkbox"
 								::name="input.name"
 								switcher
@@ -1097,8 +1210,9 @@
 					{{-- File Input --}}
 					<template x-if="input.type === 'file'">
 						<div class="flex w-full flex-col gap-2">
-							<label class="text-xs font-medium text-label">
+							<label class="flex flex-wrap items-center gap-2 text-xs font-medium text-label">
 								<span x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 								<template x-if="input.tooltip">
 									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 										<span class="lqd-tooltip-icon opacity-40">
@@ -1165,7 +1279,19 @@
 							</label>
 							{{-- Show server-side validation error for required file fields --}}
 							<div class="mt-1">
+								@error('first_frame_url')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('last_frame_url')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
 								@error('reference_image_1_url')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('reference_image_2_url')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('reference_image_3_url')
 									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
 								@enderror
 								@error('image_url')
@@ -1210,8 +1336,9 @@
 					{{-- Range Input --}}
 					<template x-if="input.type === 'range'">
 						<div>
-							<label class="block text-sm font-medium mb-2">
+							<label class="mb-2 flex flex-wrap items-center gap-2 text-sm font-medium">
 								<span x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 								<span x-text="': ' + (formValues[input.name] || input.default)" class="text-foreground/60"></span>
 							</label>
 							<input
@@ -1309,6 +1436,7 @@
 						}">
 							<label class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 								<template x-if="input.tooltip">
 									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 										<span class="lqd-tooltip-icon opacity-40">
@@ -1688,6 +1816,7 @@
 						>
 							<label class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 								<template x-if="input.tooltip">
 									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 										<span class="lqd-tooltip-icon opacity-40">
@@ -1805,6 +1934,7 @@
 							<div>
 								<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 									<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 									<template x-if="input.tooltip">
 										<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 											<span class="lqd-tooltip-icon opacity-40">
@@ -1833,6 +1963,7 @@
 							<div>
 								<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 									<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 									<template x-if="input.tooltip">
 										<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 											<span class="lqd-tooltip-icon opacity-40">
@@ -1863,6 +1994,7 @@
 							<div class="flex w-full items-center justify-between rounded-md border p-3">
 								<div class="flex gap-3">
 									<span class="text-xs font-medium text-heading-foreground" x-text="input.label"></span>
+									@include('ai-video-pro::partials.required-field-badge')
 									<template x-if="input.tooltip">
 										<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 											<span class="lqd-tooltip-icon opacity-40">
@@ -1873,7 +2005,7 @@
 									</template>
 								</div>
 								<x-forms.input
-									class="bg-foreground/30 checked:bg-primary"
+									class="!bg-foreground/30 checked:!bg-primary checked:!border-primary dark:checked:!bg-primary dark:checked:!border-primary"
 									type="checkbox"
 									::name="input.name"
 									switcher
@@ -1888,6 +2020,7 @@
 							<div>
 								<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 									<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 									<template x-if="input.tooltip">
 										<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 											<span class="lqd-tooltip-icon opacity-40">

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Domains\Engine\Enums\EngineEnum;
 use App\Domains\Engine\Services\FalAIService;
+use App\Domains\Engine\Services\KieAIImageService;
 use App\Domains\Entity\Enums\EntityEnum;
 use App\Domains\Entity\Facades\Entity;
 use App\Enums\BedrockEngine;
@@ -1187,6 +1188,28 @@ class AIController extends Controller
             return $this->processGrokSyncImage($model, $prompt);
         }
 
+        // Nano Banana edit variants are served by Kie.ai, not Fal.
+        // Status polling is handled via the legacy Kie image task poller (`response = 'NB'`).
+        if (KieAIImageService::isNanoBananaKieEditEntity($model)) {
+            $requestId = KieAIImageService::dispatchNanoBananaKieEdit($model, $prompt, $this->collectNanoBananaEditImageUrls($param), [
+                'image_size'    => $param['aspect_ratio'] ?? $param['image_size'] ?? 'auto',
+                'aspect_ratio'  => $param['aspect_ratio'] ?? 'auto',
+                'resolution'    => $param['resolution'] ?? '1K',
+                'output_format' => $param['output_format'] ?? null,
+            ]);
+
+            return [
+                'engine'        => EngineEnum::FAL_AI, // keep queued sentinel handling in save flow
+                'response_code' => 'NB',
+                'requestId'     => $requestId,
+                'status'        => 'IN_QUEUE',
+                'output'        => asset(self::LOADING_GIF),
+                'prompt'        => $prompt,
+                'imageContent'  => null,
+                'nameOfImage'   => Str::random(12) . '-NANO-BANANA-EDIT-' . Str::slug(explode(' ', mb_substr($prompt, 0, 15))[0]) . '.png',
+            ];
+        }
+
         if ($model === EntityEnum::IDEOGRAM) {
             $requestId = FalAIService::ideogramGenerate($prompt);
         } elseif ($model === EntityEnum::FLUX_PRO_KONTEXT || $model === EntityEnum::FLUX_PRO_KONTEXT_MAX_MULTI) {
@@ -1204,6 +1227,61 @@ class AIController extends Controller
             'imageContent'          => null,
             'nameOfImage'           => Str::random(12) . '-FLUX-' . Str::slug(explode(' ', mb_substr($prompt, 0, 15))[0]) . '.png',
         ];
+    }
+
+    /**
+     * Normalize image inputs for Nano Banana Edit (Kie expects absolute image URLs).
+     *
+     * Accepts values from `image_src`, `image_input`, `image_urls`, or `image_reference`
+     * keys; supports string, array, and UploadedFile values.
+     *
+     * @return array<int, string>
+     */
+    private function collectNanoBananaEditImageUrls(array $param): array
+    {
+        $candidates = [];
+
+        foreach (['image_src', 'image_input', 'image_urls', 'image_reference'] as $key) {
+            if (! isset($param[$key]) || $param[$key] === '' || $param[$key] === null) {
+                continue;
+            }
+
+            $value = $param[$key];
+            if (is_array($value)) {
+                foreach ($value as $item) {
+                    $candidates[] = $item;
+                }
+            } else {
+                $candidates[] = $value;
+            }
+        }
+
+        $urls = [];
+        foreach ($candidates as $candidate) {
+            if ($candidate instanceof \Illuminate\Http\UploadedFile) {
+                try {
+                    $stored = $candidate->store('falai', 'public');
+                    if ($stored) {
+                        $urls[] = url('uploads/' . $stored);
+                    }
+                } catch (Exception $e) {
+                    Log::error('Nano Banana Edit upload failed', [
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+
+                continue;
+            }
+
+            if (! is_string($candidate) || trim($candidate) === '') {
+                continue;
+            }
+
+            $candidate = trim($candidate);
+            $urls[] = filter_var($candidate, FILTER_VALIDATE_URL) ? $candidate : url($candidate);
+        }
+
+        return array_values(array_unique(array_filter($urls)));
     }
 
     private function processGrokSyncImage(EntityEnum $model, string $prompt): array
@@ -1292,6 +1370,10 @@ class AIController extends Controller
 
     private function saveEntryToDatabase(array $imageDetails, User $user, OpenAIGenerator $post, string $code, string $savePath): UserOpenai
     {
+        // Allow per-image-details override of the response bucket so Kie-backed
+        // models (e.g. NANO_BANANA_EDIT) are polled by the Kie image task poller.
+        $responseCode = ! empty($imageDetails['response_code']) ? (string) $imageDetails['response_code'] : $code;
+
         $data = [
             'team_id'   => $user->team_id,
             'title'     => $imageDetails['nameOfImage'],
@@ -1299,7 +1381,7 @@ class AIController extends Controller
             'user_id'   => $user->id,
             'openai_id' => $post->id,
             'input'     => $imageDetails['prompt'],
-            'response'  => $code,
+            'response'  => $responseCode,
             'output'    => ThumbImage(url($savePath)),
             'hash'      => Str::random(256),
             'credits'   => 1,

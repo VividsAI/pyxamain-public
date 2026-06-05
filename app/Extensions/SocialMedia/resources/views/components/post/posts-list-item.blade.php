@@ -92,7 +92,7 @@
                 type="button"
                 class="z-10 size-9 flex items-center justify-center rounded-md border bg-background hover:bg-primary hover:text-white transition"
                 onclick="openLogsModal('{{ $post->id }}')"
-                title="{{ __('View Logs') }}"
+                title="{{ __('View publishing issue') }}"
             >
                 <x-tabler-file-text class="size-5" />
             </button>

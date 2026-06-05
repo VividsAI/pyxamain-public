@@ -182,9 +182,24 @@ class SkillParserService
         }
 
         $result = Skill::parseSkillMd($content);
+        $result = $this->applyGithubFileNameFallback($result, $filePath);
         $result['source_url'] = $url;
 
         return $result;
+    }
+
+    /**
+     * Whether the URL points to a single file on GitHub (blob URL with a file path).
+     */
+    public function isGithubBlobFileUrl(string $url): bool
+    {
+        try {
+            $parsed = $this->extractGithubOwnerRepo($url);
+        } catch (RuntimeException) {
+            return false;
+        }
+
+        return $parsed['path'] !== null && preg_match('/\.md$/i', $parsed['path']) === 1;
     }
 
     /**
@@ -235,6 +250,21 @@ class SkillParserService
      */
     public function scanGithubRepo(string $url): array
     {
+        if ($this->isGithubBlobFileUrl($url)) {
+            $parsed = $this->extractGithubOwnerRepo($url);
+            $path = $parsed['path'];
+            $name = pathinfo($path, PATHINFO_FILENAME) ?: basename($path);
+            $folder = dirname($path);
+
+            return [[
+                'path'        => $path,
+                'name'        => $name,
+                'folder'      => $folder === '.' ? '' : $folder,
+                'file_count'  => 0,
+                'single_file' => true,
+            ]];
+        }
+
         $tree = $this->fetchGithubTree($url);
 
         // Find all SKILL.md files to identify skill folders
@@ -385,6 +415,7 @@ class SkillParserService
         }
 
         $parsed = Skill::parseSkillMd($skillMdContent);
+        $parsed = $this->applyGithubFileNameFallback($parsed, $prefix . 'SKILL.md');
         $parsed['files'] = $files;
 
         return $parsed;
@@ -416,7 +447,44 @@ class SkillParserService
             throw new RuntimeException(__('Could not fetch :path from the repository.', ['path' => $filePath]));
         }
 
-        return Skill::parseSkillMd($content);
+        $result = Skill::parseSkillMd($content);
+
+        return $this->applyGithubFileNameFallback($result, $filePath);
+    }
+
+    /**
+     * Use the markdown filename as the skill name when frontmatter omits it.
+     *
+     * @param  array{name: string, description: string, instructions: string, bundled_resources: array|null}  $parsed
+     * @return array{name: string, description: string, instructions: string, bundled_resources: array|null}
+     */
+    private function applyGithubFileNameFallback(array $parsed, ?string $filePath): array
+    {
+        if (! empty($parsed['name']) || $filePath === null) {
+            return $parsed;
+        }
+
+        $parsed['name'] = pathinfo($filePath, PATHINFO_FILENAME) ?: basename($filePath);
+
+        if (empty($parsed['description'])) {
+            $parsed['description'] = $parsed['name'];
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * Import a single markdown file from a GitHub blob URL.
+     *
+     * @return array{name: string, description: string, instructions: string, bundled_resources: array|null, source_url: string}
+     */
+    public function importGithubSingleFile(string $url): array
+    {
+        if (! $this->isGithubBlobFileUrl($url)) {
+            throw new RuntimeException(__('Please provide a direct GitHub link to a single .md file (e.g., https://github.com/owner/repo/blob/main/path/file.md).'));
+        }
+
+        return $this->parseGithubUrl($url);
     }
 
     /**
@@ -566,6 +634,69 @@ class SkillParserService
         }
 
         return $bundledResources;
+    }
+
+    /**
+     * Extract the body of a ```skill fenced block from assistant text.
+     */
+    public function extractSkillBlockFromText(string $text): ?string
+    {
+        $normalized = preg_replace('/<br\s*\/?>/i', "\n", $text) ?? $text;
+
+        if (preg_match('/```skill\s*\n([\s\S]*?)```/i', $normalized, $matches)) {
+            return trim($matches[1]);
+        }
+
+        return null;
+    }
+
+    /**
+     * Parse multi-file skill content (===FILE: path=== delimiters).
+     *
+     * @return array<int, array{path: string, content: string}>
+     */
+    public function parseMultiFileSkillContent(string $content): array
+    {
+        $content = trim($content);
+        $delimiterPattern = '/^===FILE:\s*(.+?)\s*===$/m';
+        $parts = [];
+        $lastPath = null;
+        $lastIndex = 0;
+
+        if (preg_match_all($delimiterPattern, $content, $matches, PREG_OFFSET_CAPTURE)) {
+            foreach ($matches[0] as $index => $match) {
+                $offset = $match[1];
+
+                if ($lastPath !== null) {
+                    $segment = substr($content, $lastIndex, $offset - $lastIndex);
+                    $parts[] = [
+                        'path'    => $lastPath,
+                        'content' => trim($segment),
+                    ];
+                }
+
+                $lastPath = trim($matches[1][$index][0]);
+                $lastIndex = $offset + strlen($match[0]);
+            }
+
+            if ($lastPath !== null) {
+                $parts[] = [
+                    'path'    => $lastPath,
+                    'content' => trim(substr($content, $lastIndex)),
+                ];
+            }
+        }
+
+        if ($parts === []) {
+            return [
+                [
+                    'path'    => 'SKILL.md',
+                    'content' => $content,
+                ],
+            ];
+        }
+
+        return $parts;
     }
 
     /**

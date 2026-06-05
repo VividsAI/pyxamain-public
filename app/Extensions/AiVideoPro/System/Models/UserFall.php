@@ -42,13 +42,15 @@ class UserFall extends Model
     }
 
     /**
-     * Returns total restored video credits for a user.
+     * Sum of video credits recorded on `user_fall` rows that were never refunded (`video_credits_restored_at`
+     * is only set when a failed generation restores credits to the user).
      */
     public static function getTotalCreditUsedByUserId(int $userId): int
     {
         return (int) self::query()
             ->where('user_id', $userId)
-            ->whereNotNull('video_credits_restored_at')
+            ->whereNull('video_credits_restored_at')
+            ->where('status', 'complete')
             ->sum('model_credit_cost');
     }
 

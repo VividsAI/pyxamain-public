@@ -28,10 +28,17 @@ class ContentManagerSettingsController extends Controller
             'media_allowed_types'     => 'required|string',
         ]);
 
+        $normalizedAllowedTypes = collect(explode(',', (string) $request->media_allowed_types))
+            ->map(static fn ($type) => strtolower(trim($type)))
+            ->filter(static fn ($type) => $type !== '')
+            ->unique()
+            ->values()
+            ->implode(',');
+
         setting([
             'media_max_files'         => $request->media_max_files,
             'media_max_size'          => $request->media_max_size,
-            'media_allowed_types'     => $request->media_allowed_types,
+            'media_allowed_types'     => $normalizedAllowedTypes,
             'content_manager_enabled' => $request->has('content_manager_enabled') ? '1' : '0',
         ])->save();
 

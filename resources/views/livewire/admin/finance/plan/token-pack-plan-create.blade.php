@@ -170,6 +170,21 @@
                             />
                         </x-form.group>
                     </div>
+                    <div class="mt-3 w-1/2">
+                        <x-form.group
+                            label="{{ __('Skills Limit') }}"
+                            tooltip="{{ __('Total skills limit included in this plan') }}"
+                            error="plan.skills_limit"
+                        >
+                            <x-form.stepper
+                                class="{{ $errors->has('plan.skills_limit') ? 'border-2 border-rose-500' : '' }}"
+                                wire:model="plan.skills_limit"
+                                step="1"
+                                min="0"
+                                placeholder="{{ __('Skills Limit') }}"
+                            />
+                        </x-form.group>
+                    </div>
                 </div>
             </div>
         @endif

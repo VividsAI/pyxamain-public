@@ -93,88 +93,46 @@
                 </div>
             </template>
 
-            <!-- Generated Images Section -->
-            <template x-if="completedCount > 0 || completedImages.length > 0">
+            <!-- Recent completed (latest 5 from DB) -->
+            <template x-if="recentCompletedImages.length > 0">
                 <div :class="{ 'border-t': inProgressCount > 0 }">
                     <p class="m-0 block border-b px-4 py-3 text-4xs font-medium uppercase tracking-widest text-foreground/50">
                         {{ __('Generated Images') }}
+                        <span class="normal-case tracking-normal text-foreground/40">({{ __('latest') }} <span x-text="recentLimit"></span>)</span>
                     </p>
-
-                    <div
-                        class="w-full"
-                        x-ref="completedImagesContainer"
-                        @scroll="handleScroll"
-                    >
-                        <template x-for="item in flattenedCompletedImages" :key="item.uniqueKey">
-                            <div
-                                class="image-result flex w-full cursor-pointer items-center gap-3 border-b px-6 py-3.5 transition last:border-b-0 hover:bg-foreground/5"
-                                style="order: var(--item-order);"
-                                :style="'order: ' + item.sortOrder"
-                                data-id-prefix="topnav"
-                                :data-id="`topnav-${item.imageId}-${item.imageIndex}`"
-                                :data-payload="JSON.stringify({ ...item.image, url: item.url, output: item.url, title: item.image.prompt, input: item.image.prompt, prompt: item.image.prompt })"
-                                @click="openImageModal(item.image, item.url, item.imageIndex); toggle('collapse')"
-                            >
-                                <img
-                                    class="size-6 shrink-0 rounded object-cover"
-                                    src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2UwZTBlMCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIvPjwvc3ZnPg=="
-                                    :data-src="`${(item.thumbnail || item.url).startsWith('upload') ? '/' : ''}${item.thumbnail || item.url}`"
-                                    :alt="item.image.prompt"
-									x-intersect:enter.once="$el.src = $el.getAttribute('data-src')"
-                                >
-                                <p
-                                    class="m-0 truncate text-2xs font-medium"
-                                    :title="item.image.prompt"
-                                    x-text="item.image.prompt"
-                                ></p>
-                            </div>
-                        </template>
-
-                        <!-- Loading indicator -->
+                    <template x-for="image in recentCompletedImages" :key="'completed-' + image.id">
                         <div
-                            x-show="loadingMore"
-                            class="flex items-center justify-center gap-2 px-6 py-3.5 text-foreground/50"
+                            class="image-result flex w-full cursor-pointer items-center gap-3 border-b px-6 py-3.5 transition last:border-b-0 hover:bg-foreground/5"
+                            data-id-prefix="topnav"
+                            :data-id="`topnav-${image.id}-0`"
+                            :data-payload="JSON.stringify({ ...image, url: image.url, output: image.url, title: image.prompt, input: image.prompt, prompt: image.prompt })"
+                            @click="openImageModal(image); toggle('collapse')"
                         >
-                            <svg
-                                class="size-4 animate-spin"
-                                xmlns="http://www.w3.org/2000/svg"
-                                fill="none"
-                                viewBox="0 0 24 24"
+                            <img
+                                class="size-6 shrink-0 rounded object-cover"
+                                src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI2UwZTBlMCI+PHJlY3Qgd2lkdGg9IjI0IiBoZWlnaHQ9IjI0IiByeD0iNCIvPjwvc3ZnPg=="
+                                :data-src="image.thumbnail || image.url"
+                                :alt="image.prompt"
+                                x-intersect:enter.once="if ($el.dataset.src) { $el.src = $el.dataset.src }"
                             >
-                                <circle
-                                    class="opacity-25"
-                                    cx="12"
-                                    cy="12"
-                                    r="10"
-                                    stroke="currentColor"
-                                    stroke-width="4"
-                                ></circle>
-                                <path
-                                    class="opacity-75"
-                                    fill="currentColor"
-                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                ></path>
-                            </svg>
-                            <span class="text-2xs">{{ __('Loading...') }}</span>
+                            <p
+                                class="m-0 truncate text-2xs font-medium"
+                                :title="image.prompt"
+                                x-text="image.prompt"
+                            ></p>
                         </div>
-
-                        <!-- Load more trigger (invisible sentinel element for infinite scroll) -->
-                        <div
-                            x-show="hasMoreImages && !loadingMore"
-                            x-intersect:enter="loadMoreImages"
-                            class="h-1"
-                        ></div>
-                    </div>
+                    </template>
                 </div>
             </template>
 
-            <!-- Failed Images Section -->
-            <template x-if="failedCount > 0">
-                <div :class="{ 'border-t': inProgressCount > 0 || completedCount > 0 }">
+            <!-- Recent failed (latest 5 from DB) -->
+            <template x-if="recentFailedImages.length > 0">
+                <div :class="{ 'border-t': inProgressCount > 0 || recentCompletedImages.length > 0 }">
                     <p class="m-0 block border-b px-4 py-3 text-4xs font-medium uppercase tracking-widest text-foreground/50">
                         {{ __('Failed') }}
+                        <span class="normal-case tracking-normal text-foreground/40">({{ __('latest') }} <span x-text="recentLimit"></span>)</span>
                     </p>
-                    <template x-for="image in failedImages" :key="'failed-' + image.id">
+                    <template x-for="image in recentFailedImages" :key="'failed-' + image.id">
                         <div class="flex items-start gap-3 border-b px-6 py-3.5 last:border-b-0">
                             <div class="mt-0.5 inline-grid size-6 shrink-0 place-items-center rounded bg-red-500/10 text-red-700 dark:text-red-300">
                                 <x-tabler-alert-circle class="size-4" />
@@ -188,12 +146,12 @@
                 </div>
             </template>
 
-            <template x-if="completedCount === 0 && inProgressCount === 0">
+            <template x-if="inProgressCount === 0 && recentCompletedImages.length === 0 && recentFailedImages.length === 0">
                 <x-empty-state
                     class="p-5"
                     icon="tabler-photo-off"
                     title="{{ __('No images yet') }}"
-                    description="{{ __('Your generated images will appear here') }}"
+                    description="{{ __('Your generations will appear here') }}"
                 />
             </template>
         </x-slot:dropdown>
@@ -206,38 +164,14 @@
             document.addEventListener('alpine:init', () => {
                 Alpine.data('aiImageProGenerationsDropdown', () => ({
                     inProgressCount: {{ $imageStats['in_progress_count'] ?? 0 }},
-                    completedCount: {{ $imageStats['completed_count'] ?? 0 }},
-                    failedCount: {{ $imageStats['failed_count'] ?? 0 }},
                     inProgressImages: @json($imageStats['in_progress_images'] ?? []),
-                    failedImages: @json($imageStats['failed_images'] ?? []),
-                    completedImages: @json($imageStats['completed_images'] ?? []),
-                    failedFallback: 'Generation failed',
+                    recentCompletedImages: @json($imageStats['completed_images'] ?? []),
+                    recentFailedImages: @json($imageStats['failed_images'] ?? []),
+                    recentLimit: {{ $imageStats['recent_limit'] ?? 5 }},
+                    failedFallback: @json(__('Generation failed')),
                     pollingInterval: null,
-                    imagesLoaded: false,
-                    currentPage: 1,
-                    hasMoreImages: {{ ($imageStats['completed_count'] ?? 0) > 20 ? 'true' : 'false' }},
-                    loadingMore: false,
-
-                    get flattenedCompletedImages() {
-                        const items = [];
-                        let sortOrder = 0;
-                        for (const image of this.completedImages) {
-                            if (image.generated_images && image.generated_images.length > 0) {
-                                for (let index = 0; index < image.generated_images.length; index++) {
-                                    items.push({
-                                        uniqueKey: `${image.id}-${index}`,
-                                        imageId: image.id,
-                                        imageIndex: index,
-                                        url: image.generated_images[index],
-                                        thumbnail: image.thumbnails?.[index] || image.generated_images[index],
-                                        image: image,
-                                        sortOrder: sortOrder++
-                                    });
-                                }
-                            }
-                        }
-                        return items;
-                    },
+                    lastCompletedCount: {{ $imageStats['completed_count'] ?? 0 }},
+                    lastFailedCount: {{ $imageStats['failed_count'] ?? 0 }},
 
                     init() {
                         this.startPolling();
@@ -286,30 +220,40 @@
                             const response = await fetch('{{ route('ai-image-pro.stats') }}');
                             const data = await response.json();
 
-                            // Check if any images completed (transitioned from in-progress to completed)
                             const hadInProgress = this.inProgressCount > 0;
                             const previousInProgressCount = this.inProgressCount;
+                            const completedCount = data.completed_count || 0;
+                            const failedCount = data.failed_count || 0;
 
                             this.inProgressCount = data.in_progress_count;
-                            this.inProgressImages = data.in_progress_images;
-                            this.failedCount = data.failed_count || 0;
-                            this.failedImages = data.failed_images || [];
+                            this.inProgressImages = data.in_progress_images || [];
+                            this.recentCompletedImages = data.completed_images || [];
+                            this.recentFailedImages = data.failed_images || [];
+                            if (typeof data.recent_limit === 'number') {
+                                this.recentLimit = data.recent_limit;
+                            }
+
                             if (typeof data.user_image_credits === 'number') {
                                 window.dispatchEvent(new CustomEvent('ai-image-credits-updated', {
                                     detail: { credits: data.user_image_credits }
                                 }));
                             }
 
-                            // When images complete, reset pagination and reload completed images
-                            if (hadInProgress && this.inProgressCount < previousInProgressCount) {
-                                this.currentPage = 1;
-                                this.completedImages = data.completed_images;
-                                this.completedCount = data.completed_count;
-                                this.hasMoreImages = data.completed_count > 20;
+                            const shouldRefreshCreations = (
+                                (hadInProgress && this.inProgressCount < previousInProgressCount)
+                                || completedCount > this.lastCompletedCount
+                                || failedCount !== this.lastFailedCount
+                            );
+
+                            if (shouldRefreshCreations) {
+                                this.lastCompletedCount = completedCount;
+                                this.lastFailedCount = failedCount;
                                 this.refreshDashboard();
                             }
 
-                            if (this.inProgressCount === 0) {
+                            if (this.inProgressCount > 0) {
+                                this.startPolling();
+                            } else {
                                 this.stopPolling();
                             }
                         } catch (error) {
@@ -317,82 +261,27 @@
                         }
                     },
 
-                    async loadMoreImages() {
-                        if (this.loadingMore || !this.hasMoreImages) {
+                    refreshDashboard() {
+                        window.dispatchEvent(new CustomEvent('ai-images-completed'));
+                    },
+
+                    openImageModal(image) {
+                        if (!image?.url) {
                             return;
                         }
 
-                        this.loadingMore = true;
-
-                        try {
-                            const nextPage = this.currentPage + 1;
-                            const response = await fetch(`{{ route('ai-image-pro.completed-images') }}?page=${nextPage}`);
-                            const data = await response.json();
-
-                            if (data.images && data.images.length > 0) {
-                                this.completedImages = [...this.completedImages, ...data.images];
-                                this.currentPage = data.page;
-                                this.hasMoreImages = data.has_more;
-                            } else {
-                                this.hasMoreImages = false;
-                            }
-                        } catch (error) {
-                            console.error('Error loading more images:', error);
-                        } finally {
-                            this.loadingMore = false;
-                        }
-                    },
-
-                    handleScroll(event) {
-                        const container = event.target;
-                        const scrollTop = container.scrollTop;
-                        const scrollHeight = container.scrollHeight;
-                        const clientHeight = container.clientHeight;
-
-                        // Load more when user is near the bottom (within 100px)
-                        if (scrollHeight - scrollTop - clientHeight < 100) {
-                            this.loadMoreImages();
-                        }
-                    },
-
-                    refreshDashboard() {
-                        window.dispatchEvent(new CustomEvent('ai-images-completed', {
-                            detail: {
-                                completedImages: this.completedImages
-                            }
-                        }));
-                    },
-
-                    // Open modal using parent component
-                    openImageModal(image, generatedImageUrl, index) {
-                        // Create a complete image data object
-                        const uniqueId = `topnav-${image.id}-${index}`;
                         const imageData = {
                             id: image.id,
-                            url: generatedImageUrl,
-                            output: generatedImageUrl,
+                            url: image.url,
+                            output: image.url,
                             title: image.prompt,
                             input: image.prompt,
                             prompt: image.prompt,
-                            date: image.date || 'Today',
-                            model: image.model || null,
-                            style: image.style || null,
-                            ratio: image.ratio || null,
-                            credits: image.credits || null,
-                            can_publish: image.can_publish || false,
-                            published: image.published || false,
-                            tags: image.tags || [],
-                            user: image.user || null
                         };
 
-                        // Get parent component and call setActiveModal with the unique ID
                         const parentEl = document.querySelector('.lqd-adv-img-editor');
-                        if (parentEl && parentEl._x_dataStack && parentEl._x_dataStack[0]) {
-                            const parentData = parentEl._x_dataStack[0];
-                            if (parentData.setActiveModal) {
-                                // Use the parent modal API so image loading state is initialized correctly.
-                                parentData.setActiveModal(imageData, uniqueId);
-                            }
+                        if (parentEl?._x_dataStack?.[0]?.setActiveModal) {
+                            parentEl._x_dataStack[0].setActiveModal(imageData, `topnav-${image.id}-0`);
                         }
                     },
                 }))

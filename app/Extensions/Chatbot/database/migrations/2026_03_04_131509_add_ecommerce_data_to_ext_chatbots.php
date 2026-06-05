@@ -12,14 +12,30 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('ext_chatbots', function (Blueprint $table) {
-            $table->boolean('is_shop')->default(false);
-            $table->string('shop_source')->nullable();
-            $table->json('shop_features')->nullable();
-            $table->string('shopify_domain')->nullable();
-            $table->string('shopify_access_token')->nullable();
-            $table->string('woocommerce_domain')->nullable();
-            $table->string('woocommerce_consumer_key')->nullable();
-            $table->string('woocommerce_consumer_secret')->nullable();
+            if (! Schema::hasColumn('ext_chatbots', 'is_shop')) {
+                $table->boolean('is_shop')->default(false);
+            }
+            if (! Schema::hasColumn('ext_chatbots', 'shop_source')) {
+                $table->string('shop_source')->nullable();
+            }
+            if (! Schema::hasColumn('ext_chatbots', 'shop_features')) {
+                $table->json('shop_features')->nullable();
+            }
+            if (! Schema::hasColumn('ext_chatbots', 'shopify_domain')) {
+                $table->string('shopify_domain')->nullable();
+            }
+            if (! Schema::hasColumn('ext_chatbots', 'shopify_access_token')) {
+                $table->string('shopify_access_token')->nullable();
+            }
+            if (! Schema::hasColumn('ext_chatbots', 'woocommerce_domain')) {
+                $table->string('woocommerce_domain')->nullable();
+            }
+            if (! Schema::hasColumn('ext_chatbots', 'woocommerce_consumer_key')) {
+                $table->string('woocommerce_consumer_key')->nullable();
+            }
+            if (! Schema::hasColumn('ext_chatbots', 'woocommerce_consumer_secret')) {
+                $table->string('woocommerce_consumer_secret')->nullable();
+            }
         });
     }
 

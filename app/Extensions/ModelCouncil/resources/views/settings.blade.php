@@ -195,18 +195,26 @@
                         );
                     },
                     init(initialEngine, initialModel, modelsByEngine, engines) {
-                        this.selectedEngine = initialEngine;
-                        this.selectedModel = initialModel;
                         this.modelsByEngine = modelsByEngine || {};
                         this.engines = engines || [];
-                        this.syncModels();
+                        this.models = this.modelsByEngine?.[initialEngine] || [];
+
+                        this.$nextTick(() => {
+                            this.selectedEngine = initialEngine;
+                            this.$nextTick(() => {
+                                const hasModel = this.models.find(model => model.value === initialModel);
+                                this.selectedModel = hasModel ? initialModel : (this.models[0]?.value || '');
+                            });
+                        });
                     },
                     syncModels() {
                         this.models = this.modelsByEngine?.[this.selectedEngine] || [];
 
-                        if (!this.models.find(model => model.value === this.selectedModel)) {
-                            this.selectedModel = this.models[0]?.value || '';
-                        }
+                        this.$nextTick(() => {
+                            if (!this.models.find(model => model.value === this.selectedModel)) {
+                                this.selectedModel = this.models[0]?.value || '';
+                            }
+                        });
                     },
                 }));
             });

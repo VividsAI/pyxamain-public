@@ -5,6 +5,8 @@ namespace MagicAI\Updater\Controllers;
 use App\Helpers\Classes\InstallationHelper;
 use Exception;
 use Illuminate\Contracts\Routing\ResponseFactory;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 use Illuminate\Contracts\View\Factory;
 use Illuminate\Contracts\View\View;
 use Illuminate\Foundation\Application;
@@ -169,6 +171,14 @@ class UpdaterController
 
     public function forPanel(): JsonResponse
     {
-        return response()->json(Updater::forPanel());
+        try {
+            return response()->json(Updater::forPanel());
+        } catch (Throwable $e) {
+            Log::warning('MagicAI updater for-panel check failed', [
+                'message' => $e->getMessage(),
+            ]);
+
+            return response()->json([]);
+        }
     }
 }

@@ -65,18 +65,18 @@ class CheckTemplateTypeAndPlan
             'dashboard.user.openai.articlewizard.new'     => 'ai_article_wizard_generator',
             'dashboard.user.openai.webchat.workbook'     => 'ai_webchat',
             'dashboard.user.openai.rewriter'              => 'ai_rewriter',
-            'dashboard.user.seo.index'                    => 'seo',
+            'dashboard.user.seo.index'                    => 'seo_tool_extension',
             'dashboard.user.brand.index'                  => 'brand_voice',
             'dashboard.support.list'                      => 'support',
             'dashboard.user.photo-studio.index'           => 'photo_studio_extension',
             'dashboard.user.automation.index'             => 'ai_social_media_extension',
             'dashboard.user.automation.list'              => 'ai_social_media_extension',
             'dashboard.chatbot.index'                     => 'ext_chat_bot',
-            'dashboard.user.social-media.calendar'        => 'ext_social_media_dropdown',
-            'dashboard.user.social-media.post.index'      => 'ext_social_media_dropdown',
-            'dashboard.user.social-media.platforms'       => 'ext_social_media_dropdown',
-            'dashboard.user.social-media.campaign.index'  => 'ext_social_media_dropdown',
-            'dashboard.user.social-media.index'           => 'ext_social_media_dropdown',
+            'dashboard.user.social-media.calendar'        => 'social_media_extension',
+            'dashboard.user.social-media.post.index'      => 'social_media_extension',
+            'dashboard.user.social-media.platforms'       => 'social_media_extension',
+            'dashboard.user.social-media.campaign.index'  => 'social_media_extension',
+            'dashboard.user.social-media.index'           => 'social_media_extension',
             'dashboard.user.ai-video-pro.index'           => 'ai_video_pro',
             'dashboard.user.ai-music-pro.index'           => 'ext_ai_music_pro',
             'dashboard.user.ai-presentation.index'        => 'ai_presentation',
@@ -144,6 +144,7 @@ class CheckTemplateTypeAndPlan
             'support',
             'ext_ai_music_pro',
             'ai_presentation',
+            'seo_tool_extension'
         ];
         // if openai record exist or slug is in the list of slugs that are not in openai generator
         if ($openAi || in_array($slug, $slugsNotInOpenAiGenerator, true)) {
@@ -165,8 +166,7 @@ class CheckTemplateTypeAndPlan
 
         if (
             ($slug === 'ai_video_pro' && isset($openAiItems['ai_video_pro']) && $openAiItems['ai_video_pro'] === true) ||
-            ($slug === 'social_media_extension' && isset($openAiItems['social_media_extension']) && $openAiItems['social_media_extension'] === true) ||
-            ($slug === 'ext_social_media_dropdown' && isset($openAiItems['ext_social_media_dropdown']) && $openAiItems['ext_social_media_dropdown'] === true)
+            ($slug === 'social_media_extension' && isset($openAiItems['social_media_extension']) && $openAiItems['social_media_extension'] === true)
         ) {
             return true;
         }

@@ -11,6 +11,8 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use JsonException;
+use Psr\Http\Message\StreamInterface;
 
 class AnthropicService
 {
@@ -29,15 +31,85 @@ class AnthropicService
 
     public function stream(): PromiseInterface|Response
     {
+        return $this->sendRequest();
+    }
+
+    /**
+     * POST with HTTP streaming and invoke $onEvent for each Anthropic SSE payload.
+     */
+    public function streamEvents(callable $onEvent): Response
+    {
+        $response = $this->sendRequest(httpStream: true);
+
+        if (! $response->successful()) {
+            return $response;
+        }
+
+        $stream = $response->toPsrResponse()->getBody();
+
+        while (! $stream->eof()) {
+            if (connection_aborted()) {
+                break;
+            }
+
+            $line = self::readStreamLine($stream);
+
+            if ($line === '') {
+                continue;
+            }
+
+            $event = self::parseStreamLine($line);
+
+            if ($event !== null) {
+                $onEvent($event);
+            }
+        }
+
+        return $response;
+    }
+
+    public static function parseStreamLine(string $line): ?object
+    {
+        if (! str_contains($line, 'data:')) {
+            return null;
+        }
+
+        $data = trim(substr($line, strpos($line, 'data:') + strlen('data:')));
+
+        if ($data === '' || $data === '[DONE]') {
+            return null;
+        }
+
+        try {
+            return json_decode($data, false, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return null;
+        }
+    }
+
+    private function sendRequest(bool $httpStream = false): PromiseInterface|Response
+    {
         $client = $this->client();
 
-        $system = (bool) $this->system;
+        if ($httpStream) {
+            $client = $client
+                ->withOptions(['stream' => true])
+                ->timeout(max(120, (int) setting('anthropic_timeout', 30)));
+        }
 
+        return $client->post(self::ENDPOINT, $this->buildRequestBody());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildRequestBody(): array
+    {
+        $system = (bool) $this->system;
         $hasTools = ! empty($this->tools);
-        $model = $this->resolveModel();
 
         $body = Helper::arrayMerge($system, [
-            'model'      => $model,
+            'model'      => $this->resolveModel(),
             'max_tokens' => (int) setting('anthropic_max_output_length', 1024),
             'messages'   => $this->messages,
             'stream'     => $this->isStream(),
@@ -49,7 +121,26 @@ class AnthropicService
             $body['tools'] = $this->tools;
         }
 
-        return $client->post(self::ENDPOINT, $body);
+        return $body;
+    }
+
+    private static function readStreamLine(StreamInterface $stream): string
+    {
+        $buffer = '';
+
+        while (! $stream->eof()) {
+            if ('' === ($byte = $stream->read(1))) {
+                return $buffer;
+            }
+
+            $buffer .= $byte;
+
+            if ($byte === "\n") {
+                break;
+            }
+        }
+
+        return $buffer;
     }
 
     public function client(): PendingRequest

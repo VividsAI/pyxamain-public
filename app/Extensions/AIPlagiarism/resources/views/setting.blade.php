@@ -26,7 +26,7 @@
                                 <div class="col-md-12">
                                     <div
                                         class="form-control border-none p-0 mb-3 [&_.select2-selection--multiple]:!border-[--tblr-border-color] [&_.select2-selection--multiple]:!p-[1em_1.23em] [&_.select2-selection--multiple]:!rounded-[--tblr-border-radius]">
-                                        <label class="form-label">{{ __('Plagiarism API Key') }}</label>
+                                        <label class="form-label">{{ __('Winston AI API Key (Bearer token)') }}</label>
                                         <input type="text" class="form-control" id="plagiarism_api_key"
                                             name="plagiarism_api_key" value="{{ $settings_two->plagiarism_key }}"
                                             required>
@@ -52,7 +52,13 @@
                                                 <path d="M12 9v4"></path>
                                                 <path d="M12 17h.01"></path>
                                             </svg>
-                                            {{ __('Please ensure that your Plagiarism api key is fully functional and billing defined on your Plagiarism account.') }}
+                                            {{ __('Get your API key from gowinston.ai → Dashboard → API. Paste only the key (no "Bearer" prefix). Copy carefully — characters like 0 (zero) and O (letter) must match exactly.') }}
+                                            <a
+                                                class="mt-2 block underline"
+                                                href="https://gowinston.ai"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >{{ __('Open Winston AI') }}</a>
                                         </div>
                                         {{-- <a href="https://serper.dev" target="_blank">{{ __('Get Perper Api Key') }}</a> --}}
 

@@ -527,6 +527,42 @@ content.innerHTML = `
     function logsEscCloser(e){ if(e.key === 'Escape') closeLogsModal(); }
     function closeLogsModal(){ hideLogsModal(); }
 
+    function renderFormattedLogItem(log) {
+        const formatted = log.formatted || {};
+        const createdAt = formatDate(log.created_at);
+        const title = escapeHtml(formatted.title || @json(__('Publishing failed')));
+        const summary = escapeHtml(formatted.summary || @json(__('Something went wrong while publishing your post.')));
+        const willRetry = Boolean(formatted.will_retry);
+        const platformErrors = Array.isArray(formatted.platform_errors) ? formatted.platform_errors : [];
+
+        const retryNotice = willRetry
+            ? `<p class="mt-3 mb-0 text-xs text-blue-700 dark:text-blue-300">${escapeHtml(@json(__('We\'ll automatically retry publishing this post.')))}</p>`
+            : '';
+
+        const platformList = platformErrors.length > 1
+            ? `<div class="mt-3 space-y-2">
+                ${platformErrors.map(item => `
+                    <div class="rounded-lg bg-black/5 dark:bg-white/5 p-3">
+                        <p class="mb-1 text-xs font-semibold uppercase tracking-wide text-foreground/60">${escapeHtml(item.platform || '')}</p>
+                        <p class="mb-0 text-sm leading-relaxed">${escapeHtml(item.message || '')}</p>
+                    </div>
+                `).join('')}
+               </div>`
+            : '';
+
+        return `
+            <div class="rounded-lg border border-black/5 dark:border-white/10 p-4 bg-black/[0.01] dark:bg-white/[0.02]">
+                <div class="flex items-start justify-between gap-3 mb-2">
+                    <h3 class="text-sm font-semibold mb-0">${title}</h3>
+                    <span class="shrink-0 text-xs text-foreground/60">${createdAt}</span>
+                </div>
+                <p class="text-sm leading-relaxed text-foreground/80 mb-0">${summary}</p>
+                ${platformList}
+                ${retryNotice}
+            </div>
+        `;
+    }
+
     function openLogsModal(postId) {
         const content = document.getElementById('logsContent');
         content.innerHTML = `
@@ -557,23 +593,7 @@ content.innerHTML = `
                     return;
                 }
 
-                const items = logs.map(log => {
-                    const createdAt = formatDate(log.created_at);
-                    const status = escapeHtml(log.status || '');
-                    const response = typeof log.response === 'object'
-                        ? escapeHtml(JSON.stringify(log.response, null, 2))
-                        : escapeHtml(String(log.response ?? ''));
-
-                    return `
-                        <div class="rounded-lg border border-black/5 dark:border-white/10 p-3 bg-black/[0.01] dark:bg-white/[0.02]">
-                            <div class="flex items-center justify-between mb-1.5 text-xs text-foreground/70">
-                                <span class="font-semibold">${status || 'failed'}</span>
-                                <span>${createdAt}</span>
-                            </div>
-                            <pre class="mt-1 max-h-64 overflow-auto rounded bg-black/5 dark:bg-white/5 p-2 text-[11px] leading-snug whitespace-pre-wrap">${response}</pre>
-                        </div>
-                    `;
-                }).join('');
+                const items = logs.map(log => renderFormattedLogItem(log)).join('');
 
                 content.innerHTML = items;
             })

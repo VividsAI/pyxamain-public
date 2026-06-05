@@ -30,6 +30,7 @@ class OpenAiHelper
             $trainedData[] = $chatbotDataId;
 
             $page = $text;
+            $createdVector = false;
 
             if (! mb_check_encoding($text, 'UTF-8')) {
                 $page = mb_convert_encoding($text, 'UTF-8', mb_detect_encoding($text));
@@ -58,6 +59,7 @@ class OpenAiHelper
                             ]);
 
                             self::trained($chatbotDataId);
+                            $createdVector = true;
 
                             $meta_index++;
                         }
@@ -81,12 +83,19 @@ class OpenAiHelper
                             ]);
 
                             self::trained($chatbotDataId);
+                            $createdVector = true;
                             $meta_index++;
                         }
                     } catch (Exception $e) {
                         //                        dd($e->getMessage());
                     }
                 }
+            }
+
+            // For very short or empty inputs, a vector may not be generated due to minimum length guard.
+            // Mark them as trained to prevent permanent "waiting" state after a successful training action.
+            if (! $createdVector && mb_strlen(trim((string) $page)) <= 10) {
+                self::trained($chatbotDataId);
             }
         }
     }

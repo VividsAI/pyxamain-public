@@ -5,9 +5,23 @@
 
 <div
     class="image-result group relative cursor-pointer overflow-hidden rounded-[3px] bg-foreground/[2%]"
-    x-data="{ inView: false, imageLoaded: false, imageKey: null, failedFallback: 'Generation failed' }"
+    x-data="{
+        inView: false,
+        imageLoaded: false,
+        imageKey: null,
+        failedFallback: 'Generation failed',
+        isFailed() {
+            return image.status === 'FAILED' || image.isFailed;
+        }
+    }"
     x-intersect:enter.margin.250px.once="inView = true"
-    x-effect="if (imageKey !== image.id) { imageLoaded = false; imageKey = image.id; }"
+    x-effect="if (imageKey !== image.id) {
+        imageLoaded = false;
+        imageKey = image.id;
+        if (isFailed()) {
+            imageLoaded = true;
+        }
+    }"
     @if ($isDynamic) :style="{ aspectRatio: image.aspect_ratio || '1/1' }"
     @else
         style="aspect-ratio: {{ $aspect_ratio }};" @endif
@@ -17,17 +31,31 @@
     @click="setActiveModal(image, galleryPrefix || 'preview')"
 >
     {{-- Failed badge --}}
-    <template x-if="image.status === 'FAILED' || image.isFailed">
-        <div class="absolute left-2 top-2 z-10 inline-flex items-center gap-1 rounded-full bg-red-500/10 px-2 py-1 text-2xs font-semibold text-red-700 dark:text-red-300">
-            <x-tabler-alert-circle class="size-4" />
+    <template x-if="isFailed()">
+        <div class="absolute left-2 top-2 z-10 inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-background/90 px-2 py-1 text-2xs font-semibold text-red-600 shadow-sm backdrop-blur-sm dark:text-red-400">
+            <x-tabler-alert-circle class="size-3.5 shrink-0" />
             <span>{{ __('Failed') }}</span>
+        </div>
+    </template>
+
+    <template x-if="isFailed()">
+        <div
+            class="absolute inset-0 z-0 flex flex-col items-center justify-center gap-2 bg-foreground/[0.03] px-4 text-center"
+            aria-hidden="true"
+        >
+            <div class="inline-grid size-12 place-items-center rounded-full bg-foreground/5 text-foreground/35">
+                <x-tabler-photo-off class="size-6" stroke-width="1.5" />
+            </div>
+            <p class="m-0 max-w-[85%] text-2xs font-medium leading-snug text-foreground/50">
+                {{ __('Generation did not complete') }}
+            </p>
         </div>
     </template>
 
     {{-- Skeleton loading overlay --}}
     <div
         class="lqd-loading-skeleton lqd-is-loading absolute inset-0 z-1"
-        x-show="inView && !imageLoaded"
+        x-show="inView && !imageLoaded && !isFailed()"
     >
         <div
             class="absolute size-full"
@@ -52,14 +80,12 @@
     </template>
 
     {{-- Image --}}
-    <template x-if="!image.isVideo">
+    <template x-if="!image.isVideo && !isFailed()">
         <img
             class="h-full w-full object-cover"
-            :src="(image.status === 'FAILED' || image.isFailed)
-                ? `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80'%3E%3Crect width='80' height='80' fill='%23f3f4f6'/%3E%3Cpath d='M40 14l22 52H18L40 14z' fill='%23fecaca'/%3E%3Cpath d='M40 30v16' stroke='%23b91c1c' stroke-width='4' stroke-linecap='round'/%3E%3Ccircle cx='40' cy='52' r='2.5' fill='%23b91c1c'/%3E%3C/svg%3E`
-                : (inView
-                    ? `${(image.thumbnail || image.url).startsWith('upload') ? '/' : ''}${image.thumbnail || image.url}`
-                    : `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${image.width || 1} ${image.height || 1}'%3E%3C/svg%3E`)"
+            :src="inView
+                ? `${(image.thumbnail || image.url).startsWith('upload') ? '/' : ''}${image.thumbnail || image.url}`
+                : `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${image.width || 1} ${image.height || 1}'%3E%3C/svg%3E`"
             :alt="image.prompt || image.title"
             @if ($isDynamic) :width="image.width"
                 :height="image.height" @endif
@@ -68,9 +94,12 @@
     </template>
 
     {{-- Failed error overlay --}}
-    <template x-if="image.status === 'FAILED' || image.isFailed">
-        <div class="absolute inset-x-0 bottom-0 z-10 bg-black/50 px-3 py-2 text-3xs font-medium text-white">
-            <p class="m-0 line-clamp-2" x-text="image.error_message || failedFallback"></p>
+    <template x-if="isFailed()">
+        <div class="absolute inset-x-0 bottom-0 z-10 border-t border-foreground/10 bg-background/95 px-3 py-2 backdrop-blur-sm">
+            <p
+                class="m-0 line-clamp-2 text-3xs font-medium text-foreground/70"
+                x-text="image.error_message || failedFallback"
+            ></p>
         </div>
     </template>
 
@@ -169,20 +198,21 @@
                         class="w-full justify-start !rounded-md text-start text-2xs font-medium hover:transform-none hover:shadow-none"
                         variant="ghost"
                         href="#"
-                        @click.prevent="editWithEditor(image)"
-                    >
-                        <x-tabler-scissors class="size-4 shrink-0" />
-                        {{ __('Open with Editor') }}
-                    </x-button>
-                    <x-button
-                        class="w-full justify-start !rounded-md text-start text-2xs font-medium hover:transform-none hover:shadow-none"
-                        variant="ghost"
-                        href="#"
                         @click.prevent="openWithCreativeSuite(image)"
                         x-show="isCreativeSuiteInstalled"
                     >
                         <x-tabler-brush class="size-4 shrink-0" />
                         {{ __('Open with Creative Suite') }}
+                    </x-button>
+                    <x-button
+                        class="w-full justify-start !rounded-md text-start text-2xs font-medium text-red-500 hover:transform-none hover:bg-red-500/10 hover:shadow-none"
+                        variant="ghost"
+                        href="#"
+                        @click.prevent.stop="deleteGeneratedImage(image.id)"
+                        x-show="image.can_publish"
+                    >
+                        <x-tabler-trash class="size-4 shrink-0" />
+                        {{ __('Delete') }}
                     </x-button>
                 </x-slot:dropdown>
             </x-dropdown.dropdown>

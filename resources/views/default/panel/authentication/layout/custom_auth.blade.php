@@ -292,13 +292,14 @@
         </svg>
         <span>AI Powered</span>
       </div>
-      <h2 class="hero-title">pyxa.ai Transform</h2>
-      <p class="hero-desc">Transform any video with AI-powered analysis, AI video generation, and automated social media publishing - all in one platform.</p>
+      <h2 class="hero-title">{{ __('One Platform. Every AI Model You Need.') }}</h2>
+      <p class="hero-desc">{{ __('Generate text, images, and videos with the world\'s best AI models then publish directly to social media, all in one place') }}</p>
       <div class="tags">
-        <span class="tag">AI Analysis</span>
-        <span class="tag">AI Generation</span>
-        <span class="tag">Social Publishing</span>
-        <span class="tag">Batch Processing</span>
+        <span class="tag">{{ __('Text Generation') }}</span>
+        <span class="tag">{{ __('Image Generation') }}</span>
+        <span class="tag">{{ __('Video Generation') }}</span>
+        <span class="tag">{{ __('Social Publishing') }}</span>
+        <span class="tag">{{ __('Multi-Model AI') }}</span>
       </div>
     </div>
   </div>

@@ -181,6 +181,7 @@
                                     $isDefaultModel = $modelEnum?->value === $defaultModel?->value;
                                     $modelTitle = $driver?->model()?->selected_title ?? ($modelEnum?->value ?? __('Unknown Model'));
                                     $isAccessible = $isDefaultModel || $isAuthenticated;
+                                    $modelLogo = $driver?->model()?->image ?: $driver?->engine()->defaultLogoPath();
                                 @endphp
 
                                 <x-card
@@ -203,13 +204,13 @@
                                     <div class="w-full">
                                         <div class="mb-6 flex justify-between gap-1.5">
                                             <figure
-                                                class="{{ $driver->model()?->image ? 'bg-white' : '' }} inline-grid size-10 shrink-0 place-content-center rounded-full bg-heading-foreground/5"
+                                                class="{{ $modelLogo ? 'bg-white' : '' }} inline-grid size-10 shrink-0 place-content-center rounded-full bg-heading-foreground/5"
                                             >
-                                                @if ($driver->model()?->image)
+                                                @if ($modelLogo)
                                                     <img
                                                         class="size-6 object-contain"
-                                                        src="{{ asset($driver->model()?->image) }}"
-                                                        alt="{{ $driver->model()?->selected_title ?? $model?->value }}"
+                                                        src="{{ asset($modelLogo) }}"
+                                                        alt="{{ $modelTitle }}"
                                                     >
                                                 @else
                                                     <x-tabler-brand-openai

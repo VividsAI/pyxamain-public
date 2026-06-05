@@ -145,38 +145,12 @@
                 </x-slot:dropdown>
             </x-dropdown.dropdown>
 
-            @if (!empty($integrations) && $checkIntegration)
-                <x-dropdown.dropdown
-                    class="doc-integrate-publish-dropdown"
-                    anchor="end"
-                    offsetY="20px"
-                >
-                    <x-slot:trigger
-                        variant="success"
-                    >
-                        {{ __('Publish') }}
-                    </x-slot:trigger>
-                    <x-slot:dropdown
-                        class="min-w-48 text-xs"
-                    >
-                        <p class="border-b px-3 py-3 text-foreground/70">
-                            @lang('Integrations')
-                        </p>
-                        <div class="pb-2">
-                            @foreach ($integrations as $integration)
-                                <x-button
-                                    class="w-full justify-start rounded-none px-3 py-2 text-start hover:bg-heading-foreground/5"
-                                    variant="link"
-                                    href="{{ route('dashboard.user.integration.share.workbook', [$integration->id, $workbook->id]) }}"
-                                >
-                                    {{ $integration?->integration?->app }}
-                                </x-button>
-                            @endforeach
-
-                        </div>
-                    </x-slot:dropdown>
-                </x-dropdown.dropdown>
-            @endif
+            @include('panel.user.openai.components.workbook-integrations-publish', [
+                'workbook' => $workbook,
+                'integrations' => $integrations ?? null,
+                'checkIntegration' => $checkIntegration ?? null,
+                'wordpressExist' => $wordpressExist ?? null,
+            ])
         </div>
     @endif
 </div>

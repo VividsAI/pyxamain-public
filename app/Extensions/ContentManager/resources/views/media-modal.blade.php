@@ -11,10 +11,46 @@
 		window.contentManagerEnabled = true;
 		// Store selected media data globally
 		window.selectedMediaData = new Map();
+		window.mediaProxyFetchUrl = @json(route('dashboard.user.media-proxy.fetch'));
+
+		function resolveMediaFetchUrl(url) {
+			if (!url) {
+				return url;
+			}
+
+			try {
+				const target = new URL(url, window.location.origin);
+				if (target.origin === window.location.origin) {
+					return target.href;
+				}
+			} catch (error) {
+				return url;
+			}
+
+			const separator = window.mediaProxyFetchUrl.includes('?') ? '&' : '?';
+			return window.mediaProxyFetchUrl + separator + 'url=' + encodeURIComponent(url);
+		}
+
+		async function fetchMediaBlob(url) {
+			const fetchUrl = resolveMediaFetchUrl(url);
+			const response = await fetch(fetchUrl, {
+				credentials: 'same-origin',
+				headers: { 'Accept': '*/*' },
+			});
+
+			if (!response.ok) {
+				throw new Error(`HTTP ${response.status}`);
+			}
+
+			return response.blob();
+		}
+
 		// Global media manager function
 		window.openMediaManager = function(targetInput, fileTypes = ['all'], isMultiple = false) {
 			if (targetInput) {
 				window.currentFileInput = targetInput;
+			} else {
+				window.currentFileInput = null;
 			}
 			Livewire.dispatch('openMediaManager', {
 				allowedTypes: fileTypes,
@@ -22,6 +58,94 @@
 			});
 			return false;
 		};
+
+		window.setContentManagerButtonLoading = function(loading) {
+			const btn = document.getElementById('open-content-manager-btn');
+			if (!btn) {
+				return;
+			}
+
+			btn.disabled = loading;
+			btn.classList.toggle('loading', loading);
+			btn.setAttribute('aria-busy', loading ? 'true' : 'false');
+		};
+
+		window.isContentManagerModalVisible = function() {
+			const modalEl = document.getElementById('mediaManagerModal');
+			if (!modalEl) {
+				return false;
+			}
+
+			if (typeof Alpine !== 'undefined' && typeof Alpine.$data === 'function') {
+				const data = Alpine.$data(modalEl);
+				if (data?.show) {
+					return true;
+				}
+			}
+
+			return window.getComputedStyle(modalEl).display !== 'none';
+		};
+
+		window.waitForContentManagerModal = function(onReady, maxWaitMs = 30000) {
+			const startedAt = Date.now();
+
+			const finish = () => {
+				if (typeof onReady === 'function') {
+					onReady();
+				}
+			};
+
+			const check = () => {
+				if (window.isContentManagerModalVisible()) {
+					finish();
+					return;
+				}
+
+				if (Date.now() - startedAt >= maxWaitMs) {
+					finish();
+					return;
+				}
+
+				requestAnimationFrame(check);
+			};
+
+			check();
+		};
+
+		window.openDocumentsContentManager = function() {
+			const payload = { allowedTypes: ['all'], isMultiple: false };
+
+			window.setContentManagerButtonLoading(true);
+			window.waitForContentManagerModal(() => window.setContentManagerButtonLoading(false));
+
+			const modalEl = document.getElementById('mediaManagerModal');
+			if (modalEl && typeof Livewire !== 'undefined') {
+				const wireId = modalEl.getAttribute('wire:id');
+				if (wireId) {
+					const wire = Livewire.find(wireId);
+					if (wire && typeof wire.openModal === 'function') {
+						wire.openModal(payload.allowedTypes, payload.isMultiple);
+						return;
+					}
+				}
+
+				const byName = Livewire.getByName('media-manager-modal');
+				if (byName?.length && typeof byName[0].openModal === 'function') {
+					byName[0].openModal(payload.allowedTypes, payload.isMultiple);
+					return;
+				}
+			}
+
+			if (typeof window.openMediaManager === 'function') {
+				window.openMediaManager(null, payload.allowedTypes, payload.isMultiple);
+				return;
+			}
+
+			if (typeof Livewire !== 'undefined') {
+				Livewire.dispatch('openMediaManager', payload);
+			}
+		};
+
 		// Auto-enhance all file inputs when DOM is ready
 		document.addEventListener('DOMContentLoaded', function() {
 			initializeMediaManagerForFileInputs();
@@ -68,13 +192,20 @@
 				const isMultiple = this.multiple || this.hasAttribute('multiple') || this.dataset.multiple === 'true';
 
 				let allowedTypes = [];
-				if (allowedType.includes('image') || allowedType.includes('.png') || allowedType.includes('.jpg') || allowedType.includes('.jpeg') || allowedType.includes('.gif')) {
+				const acceptLower = String(allowedType).toLowerCase();
+				if (acceptLower.includes('image') || /\.(png|jpe?g|gif|webp|svg|bmp|avif|heic|heif)\b/.test(acceptLower)) {
 					allowedTypes.push('image');
 				}
-				if (allowedType.includes('video') || allowedType.includes('.mp4') || allowedType.includes('.webm') || allowedType.includes('.avi')) {
+				if (acceptLower.includes('video') || /\.(mp4|webm|avi|mov|mkv|m4v|mpeg|mpg)\b/.test(acceptLower)) {
 					allowedTypes.push('video');
 				}
-				if (allowedType.includes('application') || allowedType.includes('file') || allowedType.includes('.pdf') || allowedType.includes('.doc')) {
+				if (
+					acceptLower.includes('audio')
+					|| /\.(mp3|wav|ogg|flac|m4a|aac|opus|mpeg|mpga)\b/.test(acceptLower)
+					|| acceptLower.includes('application')
+					|| acceptLower.includes('file')
+					|| /\.(pdf|docx?|xlsx?|pptx?|txt|csv|md|zip)\b/.test(acceptLower)
+				) {
 					allowedTypes.push('file');
 				}
 				if (allowedTypes.length === 0) allowedTypes = ['all'];
@@ -129,20 +260,33 @@
 					// Create File objects and update input.files
 					const input = window.currentFileInput;
 					cleanupClonedInputs(input);
+					const buildMediaFileName = (item, index) => {
+						if (item.filename) {
+							return item.filename;
+						}
+						if (item.title && item.extension) {
+							return `${item.title}.${item.extension}`;
+						}
+						return item.title || `file-${index}`;
+					};
+
 					Promise.all(
 						items.map(async (item, index) => {
 							try {
-								const response = await fetch(item.url);
-								const blob = await response.blob();
+								const blob = await fetchMediaBlob(item.url);
+								const fileName = buildMediaFileName(item, index);
 
-								const file = new File([blob], item.title || `file-${index}`, {
-									type: blob.type,
+								const file = new File([blob], fileName, {
+									type: blob.type || (item.type === 'video' ? 'video/mp4' : ''),
 									lastModified: Date.now()
 								});
 
 								return file;
 							} catch (error) {
 								console.error(`❌ Failed to load file from URL: ${item.url}`, error);
+								if (window.toastr) {
+									toastr.error('{{ __("Could not import media. The file may be unavailable or too large.") }}');
+								}
 								return null;
 							}
 						})
@@ -151,6 +295,8 @@
 						if (files.length === 0) {
 							return;
 						}
+
+						syncReferenceVideoMediaMetadata(input, items);
 
 						// Set files on the original input
 						const dataTransfer = new DataTransfer();
@@ -189,6 +335,56 @@
 				}
 			});
 		});
+
+		function syncReferenceVideoMediaMetadata(input, items) {
+			if (!input || !items || !items.length) {
+				return;
+			}
+
+			const firstItem = items[0];
+			const mediaUrl = firstItem?.url || '';
+			const mediaDuration = firstItem?.duration;
+
+			if (mediaUrl) {
+				input.dataset.selectedVideoUrl = mediaUrl;
+			} else {
+				delete input.dataset.selectedVideoUrl;
+			}
+
+			if (mediaDuration != null && mediaDuration !== '' && Number(mediaDuration) > 0) {
+				input.dataset.selectedVideoDuration = String(mediaDuration);
+			} else {
+				delete input.dataset.selectedVideoDuration;
+			}
+
+			const form = input.form || input.closest('form');
+			if (!form || input.name !== 'kling26_video') {
+				return;
+			}
+
+			const ensureHidden = (name, value) => {
+				let hidden = form.querySelector(`input[name="${name}"]`);
+				if (!hidden) {
+					hidden = document.createElement('input');
+					hidden.type = 'hidden';
+					hidden.name = name;
+					form.appendChild(hidden);
+				}
+				hidden.value = value;
+			};
+
+			if (mediaUrl) {
+				ensureHidden('kling26_video_url', mediaUrl);
+			} else {
+				form.querySelectorAll('input[name="kling26_video_url"]').forEach((el) => el.remove());
+			}
+
+			if (mediaDuration != null && mediaDuration !== '' && Number(mediaDuration) > 0) {
+				ensureHidden('kling26_video_known_duration', String(mediaDuration));
+			} else {
+				form.querySelectorAll('input[name="kling26_video_known_duration"]').forEach((el) => el.remove());
+			}
+		}
 
 		function cleanupClonedInputs(input) {
 			// Remove existing _media_manager[] hidden inputs if any
@@ -255,5 +451,6 @@
 		window.openMediaManager = function() {
 			return true;
 		};
+		window.openDocumentsContentManager = function() {};
 	</script>
 @endif

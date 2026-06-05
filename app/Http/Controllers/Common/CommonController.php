@@ -193,7 +193,7 @@ class CommonController extends Controller
             if (preg_match('/^data:([^;]+);base64,(.+)$/', $base64Data, $matches)) {
                 $mimeType = $matches[1];
                 $rawData = base64_decode($matches[2]);
-                $extension = mimeToExtension($mimeType);
+                $extension = resolveUploadExtension($mimeType, $name);
 
                 if (! pathinfo($name, PATHINFO_EXTENSION)) {
                     $name .= '.' . $extension;

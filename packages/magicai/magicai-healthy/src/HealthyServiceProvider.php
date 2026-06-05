@@ -20,7 +20,6 @@ class HealthyServiceProvider extends PackageServiceProvider
         $package
             ->name('magicai-healthy')
             ->hasConfigFile()
-            ->hasViews()
             ->hasViewComponents('healthy', Permission::class, Li::class, Button::class)
             ->hasCommand(HealthyCommand::class);
     }

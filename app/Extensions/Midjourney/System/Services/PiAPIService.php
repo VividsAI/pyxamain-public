@@ -5,6 +5,7 @@ namespace App\Extensions\Midjourney\System\Services;
 use App\Domains\Entity\Enums\EntityEnum;
 use App\Helpers\Classes\ApiHelper;
 use App\Helpers\Classes\Helper;
+use App\Helpers\Classes\RemoteImageDownloader;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
@@ -93,12 +94,14 @@ class PiAPIService
 
             // Handle successful response
             if ($http->ok() && $http->json('code') === 200) {
-                $taskStatus = $http->json('data.status');
+                $taskStatus = strtolower((string) $http->json('data.status', ''));
 
                 // Check if task failed
                 if ($taskStatus === 'failed') {
                     $errorData = $http->json('data.error');
-                    $errorMessage = $errorData['raw_message'] ?? $errorData['message'] ?? 'Task failed';
+                    $errorMessage = is_array($errorData)
+                        ? ($errorData['raw_message'] ?? $errorData['message'] ?? 'Task failed')
+                        : (string) $errorData;
 
                     return [
                         'error' => 'TASK_FAILED',
@@ -108,58 +111,66 @@ class PiAPIService
                 }
 
                 // Check if task is still running/queued.
-                if (in_array($taskStatus, ['pending', 'queued', 'running', 'processing', 'in_progress'], true)) {
+                if (in_array($taskStatus, ['pending', 'queued', 'running', 'processing', 'in_progress', 'staged'], true)) {
                     return null;
                 }
 
                 // Completed payload can come in different keys depending on provider version.
                 $output = $http->json('data.output', []);
-                $candidates = [
-                    $output['temporary_image_urls'] ?? null,
-                    $output['image_urls'] ?? null,
-                    $output['images'] ?? null,
-                    $output['output_images'] ?? null,
+                if (! is_array($output)) {
+                    $output = [];
+                }
+
+                // Prefer direct Midjourney CDN URLs (stable, works with browser headers on download).
+                $primaryUrls = self::collectOutputUrls([
+                    $output['discord_image_url'] ?? null,
                     $output['image_url'] ?? null,
                     $output['url'] ?? null,
-                ];
+                ]);
 
-                $urls = [];
-                foreach ($candidates as $candidate) {
-                    if (is_string($candidate) && trim($candidate) !== '') {
-                        $urls[] = trim($candidate);
-                    } elseif (is_array($candidate)) {
-                        foreach ($candidate as $item) {
-                            if (is_string($item) && trim($item) !== '') {
-                                $urls[] = trim($item);
-                            } elseif (is_array($item)) {
-                                $maybeUrl = $item['url'] ?? $item['image_url'] ?? null;
-                                if (is_string($maybeUrl) && trim($maybeUrl) !== '') {
-                                    $urls[] = trim($maybeUrl);
-                                }
-                            }
-                        }
-                    }
-                }
-                $urls = array_values(array_unique($urls));
-                if ($urls !== []) {
-                    $midjourney_variation = (string) setting('midjourney_variation', '0');
-                    if ($midjourney_variation === '0') {
-                        return [Arr::first($urls)];
-                    }
-                    return $urls;
+                // PiAPI proxy / grid tiles — fallback or when "variations" mode is enabled.
+                $variationUrls = self::collectOutputUrls([
+                    $output['image_urls'] ?? null,
+                    $output['temporary_image_urls'] ?? null,
+                    $output['images'] ?? null,
+                    $output['output_images'] ?? null,
+                ]);
+
+                if ($primaryUrls === [] && $variationUrls === []) {
+                    $primaryUrls = self::collectOutputUrls([
+                        $http->json('data.discord_image_url'),
+                        $http->json('data.image_url'),
+                    ]);
+                    $variationUrls = self::collectOutputUrls([
+                        $http->json('data.image_urls'),
+                        $http->json('data.temporary_image_urls'),
+                    ]);
                 }
 
                 $midjourney_variation = (string) setting('midjourney_variation', '0');
 
-                if ($midjourney_variation === '0') {
-                    if ($http->json('data.output.temporary_image_urls')) {
-                        return [
-                            Arr::first($http->json('data.output.temporary_image_urls')),
-                        ];
-                    }
+                if ($midjourney_variation === '1' && $variationUrls !== []) {
+                    return $variationUrls;
                 }
 
-                return $http->json('data.output.temporary_image_urls');
+                // Default: first individual tile (image_urls[0]), not the 2x2 grid (image_url).
+                if ($variationUrls !== []) {
+                    return [Arr::first($variationUrls)];
+                }
+
+                if ($primaryUrls !== []) {
+                    return [Arr::first($primaryUrls)];
+                }
+
+                if (in_array($taskStatus, ['completed', 'success', 'finished', 'done'], true)) {
+                    return [
+                        'error'   => 'TASK_COMPLETED_NO_OUTPUT',
+                        'status'  => 'failed',
+                        'message' => __('PiAPI marked the task complete but returned no image URL.'),
+                    ];
+                }
+
+                return null;
             }
 
             // Other HTTP errors (5xx, etc.) - return null to retry later
@@ -186,13 +197,9 @@ class PiAPIService
             return null;
         }
 
-        // Resmi URL'den indir
-        $response = Http::get($url);
-
-        // Eğer dosya başarıyla indirildiyse devam et
-        if ($response->successful()) {
-            // Dosya içeriğini al
-            $fileContent = $response->body();
+        $payload = RemoteImageDownloader::fetch($url);
+        if ($payload) {
+            $fileContent = $payload['binary'];
 
             // Dosya uzantısını belirleyin
             $extension = pathinfo($url, PATHINFO_EXTENSION);
@@ -229,7 +236,34 @@ class PiAPIService
             return 'error';
         }
 
-        // return false when fail
         return null;
+    }
+
+    /**
+     * @param  array<int, mixed>  $candidates
+     * @return array<int, string>
+     */
+    private static function collectOutputUrls(array $candidates): array
+    {
+        $urls = [];
+
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && trim($candidate) !== '') {
+                $urls[] = trim($candidate);
+            } elseif (is_array($candidate)) {
+                foreach ($candidate as $item) {
+                    if (is_string($item) && trim($item) !== '') {
+                        $urls[] = trim($item);
+                    } elseif (is_array($item)) {
+                        $maybeUrl = $item['url'] ?? $item['image_url'] ?? null;
+                        if (is_string($maybeUrl) && trim($maybeUrl) !== '') {
+                            $urls[] = trim($maybeUrl);
+                        }
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique(array_filter($urls)));
     }
 }

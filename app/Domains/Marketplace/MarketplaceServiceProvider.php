@@ -8,7 +8,6 @@ use App\Domains\Marketplace\Repositories\Contracts\ExtensionRepositoryInterface;
 use App\Domains\Marketplace\Repositories\ExtensionRepository;
 use App\Domains\Marketplace\Services\ExtensionInstallService;
 use App\Domains\Marketplace\Services\ExtensionUninstallService;
-use App\Extensions\AdvancedImage\System\AdvancedImageServiceProvider;
 use App\Extensions\Affilate\System\AffilateServiceProvider;
 use App\Extensions\AiAvatar\System\AiAvatarServiceProvider;
 use App\Extensions\AIChatPro\System\AIChatProServiceProvider;
@@ -52,7 +51,6 @@ use App\Extensions\ChatbotTelegram\System\ChatbotTelegramServiceProvider;
 use App\Extensions\ChatbotVoice\System\ChatbotVoiceServiceProvider;
 use App\Extensions\ChatbotVoiceCall\System\ChatbotVoiceCallServiceProvider;
 use App\Extensions\ChatbotWhatsapp\System\ChatbotWhatsappServiceProvider;
-use App\Extensions\ChatProTempChat\System\ChatProTempChatServiceProvider;
 use App\Extensions\ChatSetting\System\ChatSettingServiceProvider;
 use App\Extensions\ChatShare\System\ChatShareServiceProvider;
 use App\Extensions\CheckoutRegistration\System\RegistrationServiceProvider;
@@ -146,7 +144,6 @@ class MarketplaceServiceProvider extends ServiceProvider
         'ai-writer-templates'           => AIWriterTemplateServiceProvider::class,
         'maintenance'                   => MaintenanceServiceProvider::class,
         'open-router'                   => OpenRouterServiceProvider::class,
-        'advanced-image'                => AdvancedImageServiceProvider::class,
         'mega-menu'                     => MegaMenuServiceProvider::class,
         'onboarding-pro'                => OnboardingProServiceProvider::class,
         'ideogram'                      => IdeogramServiceProvider::class,
@@ -187,7 +184,6 @@ class MarketplaceServiceProvider extends ServiceProvider
         'canvas'                        => CanvasServiceProvider::class,
         'discount-manager'              => DiscountManagerServiceProvider::class,
         'footer-menu'                   => FooterMenuServiceProvider::class,
-        'chat-pro-temp-chat'            => ChatProTempChatServiceProvider::class,
         'demo-extension'                => DemoExtensionServiceProvider::class,
         'multi-model'                   => MultiModelServiceProvider::class,
         'model-council'                 => ModelCouncilServiceProvider::class,

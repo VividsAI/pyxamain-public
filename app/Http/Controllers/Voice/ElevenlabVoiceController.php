@@ -39,10 +39,18 @@ class ElevenlabVoiceController extends Controller
             ]);
         }
 
+        set_time_limit(600);
+
+        $request->merge([
+            'status' => $request->input('status', '1'),
+        ]);
+
         $data = $request->validate([
-            'name'   => 'required',
-            'status' => 'required',
-            'file'   => 'required|file|mimes:mp3,wav,ogg,flac,webm,mp4',
+            'name'   => 'required|string|max:255',
+            'status' => 'required|in:0,1',
+            'file'   => 'required|file|mimes:mp3,wav,ogg,flac,webm,mp4,m4a|max:51200',
+        ], [
+            'file.max' => __('The file may not be larger than 50 MB.'),
         ]);
 
         if ($request->hasFile('file')) {
@@ -53,7 +61,23 @@ class ElevenlabVoiceController extends Controller
 
         $elevenlabVoice = ElevenlabVoice::query()->create($data);
 
-        ElevenlabVoiceCreateJob::dispatch($elevenlabVoice->getAttribute('id'));
+        try {
+            ElevenlabVoiceCreateJob::dispatchSync($elevenlabVoice->getAttribute('id'));
+        } catch (\Throwable $e) {
+            $elevenlabVoice->delete();
+
+            return $this->voiceCloneFailedResponse(
+                $e->getMessage() ?: __('Voice clone failed, try again.')
+            );
+        }
+
+        $elevenlabVoice->refresh();
+
+        if (empty($elevenlabVoice->voice_id)) {
+            $elevenlabVoice->delete();
+
+            return $this->voiceCloneFailedResponse(__('Voice clone failed, try again.'));
+        }
 
         return to_route('dashboard.user.voice.index')->with([
             'type'    => 'success',
@@ -91,6 +115,19 @@ class ElevenlabVoiceController extends Controller
             'type'    => 'success',
             'message' => __('Voice updated successfully.'),
         ]);
+    }
+
+    private function voiceCloneFailedResponse(string $message)
+    {
+        return back()
+            ->withInput()
+            ->with([
+                'type'    => 'error',
+                'message' => $message,
+            ])
+            ->withErrors([
+                'file' => $message,
+            ]);
     }
 
     public function delete(ElevenlabVoice $voice)

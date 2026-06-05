@@ -1,6 +1,6 @@
 {
   "name": "Chatbot",
   "type": "extension",
-  "version": "6.3",
+  "version": "6.4",
   "description": "External chatbot extension for magicai"
 }

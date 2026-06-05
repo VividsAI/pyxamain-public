@@ -5,18 +5,22 @@ declare(strict_types=1);
 namespace App\Extensions\AIChatPro\System\Http\Controllers;
 
 use App\Domains\Engine\Services\FalAIService;
+use App\Domains\Engine\Services\KieAIImageService;
 use App\Domains\Entity\Enums\EntityEnum;
+use App\Domains\Entity\Facades\Entity;
 use App\Enums\AiImageStatusEnum;
-use App\Extensions\AiChatProImageChat\System\Jobs\PollChatImageGenerationJob;
+use App\Helpers\Classes\ImageGenerationPollJobDispatcher;
 use App\Extensions\AiChatProImageChat\System\Models\AiChatProImageModel;
 use App\Extensions\AiChatProImageChat\System\Services\AIChatImageService;
 use App\Helpers\Classes\Helper;
 use App\Http\Controllers\Controller;
 use App\Models\OpenAIGenerator;
 use App\Models\UserOpenai;
+use App\Services\Ai\AIImageClient;
 use App\Services\Ai\OpenAI\Image\CreateImageEditService;
 use App\Services\Stream\StreamService;
 use Exception;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
@@ -28,7 +32,7 @@ use Throwable;
 
 class EditImageStreamController extends Controller
 {
-    public function buildStreamedOutput(Request $request): StreamedResponse
+    public function buildStreamedOutput(Request $request): StreamedResponse|JsonResponse
     {
         $validated = $request->validate([
             'prompt'              => 'nullable|string|max:5000',
@@ -50,6 +54,13 @@ class EditImageStreamController extends Controller
             ? $this->saveUploadedFile($request->file('mask_image'), true)
             : null;
 
+        if (! $imageUrl) {
+            return response()->json([
+                'success' => false,
+                'message' => __('Failed to upload image.'),
+            ], 422);
+        }
+
         // Build prompt based on edit_tab
         $prompt = AIChatImageService::buildEditPrompt(
             $validated['prompt'] ?? '',
@@ -61,13 +72,24 @@ class EditImageStreamController extends Controller
         // Determine model from AI Image Pro setting
         $entity = $this->resolveEditModelEntity();
 
+        $creditPrep = $this->prepareImageCredits($entity);
+        if ($creditPrep['error'] !== null) {
+            return response()->json([
+                'success' => false,
+                'message' => $creditPrep['error'],
+            ], 403);
+        }
+
         // Create tracking record
         $record = AiChatProImageModel::create([
-            'user_id' => auth()->id(),
-            'model'   => $entity->value,
-            'engine'  => $entity->engine()->value,
-            'prompt'  => $prompt,
-            'params'  => [
+            'user_id'                   => auth()->id(),
+            'model'                     => $entity->value,
+            'engine'                    => $this->resolveEngineForRecord($entity),
+            'model_credit_cost'         => $creditPrep['cost'],
+            'is_unlimited_model'        => $creditPrep['is_unlimited'],
+            'image_credits_restored_at' => null,
+            'prompt'                    => $prompt,
+            'params'                    => [
                 'edit_tab'        => $editTab,
                 'edit_mode'       => $editMode,
                 'has_highlights'  => $hasHighlights,
@@ -92,7 +114,7 @@ class EditImageStreamController extends Controller
             try {
                 $record->markAsStarted();
 
-                $isOpenAI = in_array($entity, [EntityEnum::GPT_IMAGE_1, EntityEnum::GPT_IMAGE_1_5], true);
+                $isOpenAI = in_array($entity, [EntityEnum::GPT_IMAGE_1, EntityEnum::GPT_IMAGE_1_5, EntityEnum::GPT_IMAGE_2], true);
 
                 if ($isOpenAI) {
                     $this->processWithOpenAI($record, $entity, $prompt, $imageUrl, $maskUrl, $editTab);
@@ -104,7 +126,7 @@ class EditImageStreamController extends Controller
                     'record_id' => $record->id,
                     'error'     => $e->getMessage(),
                 ]);
-                $record->markAsFailed($e->getMessage());
+                $this->failRecord($record, $e->getMessage());
             }
 
             echo "event: stop\n";
@@ -133,12 +155,13 @@ class EditImageStreamController extends Controller
             EntityEnum::NANO_BANANA_2->value,
             EntityEnum::NANO_BANANA_2_EDIT->value => EntityEnum::NANO_BANANA_2_EDIT,
             EntityEnum::GROK_IMAGINE_IMAGE->value, EntityEnum::GROK_IMAGINE_IMAGE_EDIT->value => EntityEnum::GROK_IMAGINE_IMAGE_EDIT,
-            default       => EntityEnum::GPT_IMAGE_1_5,
+            EntityEnum::GPT_IMAGE_2->value => EntityEnum::GPT_IMAGE_2,
+            default                        => EntityEnum::GPT_IMAGE_1_5,
         };
     }
 
     /**
-     * Process image edit with OpenAI gpt-image-1.5.
+     * Process image edit with OpenAI gpt-image-1, gpt-image-1.5, or gpt-image-2.
      */
     public function processWithOpenAI(AiChatProImageModel $record, EntityEnum $entity, string $prompt, string $imageUrl, ?string $maskUrl, string $editTab = 'smart_edit'): void
     {
@@ -154,7 +177,9 @@ class EditImageStreamController extends Controller
             $service->setMask($maskUrl);
         }
 
-        if ($editTab === 'remove_background') {
+        // gpt-image-2 does not support transparent backgrounds (docs); normalizer
+        // would coerce it anyway, but skip the call so the intent is explicit.
+        if ($editTab === 'remove_background' && $entity !== EntityEnum::GPT_IMAGE_2) {
             $service->setBackground('transparent');
         }
 
@@ -164,7 +189,7 @@ class EditImageStreamController extends Controller
             $record->markAsCompleted([$result['path']]);
             $this->saveToContentManager($prompt, $result['path'], $entity);
         } else {
-            $record->markAsFailed($result['message'] ?? __('Image generation failed'));
+            $this->failRecord($record, $result['message'] ?? __('Image generation failed'));
         }
     }
 
@@ -185,6 +210,12 @@ class EditImageStreamController extends Controller
             return;
         }
 
+        if (KieAIImageService::isNanoBananaKieEditEntity($entity)) {
+            $this->processWithKieNanoBananaEdit($record, $entity, $prompt, $imageReference);
+
+            return;
+        }
+
         // FalAIService::generate() auto-switches to edit variants when image_reference is provided.
         $requestId = FalAIService::generate($prompt, $entity, [
             'image_reference' => $imageReference,
@@ -197,7 +228,8 @@ class EditImageStreamController extends Controller
             ]),
         ]);
 
-        dispatch(new PollChatImageGenerationJob($record->id, $requestId))->delay(now()->addSeconds(5));
+        $record->refresh();
+        ImageGenerationPollJobDispatcher::dispatchChatPollIfIdle($record, $requestId);
     }
 
     private function processGrokSyncFalAI(AiChatProImageModel $record, EntityEnum $entity, string $prompt, array $imageReference): void
@@ -210,14 +242,14 @@ class EditImageStreamController extends Controller
         $imageUrl = (string) data_get($result, 'images.0.url', '');
 
         if ($imageUrl === '') {
-            $record->markAsFailed(__('Image generation failed.'));
+            $this->failRecord($record, __('Image generation failed.'));
 
             return;
         }
 
         $response = Http::timeout(120)->get($imageUrl);
         if (! $response->successful()) {
-            $record->markAsFailed(__('Failed to download generated image.'));
+            $this->failRecord($record, __('Failed to download generated image.'));
 
             return;
         }
@@ -233,6 +265,107 @@ class EditImageStreamController extends Controller
 
         $record->markAsCompleted(['/uploads/' . $relativePath]);
         $this->saveToContentManager($prompt, '/uploads/' . $relativePath, $entity);
+    }
+
+    /**
+     * Process Nano Banana edit variants via Kie (standard, Pro, 2).
+     *
+     * @param  array<int, string>  $imageReference
+     */
+    private function processWithKieNanoBananaEdit(AiChatProImageModel $record, EntityEnum $entity, string $prompt, array $imageReference): void
+    {
+        $requestId = KieAIImageService::dispatchNanoBananaKieEdit($entity, $prompt, $imageReference, [
+            'aspect_ratio' => 'auto',
+        ]);
+
+        $record->update([
+            'metadata' => array_merge($record->metadata ?? [], [
+                'requests' => [$requestId],
+            ]),
+        ]);
+
+        $record->refresh();
+        ImageGenerationPollJobDispatcher::dispatchChatPollIfIdle($record, $requestId);
+    }
+
+    /**
+     * Deduct image credits before generation (mirrors AI Image Pro / chat image tools).
+     *
+     * @return array{cost: int, is_unlimited: bool, error: string|null}
+     */
+    private function prepareImageCredits(EntityEnum $entity): array
+    {
+        if (! auth()->check()) {
+            return ['cost' => 0, 'is_unlimited' => false, 'error' => null];
+        }
+
+        $driver = Entity::driver($entity)->forUser(auth()->user());
+        $isUnlimited = $driver->isUnlimitedCredit();
+        $costPerImage = (int) ($driver->getCredit()['credit'] ?? 0);
+
+        if ($isUnlimited) {
+            return ['cost' => $costPerImage, 'is_unlimited' => true, 'error' => null];
+        }
+
+        if ($costPerImage <= 0) {
+            return [
+                'cost'          => 0,
+                'is_unlimited'  => false,
+                'error'         => __('You have no credits left. Please consider upgrading your plan.'),
+            ];
+        }
+
+        if ((int) auth()->user()->image_credits < $costPerImage) {
+            return [
+                'cost'         => $costPerImage,
+                'is_unlimited' => false,
+                'error'        => __('You do not have enough image credits for the selected model.'),
+            ];
+        }
+
+        auth()->user()->decrement('image_credits', $costPerImage);
+
+        return ['cost' => $costPerImage, 'is_unlimited' => false, 'error' => null];
+    }
+
+    private function resolveEngineForRecord(EntityEnum $entity): string
+    {
+        if (AIImageClient::usesLegacyKieBackend($entity) || KieAIImageService::isNanoBananaKieEditEntity($entity)) {
+            return 'kie';
+        }
+
+        return $entity->engine()->value;
+    }
+
+    private function failRecord(AiChatProImageModel $record, string $message): void
+    {
+        $record->markAsFailed($message);
+        $this->restoreCreditsIfNeeded($record);
+    }
+
+    private function restoreCreditsIfNeeded(AiChatProImageModel $record): void
+    {
+        if (! $record->user_id || ! empty($record->image_credits_restored_at)) {
+            return;
+        }
+
+        if (! empty($record->is_unlimited_model)) {
+            $record->forceFill(['image_credits_restored_at' => now()])->saveQuietly();
+
+            return;
+        }
+
+        $amount = max(0, (int) ($record->model_credit_cost ?? 0));
+        if ($amount <= 0) {
+            return;
+        }
+
+        try {
+            $record->user?->increment('image_credits', $amount);
+            $record->forceFill(['image_credits_restored_at' => now()])->saveQuietly();
+        } catch (Throwable) {
+            // Do not crash the stream worker if refund fails.
+        }
     }
 
     /**

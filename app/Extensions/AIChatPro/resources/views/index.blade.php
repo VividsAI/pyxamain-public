@@ -441,6 +441,15 @@
                                 </button>
                             @endif
                         </div>
+
+                        <button
+                            class="lqd-download-images lqd-chat-bubble-image-download lqd-image-action-suppressed group/btn inline-flex size-10 items-center justify-center rounded-full border-none bg-white p-0 text-[12px] text-black shadow-lg transition-all hover:-translate-y-[2px] hover:scale-110"
+                            type="button"
+                            title="{{ __('Download images') }}"
+                            onclick="window.downloadChatBubbleImages(event, this)"
+                        >
+                            <x-tabler-download class="size-4" />
+                        </button>
                     </div>
                 </div>
                 <div
@@ -742,6 +751,44 @@
                 </x-button>
             </div>
         </template>
+
+        <template id="multi-model-response-suggestions">
+            <div class="multi-model-response-suggestions lqd-chat-bubble-foot col-span-1 w-full lg:col-span-2">
+                <div
+                    @class([
+                        'lqd-chat-bubble-suggestions',
+                        'flex flex-wrap gap-2' => $suggestion_style === 'pill',
+                        'flex flex-col items-start gap-1' => $suggestion_style === 'inline',
+                    ])
+                    x-data="{ suggestions: [] }"
+                >
+                    <template
+                        x-for="(suggestion, index) in suggestions"
+                        :key="index"
+                    >
+                        <x-button
+                            @class([
+                                'text-3xs border bg-transparent font-semibold text-primary hover:bg-primary hover:border-primary hover:text-primary-foreground' =>
+                                    $suggestion_style === 'pill',
+                                'dark:text-secondary dark:hover:text-primary-foreground' =>
+                                    $theme === 'social-media-dashboard' && $suggestion_style === 'pill',
+                                'px-0 py-1.5 text-start justify-start [font-weight:inherit] hover:text-primary' =>
+                                    $suggestion_style === 'inline',
+                            ])
+                            variant="none"
+                            type="button"
+                            ::data-prompt="suggestion"
+                            @click.prevent="$store.chatsV2?.onSuggestionClick($event)"
+                        >
+                            @if ($suggestion_style === 'inline')
+                                <span class="-scale-x-100">↵</span>
+                            @endif
+                            <span x-text="suggestion"></span>
+                        </x-button>
+                    </template>
+                </div>
+            </div>
+        </template>
     @endif
 
     <input
@@ -816,6 +863,68 @@
 
     @include('panel.user.openai_chat.components.chat_js')
 
+    @if ($category?->slug !== 'ai_pdf')
+        <script>
+            (() => {
+                const promptEl = document.getElementById('prompt');
+                if (!promptEl) return;
+
+                const hasImageInClipboard = (items) => {
+                    if (!items?.length) return false;
+                    for (const item of items) {
+                        if (item.kind === 'file' && item.type.startsWith('image/')) return true;
+                    }
+                    return false;
+                };
+
+                @guest
+                    promptEl.addEventListener('paste', (e) => {
+                        if (!hasImageInClipboard(e.clipboardData?.items)) return;
+                        e.preventDefault();
+                        toastr.warning('{{ __('Login to upload a document or image.') }}');
+                    });
+                @else
+                    @if ($app_is_demo)
+                        promptEl.addEventListener('paste', (e) => {
+                            if (!hasImageInClipboard(e.clipboardData?.items)) return;
+                            e.preventDefault();
+                            toastr.info('{{ __('This feature is disabled in Demo version.') }}');
+                        });
+                    @else
+                        promptEl.addEventListener('paste', (e) => {
+                            const items = e.clipboardData?.items;
+                            if (!items?.length) return;
+
+                            const imageFiles = [];
+                            for (const item of items) {
+                                if (item.kind === 'file' && item.type.startsWith('image/')) {
+                                    const file = item.getAsFile();
+                                    if (file) imageFiles.push(file);
+                                }
+                            }
+                            if (!imageFiles.length) return;
+
+                            e.preventDefault();
+
+                            imageFiles.forEach((file, idx) => {
+                                const reader = new FileReader();
+                                reader.onload = (ev) => {
+                                    const name = file.name && file.name !== 'image.png'
+                                        ? file.name
+                                        : `pasted-image-${Date.now()}-${idx}.${(file.type.split('/')[1] || 'png')}`;
+                                    if (typeof addFileToChat === 'function') {
+                                        addFileToChat({ data: ev.target.result, name });
+                                    }
+                                };
+                                reader.readAsDataURL(file);
+                            });
+                        });
+                    @endif
+                @endguest
+            })();
+        </script>
+    @endif
+
     <script>
         (() => {
             document.addEventListener('alpine:init', () => {
@@ -846,17 +955,33 @@
                             } = e.detail;
                             if (!messageId || !bubbleEl || suggestionsHandled) return;
 
-                            try {
-                                const response = await fetch(`/dashboard/user/openai/chat/pro/message-suggestions/${messageId}`);
-                                const data = await response.json();
+                            const multiModelWrap = bubbleEl.closest('.multi-model-response-wrap');
+                            const suggestionsContainer = multiModelWrap
+                                ? multiModelWrap.querySelector('.multi-model-response-suggestions .lqd-chat-bubble-suggestions')
+                                : bubbleEl.querySelector('.lqd-chat-bubble-suggestions');
 
-                                if (data?.suggestions?.length) {
-                                    const container = bubbleEl.querySelector('.lqd-chat-bubble-suggestions');
-                                    if (container) {
-                                        const alpineData = Alpine.$data(container);
+                            if (!suggestionsContainer) return;
+
+                            const existingSuggestions = Alpine.$data(suggestionsContainer)?.suggestions;
+                            if (existingSuggestions?.length) return;
+
+                            const messageIds = multiModelWrap
+                                ? [ ...multiModelWrap.querySelectorAll('.lqd-chat-ai-bubble[data-message-id]') ]
+                                    .map(el => el.getAttribute('data-message-id'))
+                                    .filter(Boolean)
+                                : [ messageId ];
+
+                            try {
+                                for (const id of messageIds) {
+                                    const response = await fetch(`/dashboard/user/openai/chat/pro/message-suggestions/${id}`);
+                                    const data = await response.json();
+
+                                    if (data?.suggestions?.length) {
+                                        const alpineData = Alpine.$data(suggestionsContainer);
                                         if (alpineData) {
                                             alpineData.suggestions = data.suggestions;
                                         }
+                                        break;
                                     }
                                 }
                             } catch (err) {
@@ -867,6 +992,13 @@
                         if (localStorage.getItem('chatCouncilMode') == 1) {
                             this.addToolSelection('council');
                         }
+
+                        // Restore skill selection pills + hidden input after reload (shared with swap-chat handlers).
+                        this.$nextTick(() => {
+                            if (typeof window.restoreComposerSkillSelection === 'function') {
+                                window.restoreComposerSkillSelection();
+                            }
+                        });
 
                         this.$watch('$store.modelList?.councilMode', value => {
                             if (value) {
@@ -986,10 +1118,61 @@
                     },
 
                     removeToolSelection(tool) {
-                        const index = this.selectedTools.indexOf(tool);
+                        if (typeof tool === 'string' && tool.startsWith('skill-')) {
+                            const toSkillId = (token) => {
+                                if (!token) return null;
+                                if (/^\d+$/.test(token)) return token;
+                                return window.__skillNameToId?.[token] || null;
+                            };
 
+                            const skillToken = tool.replace('skill-', '');
+                            const skillId = toSkillId(skillToken);
+
+                            // Remove all representations of the same skill (legacy name-based + id-based).
+                            this.selectedTools = this.selectedTools.filter((entry) => {
+                                if (typeof entry !== 'string' || !entry.startsWith('skill-')) {
+                                    return true;
+                                }
+
+                                const entryToken = entry.replace('skill-', '');
+                                const entryId = toSkillId(entryToken);
+
+                                if (skillId) {
+                                    return entryId !== skillId;
+                                }
+
+                                return entryToken !== skillToken;
+                            });
+
+                            // Keep skill hidden input + localStorage in sync when a skill pill is removed.
+                            const skillInput = document.querySelector('#chat_form #selected_skill_ids') || document.getElementById('selected_skill_ids');
+                            if (skillInput) {
+                                const ids = (skillInput.value || '')
+                                    .split(',')
+                                    .map(id => id.trim())
+                                    .filter(Boolean)
+                                    .filter(id => (skillId ? id !== String(skillId) : id !== skillToken));
+
+                                skillInput.value = ids.join(',');
+
+                                const chatId = document.getElementById('chat_id')?.value || 'default';
+                                try {
+                                    localStorage.setItem(`ai-chat-pro:selected-skills:${chatId}`, skillInput.value || '');
+                                } catch (e) {}
+
+                                if (typeof window.persistAiChatProStickyComposerSkills === 'function') {
+                                    window.persistAiChatProStickyComposerSkills();
+                                }
+                            }
+
+                            window.dispatchEvent(new CustomEvent('skill-selection-updated'));
+                            return;
+                        }
+
+                        const index = this.selectedTools.indexOf(tool);
                         if (index !== -1) {
                             this.selectedTools.splice(index, 1);
+                            window.dispatchEvent(new CustomEvent('skill-selection-updated'));
                         }
                     },
 

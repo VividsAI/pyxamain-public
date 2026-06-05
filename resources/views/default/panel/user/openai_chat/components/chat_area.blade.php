@@ -27,8 +27,12 @@
         $eagerLoads[] = 'chatEntityHighlights';
     }
 
-    if (!empty($eagerLoads)) {
-        $messages = $chat?->messages()->with($eagerLoads)->get() ?? [];
+    if (! empty($eagerLoads) && $messages instanceof \Illuminate\Support\Collection && $messages->isNotEmpty()) {
+        if (method_exists($messages, 'loadMissing')) {
+            $messages->loadMissing($eagerLoads);
+        } elseif (method_exists($messages, 'load')) {
+            $messages->load($eagerLoads);
+        }
     }
 
 	$multi_model_message_pairs = [];
@@ -76,15 +80,37 @@
         @if (!$is_multi_model_message)
             @include('panel.user.openai_chat.components.chat_ai_message', ['website_url' => $website_url ?? null, 'isLastMessage' => $isLastMessage])
         @else
-            <div class="multi-model-response-wrap grid grid-cols-1 gap-x-6 lg:grid-cols-2">
+            <div class="multi-model-response-wrap grid grid-cols-1 gap-x-6 gap-y-5 lg:grid-cols-2">
                 @php
                     $current_shared_uuid = $message->shared_uuid;
                     $paired_messages = $multi_model_message_pairs[$current_shared_uuid] ?? [];
+                    $multi_model_suggestions = [];
+
+                    if ($isLastMessage) {
+                        foreach ($paired_messages as $pair_message) {
+                            $pairSuggestions = $pair_message->suggestions_response;
+                            if (is_array($pairSuggestions) && ! empty($pairSuggestions['suggestions'])) {
+                                $multi_model_suggestions = $pairSuggestions['suggestions'];
+                                break;
+                            }
+                        }
+                    }
                 @endphp
 
                 @foreach ($paired_messages as $pair_message)
-                    @include('panel.user.openai_chat.components.chat_ai_message', ['message' => $pair_message, 'website_url' => $website_url ?? null, 'isLastMessage' => $isLastMessage && $loop->last])
+                    @include('panel.user.openai_chat.components.chat_ai_message', ['message' => $pair_message, 'website_url' => $website_url ?? null, 'isLastMessage' => $isLastMessage])
                 @endforeach
+
+                @if (! empty($multi_model_suggestions))
+                    @include('panel.user.openai_chat.components.chat_suggestions', [
+                        'suggestionsData' => $multi_model_suggestions,
+                        'suggestion_style' => setting('ai_chat_pro_suggestion_style', 'pill'),
+                        'theme' => setting('dash_theme', 'default'),
+                        'is_chat_pro' => true,
+                        'is_chat_pro_image' => false,
+                        'multi_model_shared' => true,
+                    ])
+                @endif
 
                 @php
                     unset($multi_model_message_pairs[$current_shared_uuid]);

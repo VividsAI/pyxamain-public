@@ -92,10 +92,6 @@ if ( fs.existsSync( 'app/Extensions/Chatbot/resources/assets/scss/external-chatb
 	laravelInputs.push( 'app/Extensions/Chatbot/resources/assets/scss/external-chatbot.scss' );
 }
 
-if ( fs.existsSync( 'app/Extensions/Chatbot/resources/assets/scss/external-chatbot-tw.scss' ) ) {
-	laravelInputs.push( 'app/Extensions/Chatbot/resources/assets/scss/external-chatbot-tw.scss' );
-}
-
 if ( fs.existsSync( 'app/Extensions/ChatbotVoice/resources/assets/scss/external-chatbot-voice.scss' ) ) {
 	laravelInputs.push( 'app/Extensions/ChatbotVoice/resources/assets/scss/external-chatbot-voice.scss' );
 }

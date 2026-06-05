@@ -22,7 +22,7 @@
                     {{ __('UPLOAD PDF, XLSX, CSV') }}
                 </p>
 
-                <p class="file-name mb-0">
+                <p class="file-name mb-0 max-w-full truncate px-4">
                     {{ __('Upload a File (Max: 25Mb)') }}
                 </p>
             </div>
@@ -33,7 +33,7 @@
                     data-action="{{ route('dashboard.user.chat-setting.chatbot.upload-pdf', $item->id) }}"
                     name="file"
                     type="file"
-{{--                    accept=".pdf"--}}
+                    accept=".pdf,.xls,.xlsx,.csv,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
                     onchange="handleFileSelect('upscale_src')"
             />
         </label>

@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\HigherOrderWhenProxy;
 
 class ChatbotService
 {
@@ -90,7 +91,7 @@ class ChatbotService
     public function agentConversationsWithQuery(
         array $chatbots,
         ?string $orderBy = null,
-    ): Builder|\Illuminate\Support\HigherOrderWhenProxy {
+    ): Builder|HigherOrderWhenProxy {
         $filterAgent = request('agentFilter');
         $selectedChatbotId = $this->selectedChatbotId();
 
@@ -355,7 +356,7 @@ class ChatbotService
         return (int) $chatbotId;
     }
 
-    public function query(): \Illuminate\Database\Eloquent\Builder
+    public function query(): Builder
     {
         return Chatbot::query();
     }

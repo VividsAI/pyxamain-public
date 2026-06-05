@@ -3647,6 +3647,12 @@ export default ({ assetsUrl = '' }) => {
 					return;
 				}
 
+				if (typeof data.image_credits === 'number') {
+					window.dispatchEvent(new CustomEvent('image-credits-updated', {
+						detail: { image_credits: data.image_credits },
+					}));
+				}
+
 				if ([ 'CREATED', 'IN_PROGRESS', 'IN_QUEUE' ].includes(data?.data?.status)) {
 					this.getAIImageStatus(data.data, node, lockKey);
 				} else {
@@ -3678,6 +3684,12 @@ export default ({ assetsUrl = '' }) => {
 				this.aiTasksQueue = this.aiTasksQueue.filter(q => q !== lockKey);
 				node.setAttr('aiTaskInProgress', false);
 				return toastr.error(resData.message);
+			}
+
+			if (typeof resData.image_credits === 'number') {
+				window.dispatchEvent(new CustomEvent('image-credits-updated', {
+					detail: { image_credits: resData.image_credits },
+				}));
 			}
 
 			if (resData.data.status === 'COMPLETED') {

@@ -44,7 +44,7 @@
         <div class="pointer-events-none absolute end-2 top-auto flex gap-3">
             @if ($is_editor || (isset($chatbot) && $chatbot->is_attachment))
                 <div
-                    class="pointer-events-auto relative inline-grid size-[18px] cursor-pointer place-items-center overflow-hidden p-0"
+                    class="pointer-events-auto relative inline-grid size-[18px] cursor-pointer place-items-center overflow-hidden border-0 bg-transparent p-0 shadow-none outline-none"
                     @if ($is_editor) x-show="activeChatbot.is_attachment" @endif
                 >
                     @if (isset($chatbot))
@@ -69,7 +69,7 @@
             @endif
             @if ($is_editor || (isset($chatbot) && $chatbot->is_emoji))
                 <button
-                    class="pointer-events-auto inline-grid size-[18px] place-items-center p-0"
+                    class="pointer-events-auto inline-grid size-[18px] cursor-pointer place-items-center border-0 bg-transparent p-0 text-inherit shadow-none outline-none"
                     @if ($is_editor) x-show="activeChatbot.is_emoji" @endif
                     @click.prevent="showEmojiPicker = !showEmojiPicker"
                     type="button"
@@ -79,7 +79,7 @@
             @endif
 
             <button
-                class="pointer-events-auto hidden size-[18px] cursor-pointer place-items-center [&.active]:inline-grid"
+                class="pointer-events-auto hidden size-[18px] cursor-pointer place-items-center border-0 bg-transparent p-0 text-inherit shadow-none outline-none [&.active]:inline-grid"
                 type="submit"
                 x-ref="sendBtn"
             >

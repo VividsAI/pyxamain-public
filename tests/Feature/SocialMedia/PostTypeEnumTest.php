@@ -32,8 +32,7 @@ it('correctly checks if a platform supports stories', function () {
         ->and(PostTypeEnum::platformSupportsStory(PlatformEnum::tiktok))->toBeTrue()
         ->and(PostTypeEnum::platformSupportsStory(PlatformEnum::linkedin))->toBeFalse()
         ->and(PostTypeEnum::platformSupportsStory(PlatformEnum::x))->toBeFalse()
-        ->and(PostTypeEnum::platformSupportsStory(PlatformEnum::youtube))->toBeFalse()
-        ->and(PostTypeEnum::platformSupportsStory(PlatformEnum::youtube_shorts))->toBeFalse();
+        ->and(PostTypeEnum::platformSupportsStory(PlatformEnum::youtube))->toBeFalse();
 });
 
 it('can be created from string value', function () {

@@ -228,6 +228,21 @@
                 />
             </x-form.group>
         </div>
+        <div class="col-12 col-sm-6">
+            <x-form.group
+                label="{{ __('Skills Limit') }}"
+                tooltip="{{ __('Total skills limit included in this plan') }}"
+                error="plan.skills_limit"
+            >
+                <x-form.stepper
+                    wire:model="plan.skills_limit"
+                    type="number"
+                    step="1"
+                    min="0"
+                    placeholder="{{ __('Skills Limit') }}"
+                />
+            </x-form.group>
+        </div>
 
 		<div
 			class="col-12 col-sm-6 space-y-5"

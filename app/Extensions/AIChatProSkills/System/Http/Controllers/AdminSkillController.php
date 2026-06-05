@@ -103,13 +103,13 @@ class AdminSkillController extends Controller
         }
 
         try {
-            $parsed = $this->parser->parseGithubUrl($request->input('url'));
+            $parsed = $this->parser->importGithubSingleFile($request->input('url'));
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
         if (! $this->parser->validateSchema($parsed)) {
-            return response()->json(['message' => __('Invalid skill file. SKILL.md must contain a name and instructions.')], 422);
+            return response()->json(['message' => __('Invalid skill file. The .md file must include a name (in YAML frontmatter or filename) and instructions.')], 422);
         }
 
         $parsed['instructions'] = $this->parser->sanitizeInstructions($parsed['instructions']);
@@ -146,7 +146,13 @@ class AdminSkillController extends Controller
             return response()->json(['message' => __('This feature is disabled in Demo version.')], 403);
         }
 
-        $request->validate(['url' => ['required', 'url']]);
+        $request->validate([
+            'url' => ['required', 'url', 'regex:#^https://github\.com/[^/]+/[^/]+/blob/[^/]+/.+\.md$#i'],
+        ]);
+
+        if (! $this->parser->isGithubBlobFileUrl($request->input('url'))) {
+            return response()->json(['message' => __('Please provide a direct GitHub link to a single .md file.')], 422);
+        }
 
         try {
             $files = $this->parser->scanGithubRepo($request->input('url'));
@@ -155,7 +161,7 @@ class AdminSkillController extends Controller
         }
 
         if (empty($files)) {
-            return response()->json(['message' => __('No skills found in this repository. Skills must contain a SKILL.md file.')], 422);
+            return response()->json(['message' => __('Could not read the markdown file from GitHub.')], 422);
         }
 
         return response()->json(['files' => $files]);
@@ -180,12 +186,16 @@ class AdminSkillController extends Controller
 
         foreach ($skillFolders as $skillFolder) {
             try {
-                $folderPath = dirname($skillFolder);
-                if ($folderPath === '.') {
-                    $folderPath = $skillFolder;
-                }
+                if ($this->parser->isGithubBlobFileUrl($url)) {
+                    $parsed = $this->parser->importGithubSingleFile($url);
+                } else {
+                    $folderPath = dirname($skillFolder);
+                    if ($folderPath === '.') {
+                        $folderPath = $skillFolder;
+                    }
 
-                $parsed = $this->parser->fetchGithubSkillFolder($url, $folderPath);
+                    $parsed = $this->parser->fetchGithubSkillFolder($url, $folderPath);
+                }
 
                 if (! $this->parser->validateSchema($parsed)) {
                     $errors[] = $folderPath . ': ' . __('Missing name or instructions.');

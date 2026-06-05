@@ -782,7 +782,11 @@ class UserController extends Controller
 
     public function openAIGenerator(Request $request, $slug)
     {
-        if (MarketplaceHelper::isRegistered('ai-image-pro') && setting('ai_image_pro_display_type', 'both_fm') === 'ai_image') {
+        if (
+            $slug === 'ai_image_generator'
+            && MarketplaceHelper::isRegistered('ai-image-pro')
+            && setting('ai_image_pro_display_type', 'both_fm') === 'ai_image'
+        ) {
             return redirect()->route('dashboard.user.ai-image-pro.index');
         }
 
@@ -1545,7 +1549,9 @@ class UserController extends Controller
     protected function getUserAiChatProImageChatImages($folderID = null): \Illuminate\Support\Collection
     {
         if (
-            $folderID !== null || ! MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')
+            $folderID !== null
+            || ! MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')
+            || MarketplaceHelper::isRegistered('ai-image-pro')
         ) {
             return collect();
         }
@@ -2643,12 +2649,18 @@ class UserController extends Controller
         $extensionUpdateAvailable = false;
         $updateAvailableExtensions = [];
 
-        if (Updater::versionCheck()) {
-            $extensionItems = $extensionRepository->extensions();
-            $updateAvailableExtensions = array_filter($extensionItems, fn ($item) => $item['installed'] && $item['upgradable']);
-            $extensionUpdateAvailable = (bool) count($updateAvailableExtensions);
-        } else {
-            $versionUpdateAvailable = true;
+        try {
+            if (Updater::versionCheck()) {
+                $extensionItems = $extensionRepository->extensions();
+                $updateAvailableExtensions = array_filter($extensionItems, fn ($item) => $item['installed'] && $item['upgradable']);
+                $extensionUpdateAvailable = (bool) count($updateAvailableExtensions);
+            } else {
+                $versionUpdateAvailable = true;
+            }
+        } catch (Throwable $e) {
+            Log::warning('Update availability check failed', [
+                'message' => $e->getMessage(),
+            ]);
         }
 
         return response()->json(compact('versionUpdateAvailable', 'extensionUpdateAvailable', 'updateAvailableExtensions'));

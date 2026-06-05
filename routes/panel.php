@@ -226,7 +226,7 @@ Route::middleware(['auth', 'updateUserActivity'])
                             Route::get('/delete/{slug}', [UserController::class, 'documentsDelete'])->name('delete');
                             Route::get('/delete/image/{slug}', [UserController::class, 'documentsImageDelete'])->name('image.delete');
                             Route::post('/bulk-delete', [UserController::class, 'documentsBulkDelete'])->name('bulkDelete');
-                            Route::post('/workbook-save', [UserController::class, 'openAIGeneratorWorkbookSave']);
+                            Route::post('/workbook-save', [UserController::class, 'openAIGeneratorWorkbookSave'])->name('workbook-save');
 
                             Route::post('/update-folder/{folder}', [UserController::class, 'updateFolder'])->name('update-folder');
                             Route::post('/update-file/{file}', [UserController::class, 'updateFile'])->name('update-file');
@@ -260,6 +260,7 @@ Route::middleware(['auth', 'updateUserActivity'])
                             Route::post('/pin-conversation', [AIChatController::class, 'pinConversation']);
 
                             Route::post('/transaudio', [AIChatController::class, 'transAudio']);
+                            Route::get('/download-image', [AIChatController::class, 'downloadChatImage'])->name('download-image');
 
                             Route::controller(PromptController::class)->group(static function () {
                                 Route::post('prompts', 'getAll')->name('prompts');
@@ -486,6 +487,7 @@ Route::middleware(['auth', 'updateUserActivity'])
 
                     Route::get('activity', [AdminController::class, 'usersActivity'])->name('activity');
                     Route::get('add-on-credit-logs', [AdminController::class, 'addOnCreditLogs'])->name('add_on_credit_logs');
+                    Route::get('video-credit-usage', [AdminController::class, 'videoCreditUsageReport'])->name('video_credit_usage');
                     Route::get('dashboard', [AdminController::class, 'usersDashboard'])->name('dashboard');
                     Route::get('export/{type}', [AdminController::class, 'userExport'])->name('userExport');
                     Route::get('credits/{id}', [AdminController::class, 'getUserCredits'])->name('credits');

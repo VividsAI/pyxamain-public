@@ -17,17 +17,18 @@
         @endif
     </x-slot:title>
     <x-slot:actions>
-        @if ($showUpgradeButton)
-            <div class="flex items-center max-lg:hidden">
+        <div class="flex items-center gap-2 max-xl:gap-2 xl:gap-3">
+           
+            @if ($showUpgradeButton)
                 <x-button
                     target="_blank"
-                    class="inline-flex items-center rounded-md border border-emerald-500 bg-emerald-500 px-5 py-2 text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-600 hover:shadow-sm dark:border-emerald-400 dark:bg-emerald-500 dark:hover:bg-emerald-400"
+                    class="inline-flex items-center rounded-md border border-emerald-500 bg-emerald-500 px-5 py-2 text-white transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-600 hover:shadow-sm dark:border-emerald-400 dark:bg-emerald-500 dark:hover:bg-emerald-400 max-lg:hidden"
                     href="https://pyxa.ai/standalone-words-images-chatbot"
                     variant="none"
                 >
                     {{ __('Upgrade To Unlimited Plan') }}
                 </x-button>
-            </div>
-        @endif
+            @endif
+        </div>
     </x-slot:actions>
 </x-header>

@@ -189,7 +189,6 @@ class AIChatProController extends Controller
                 })
                 ->get();
         }
-        $tempChat = false;
         $hasMoreMessages = false;
         $oldestMessageId = null;
         if ($chat !== null) {
@@ -212,7 +211,6 @@ class AIChatProController extends Controller
             'apikeyPart1',
             'apikeyPart2',
             'apikeyPart3',
-            'tempChat',
             'apiUrl',
             'lastThreeMessage',
             'chat_completions',

@@ -234,8 +234,10 @@
         @endif
 
         @foreach (json_decode($openai->questions) ?? [] as $question)
+            @if (!empty($question->name))
             if ("{{ $question->name }}" != "size")
                 formData.append("{{ $question->name }}", $("#{{ $question->name }}").val());
+            @endif
         @endforeach
 
         $.ajax({

@@ -3,6 +3,7 @@
 namespace App\Extensions\AIImagePro\System\Jobs;
 
 use App\Extensions\AIImagePro\System\Models\AiImageProModel;
+use App\Helpers\Classes\ImageGenerationPollJobDispatcher;
 use App\Services\Ai\AIImageClient;
 use App\Domains\Entity\Enums\EntityEnum;
 use App\Domains\Entity\Facades\Entity;
@@ -74,15 +75,16 @@ class GenerateAIImageJob implements ShouldQueue
                     $requests[$i] = $result['request_id'];
 
                     $record->update([
+                        'request_id' => $result['request_id'],
                         'metadata' => array_merge($record->metadata ?? [], [
                             'requests' => $requests,
                         ]),
                     ]);
 
-                    // Dispatch a job to poll for the result
-                    dispatch(new PollImageGenerationJob($record->id, $result['request_id']))
-                        ->onQueue('ai-chat-image')
-                        ->delay(now()->addSeconds(5));
+                    ImageGenerationPollJobDispatcher::dispatchProPollIfIdle(
+                        $record->fresh(),
+                        $result['request_id']
+                    );
                 } else {
                     $allAsync = false;
                     if (isset($result[0])) {

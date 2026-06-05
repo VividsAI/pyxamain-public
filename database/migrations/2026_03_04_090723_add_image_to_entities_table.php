@@ -39,13 +39,18 @@ return new class extends Migration
             'anthropic'        => 'upload/enginelogo/claude_logo.svg',
             'gemini'           => 'upload/enginelogo/gemini_logo.svg',
             'perplexity'       => 'upload/enginelogo/Perplexity_logo.svg',
-            'x_ai'             => 'upload/enginelogo/Grok_logo.svg',
+            'serper'           => 'upload/enginelogo/serper_logo.png',
+            'x_ai'             => 'upload/enginelogo/Grok_logo.png',
             'stable_diffusion' => 'upload/enginelogo/stability.svg',
             'amazon'           => 'upload/enginelogo/amazon_logo.svg',
             'mistral'          => 'upload/enginelogo/Mistral_logo.svg',
             'qwen'             => 'upload/enginelogo/Qwen_logo.svg',
             'nvidia'           => 'upload/enginelogo/nvidia_logo_new_2.svg',
             'open_router'      => 'upload/enginelogo/openrouter.svg',
+            'fal_ai'           => 'upload/enginelogo/fal_ai_logo_1772685463.png',
+            'google'           => 'upload/enginelogo/google-ai-studio-icon.svg',
+            'together'         => 'upload/enginelogo/meta-color.svg',
+            'piapi'            => 'upload/enginelogo/fal-ai-icon-seeklogo.png',
         ];
 
         // Get unique engines and their entity counts from entities table

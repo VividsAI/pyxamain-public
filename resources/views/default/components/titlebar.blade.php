@@ -158,6 +158,13 @@
                         </x-modal>
                     @else
                         <x-button
+                            class="outline-2 outline-offset-0"
+                            variant="outline"
+                            href="{{ route('dashboard.user.payment.addOn') }}"
+                        >
+                            {{ __('Add-On') }}
+                        </x-button>
+                        <x-button
                             variant="ghost-shadow"
                             href="{{ route('dashboard.user.openai.documents.all') }}"
                         >

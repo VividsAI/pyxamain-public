@@ -6,6 +6,7 @@ use App\Extensions\Chatbot\System\Models\Chatbot;
 use App\Extensions\Chatbot\System\Models\ChatbotConversation;
 use App\Extensions\Chatbot\System\Models\ChatbotCustomer;
 use App\Extensions\Chatbot\System\Models\ChatbotPageVisit;
+use App\Extensions\ChatbotEcommerce\System\Models\ChatbotCart;
 use App\Helpers\Classes\Helper;
 use App\Helpers\Classes\MarketplaceHelper;
 use App\Http\Controllers\Controller;
@@ -28,6 +29,8 @@ class ChatbotFrameController extends Controller
         $conversations = ChatbotConversation::query()
             ->where('chatbot_id', $chatbot->getAttribute('id'))
             ->where('session_id', $session)
+            ->with(['lastMessage', 'chatbot'])
+            ->orderByDesc('updated_at')
             ->get();
 
         $chatbot->setAttribute('enabled_sound', $customer->getAttribute('enabled_sound'));
@@ -41,7 +44,7 @@ class ChatbotFrameController extends Controller
         ];
 
         if (MarketplaceHelper::isRegistered('chatbot-ecommerce')) {
-            $cartQuery = \App\Extensions\ChatbotEcommerce\System\Models\ChatbotCart::query()
+            $cartQuery = ChatbotCart::query()
                 ->where('chatbot_id', $chatbot->getAttribute('id'))
                 ->where('session_id', $session)
                 ->first();

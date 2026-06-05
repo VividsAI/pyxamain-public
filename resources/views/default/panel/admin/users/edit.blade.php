@@ -123,6 +123,17 @@
                     min="0"
                     step="1"
                 />
+
+                <x-forms.input
+                    id="skills_limit"
+                    type="number"
+                    name="skills_limit"
+                    size="lg"
+                    label="{{ __('Skills Limit') }}"
+                    value="{{ $user->skills_limit ?? 0 }}"
+                    min="0"
+                    step="1"
+                />
             </div>
 
 
@@ -134,11 +145,11 @@
                         <input type="hidden" name="plan_ai_tools[{{ $key }}]" value="false">
                         <x-form.checkbox
                             class="border-input rounded-input border !px-2.5 !py-3"
-                            name="plan_ai_tools[{{ $key }}]" 
-                            value="true" 
+                            name="plan_ai_tools[{{ $key }}]"
+                            value="true"
                             label="{{ ucfirst(str_replace('_', ' ', $key)) }}"
                             tooltip="{{ ucfirst(str_replace('_', ' ', $key)) }}"
-                            checked="{{ $value ? 'checked' : '' }}"
+                            :checked="(bool) $value"
                         />
                     </x-form.group>
                 @endforeach
@@ -154,11 +165,11 @@
                         <input type="hidden" name="plan_features[{{ $key }}]" value="false">
                         <x-form.checkbox
                             class="border-input rounded-input border !px-2.5 !py-3"
-                            name="plan_features[{{ $key }}]"  
-                            value="true" 
+                            name="plan_features[{{ $key }}]"
+                            value="true"
                             label="{{ ucfirst(str_replace('_', ' ', $key)) }}"
-                             tooltip="{{ ucfirst(str_replace('_', ' ', $key)) }}"
-                            checked="{{ $value ? 'checked' : '' }}"
+                            tooltip="{{ ucfirst(str_replace('_', ' ', $key)) }}"
+                            :checked="(bool) $value"
                         />
                     </x-form.group>
                 @endforeach
@@ -178,12 +189,12 @@
                             <input type="hidden" name="open_ai_items[{{ $key }}]" value="false">
                             <x-form.checkbox
                                 class="border-input rounded-input border !px-2.5 !py-3"
-                                name="open_ai_items[{{ $key }}]"  
-                                value="true" 
+                                name="open_ai_items[{{ $key }}]"
+                                value="true"
                                 label="{{ ucfirst(str_replace('_', ' ', $key)) }}"
                                 tooltip="{{ ucfirst(str_replace('_', ' ', $key)) }}"
                                 switcher
-                                checked="{{ $value ? 'checked' : '' }}"
+                                :checked="(bool) $value"
                             />
                         </x-form.group>
                     @endforeach

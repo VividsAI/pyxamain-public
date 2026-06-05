@@ -3,6 +3,7 @@
 namespace App\Extensions\AiChatProImageChat\System\Models;
 
 use App\Enums\AiImageStatusEnum;
+use App\Extensions\AiChatProImageChat\System\Services\ChatImageAiImageProSyncService;
 use App\Models\User;
 use App\Models\UserOpenaiChatMessage;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -112,6 +113,12 @@ class AiChatProImageModel extends Model
                 'completed_at' => $isComplete ? now() : null,
             ]);
         });
+
+        $this->refresh();
+
+        if ($this->status === AiImageStatusEnum::COMPLETED) {
+            ChatImageAiImageProSyncService::syncCompletedRecord($this);
+        }
     }
 
     public function markAsFailed(string $error): void

@@ -760,7 +760,11 @@
 
 				async fetchFolders() {
 					try {
-						const response = await this.makeRequest('/dashboard/user/ai-chat-pro/folders', {
+						const params = new URLSearchParams();
+						if (this.websiteUrl) {
+							params.append('type', this.websiteUrl);
+						}
+						const response = await this.makeRequest(`/dashboard/user/ai-chat-pro/folders?${params.toString()}`, {
 							method: 'GET'
 						});
 
@@ -963,7 +967,8 @@
 						const response = await this.makeRequest('/dashboard/user/ai-chat-pro/folders', {
 							method: 'POST',
 							body: JSON.stringify({
-								name: folderName
+								name: folderName,
+								type: this.websiteUrl || null
 							})
 						});
 
@@ -1023,7 +1028,8 @@
 							`/dashboard/user/ai-chat-pro/folders/${folderId}`, {
 								method: 'PUT',
 								body: JSON.stringify({
-									name: folderName
+									name: folderName,
+									type: this.websiteUrl || null
 								})
 							}
 						);
@@ -1114,7 +1120,10 @@
 					try {
 						const response = await this.makeRequest(
 							`/dashboard/user/ai-chat-pro/folders/${folderId}`, {
-								method: 'DELETE'
+								method: 'DELETE',
+								body: JSON.stringify({
+									type: this.websiteUrl || null
+								})
 							}
 						);
 
@@ -1208,7 +1217,8 @@
 							`/dashboard/user/ai-chat-pro/chats/${chatId}/move-to-folder`, {
 								method: 'POST',
 								body: JSON.stringify({
-									folder_id: folderId
+									folder_id: folderId,
+									type: this.websiteUrl || null
 								})
 							}
 						);

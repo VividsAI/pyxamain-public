@@ -27,22 +27,19 @@ enum PlatformEnum: string
 
     case bluesky = 'bluesky';
 
-    case youtube_shorts = 'youtube-shorts';
-
     public function contentCharacterLength(): int
     {
         return match ($this) {
-            self::facebook       => 63206,
-            self::instagram      => 2200,
-            self::x              => 280,
-            self::linkedin       => 2900,
-            self::tiktok         => 2900,
-            self::youtube        => 5000,
-            self::pinterest      => 500,
-            self::threads        => 500,
-            self::reddit         => 10000,
-            self::bluesky        => 300,
-            self::youtube_shorts => 150,
+            self::facebook  => 63206,
+            self::instagram => 2200,
+            self::x         => 280,
+            self::linkedin  => 2900,
+            self::tiktok    => 2900,
+            self::youtube   => 5000,
+            self::pinterest => 500,
+            self::threads   => 500,
+            self::reddit    => 10000,
+            self::bluesky   => 300,
         };
     }
 
@@ -59,7 +56,6 @@ enum PlatformEnum: string
             self::threads->value,
             self::reddit->value,
             self::bluesky->value,
-            self::youtube_shorts->value,
         ];
     }
 
@@ -76,7 +72,6 @@ enum PlatformEnum: string
             self::threads,
             self::reddit,
             self::bluesky,
-            self::youtube_shorts,
         ];
     }
 
@@ -89,17 +84,16 @@ enum PlatformEnum: string
             ->get();
 
         return match ($this) {
-            self::facebook       => $platforms->where('platform', self::facebook->value)->first(),
-            self::instagram      => $platforms->where('platform', self::instagram->value)->first(),
-            self::x              => $platforms->where('platform', self::x->value)->first(),
-            self::linkedin       => $platforms->where('platform', self::linkedin->value)->first(),
-            self::tiktok         => $platforms->where('platform', self::tiktok->value)->first(),
-            self::youtube        => $platforms->where('platform', self::youtube->value)->first(),
-            self::pinterest      => $platforms->where('platform', self::pinterest->value)->first(),
-            self::threads        => $platforms->where('platform', self::threads->value)->first(),
-            self::reddit         => $platforms->where('platform', self::reddit->value)->first(),
-            self::bluesky        => $platforms->where('platform', self::bluesky->value)->first(),
-            self::youtube_shorts => $platforms->where('platform', self::youtube_shorts->value)->first(),
+            self::facebook  => $platforms->where('platform', self::facebook->value)->first(),
+            self::instagram => $platforms->where('platform', self::instagram->value)->first(),
+            self::x         => $platforms->where('platform', self::x->value)->first(),
+            self::linkedin  => $platforms->where('platform', self::linkedin->value)->first(),
+            self::tiktok    => $platforms->where('platform', self::tiktok->value)->first(),
+            self::youtube   => $platforms->where('platform', self::youtube->value)->first(),
+            self::pinterest => $platforms->where('platform', self::pinterest->value)->first(),
+            self::threads   => $platforms->where('platform', self::threads->value)->first(),
+            self::reddit    => $platforms->where('platform', self::reddit->value)->first(),
+            self::bluesky   => $platforms->where('platform', self::bluesky->value)->first(),
         };
     }
 
@@ -154,27 +148,22 @@ enum PlatformEnum: string
                 'bluesky_app_id'     => setting('BLUESKY_APP_ID'),
                 'bluesky_app_secret' => setting('BLUESKY_APP_SECRET'),
             ],
-            self::youtube_shorts => [
-                'youtube_client_id'     => setting('YOUTUBE_CLIENT_ID'),
-                'youtube_client_secret' => setting('YOUTUBE_CLIENT_SECRET'),
-            ],
         };
     }
 
     public function label(): string
     {
         return match ($this) {
-            self::facebook       => 'Facebook',
-            self::instagram      => 'Instagram',
-            self::x              => 'X',
-            self::linkedin       => 'LinkedIn',
-            self::tiktok         => 'TikTok',
-            self::youtube        => 'YouTube',
-            self::pinterest      => 'Pinterest',
-            self::threads        => 'Threads',
-            self::reddit         => 'Reddit',
-            self::bluesky        => 'Bluesky',
-            self::youtube_shorts => 'YouTube Shorts',
+            self::facebook  => 'Facebook',
+            self::instagram => 'Instagram',
+            self::x         => 'X',
+            self::linkedin  => 'LinkedIn',
+            self::tiktok    => 'TikTok',
+            self::youtube   => 'YouTube',
+            self::pinterest => 'Pinterest',
+            self::threads   => 'Threads',
+            self::reddit    => 'Reddit',
+            self::bluesky   => 'Bluesky',
         };
     }
 }

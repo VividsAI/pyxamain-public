@@ -211,7 +211,17 @@
 			if (getContentFrom) {
 				const copyButtonsTemplate = document.querySelector('#copy-btns-template');
 				const wrapper = clipboardCopyButton.closest('.lqd-clipboard-copy-wrap');
-				let textContent = extractTextWithLinks(getContentFrom);
+				let textContent;
+				const imageNodes = getContentFrom.querySelectorAll('img');
+				// For image responses, copy only image URL(s), not surrounding message text.
+				if (imageNodes.length > 0) {
+					textContent = Array.from(imageNodes)
+						.map(img => img.currentSrc || img.src || '')
+						.filter(Boolean)
+						.join('\n');
+				} else {
+					textContent = extractTextWithLinks(getContentFrom);
+				}
 
 				wrapper?.classList?.toggle('active');
 
@@ -281,7 +291,14 @@
 				const nodeStyles = window.getComputedStyle(node);
 
 				if (node.nodeName === 'A') {
-					result += `(${node.href})`;
+					const hasImageChild = node.querySelector('img') !== null;
+					const anchorText = (node.textContent || '').trim();
+					// For image links (or empty anchors), copy clean URL only.
+					if (hasImageChild || anchorText === '') {
+						result += node.href;
+					} else {
+						result += `(${node.href})`;
+					}
 				} else if (node.nodeName === 'BR') {
 					result += '\n\n';
 				} else if (

@@ -73,7 +73,10 @@ class IntegrationController extends Controller
             'credentials' => $class::form($request->all()),
         ]);
 
-        return redirect()->route('dashboard.user.integration.index')->with('success', 'Integration updated successfully');
+        return redirect()->route('dashboard.user.integration.index')->with([
+            'type'    => 'success',
+            'message' => __('Integration updated successfully.'),
+        ]);
     }
 
     public function workbook(UserIntegration $userIntegration, UserOpenai $userOpenai)
@@ -160,7 +163,12 @@ class IntegrationController extends Controller
             'date_gmt'       => $gmtDateTime ?? null,
         ]);
 
-        return redirect()->back()->with('success', trans('Document created successfully'));
+        $platform = $userIntegration->integration?->app ?? __('integration');
+
+        return redirect()->back()->with([
+            'type'    => 'success',
+            'message' => __('Post published to :platform successfully.', ['platform' => $platform]),
+        ]);
     }
 
     public function storeImage(Request $request, UserIntegration $userIntegration, UserOpenai $userOpenai)
@@ -213,7 +221,12 @@ class IntegrationController extends Controller
             ]);
 
             if (isset($response)) {
-                return redirect()->back()->with('success', trans('Document created successfully'));
+                $platform = $userIntegration->integration?->app ?? __('integration');
+
+                return redirect()->back()->with([
+                    'type'    => 'success',
+                    'message' => __('Post published to :platform successfully.', ['platform' => $platform]),
+                ]);
             }
 
             throw new RuntimeException('Error while creating post: ' . json_encode($response));

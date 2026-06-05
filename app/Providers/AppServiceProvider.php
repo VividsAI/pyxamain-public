@@ -25,9 +25,7 @@ use App\Observer\Setting\SettingTwoObserver;
 use App\Observer\UserObserver;
 use App\Services\MemoryLimit;
 use Igaster\LaravelTheme\Facades\Theme;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Blade;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
@@ -35,7 +33,6 @@ use Spatie\Health\Checks\Checks\DatabaseCheck;
 use Spatie\Health\Checks\Checks\DebugModeCheck;
 use Spatie\Health\Checks\Checks\EnvironmentCheck;
 use Spatie\Health\Facades\Health;
-use Throwable;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -53,7 +50,6 @@ class AppServiceProvider extends ServiceProvider
             Schema::defaultStringLength(191);
             $this->initializeTables();
             $this->configSet();
-            $this->jobRuns();
             $this->app->setLocale($this->getLocale('en'));
         } else {
             Theme::set('default');
@@ -125,22 +121,6 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app['config']->set('mail.from.address', $setting->smtp_email ?? config('mail.from.address'));
         $this->app['config']->set('mail.from.name', $setting->smtp_sender_name ?? config('mail.from.name'));
-    }
-
-    public function jobRuns(): void
-    {
-        try {
-            if (! DB::table('jobs')->exists()) {
-                return;
-            }
-
-            DB::table('jobs')
-                ->where('queue', '<>', 'default')
-                ->update(['queue' => 'default']);
-
-            Artisan::call('queue:work --once');
-        } catch (Throwable $e) {
-        }
     }
 
     protected function getLocale(string $default): string

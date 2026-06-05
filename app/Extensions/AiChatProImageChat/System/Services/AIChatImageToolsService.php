@@ -10,6 +10,7 @@ use App\Enums\AiImageStatusEnum;
 use App\Extensions\AiChatProImageChat\System\Jobs\GenerateAIChatProImageJob;
 use App\Extensions\AiChatProImageChat\System\Models\AiChatProImageModel;
 use App\Models\Usage;
+use App\Services\Ai\PendingImageGenerationPollService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -271,23 +272,7 @@ class AIChatImageToolsService
     public static function checkImageStatus(int $recordId): ?array
     {
         try {
-            $record = AiChatProImageModel::find($recordId);
-
-            if (! $record) {
-                return null;
-            }
-
-            $metadata = $record->metadata ?? [];
-
-            return [
-                'status'               => $record->status->value ?? AiImageStatusEnum::PENDING->value,
-                'original_prompt'      => $record->prompt,
-                'paths'                => $record->generated_images ?? [],
-                'metadata'             => $metadata,
-                'error'                => $metadata['error'] ?? null,
-                'suggestions_response' => $record->suggestions_response ?? [],
-                'record_id'            => $record->id,
-            ];
+            return app(PendingImageGenerationPollService::class)->getStatusResponse($recordId);
         } catch (Throwable $e) {
             Log::error(__('Failed to check image status'), [
                 'record_id' => $recordId,

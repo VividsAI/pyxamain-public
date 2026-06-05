@@ -17,6 +17,7 @@ use DateTimeImmutable;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Collection;
+use RuntimeException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -252,9 +253,119 @@ class Helper
 
     public static function setting(string $key, $default = null, $setting = null)
     {
+        return self::normalizeSettingValue($key, self::rawSetting($key, $default, $setting));
+    }
+
+    public static function rawSetting(string $key, $default = null, $setting = null)
+    {
         $setting = $setting ?: Setting::getCache();
 
         return $setting?->getAttribute($key) ?? $default;
+    }
+
+    protected static function normalizeSettingValue(string $key, mixed $value): mixed
+    {
+        if ($key !== 'openai_default_model' || $value === null || $value === '') {
+            return $value;
+        }
+
+        return self::resolveEntityModel((string) $value)->value;
+    }
+
+    /**
+     * Resolve any stored model identifier (slug, API id, or typo) to EntityEnum.
+     */
+    public static function resolveEntityModel(?string $stored, ?EntityEnum $fallback = null): EntityEnum
+    {
+        $fallback ??= EntityEnum::GPT_5_MINI;
+        $stored = trim((string) $stored);
+
+        if ($stored === '') {
+            return $fallback;
+        }
+
+        foreach (self::entityModelIdentifierCandidates($stored) as $candidate) {
+            try {
+                return EntityEnum::fromSlug($candidate);
+            } catch (RuntimeException) {
+                // Try next candidate.
+            }
+
+            if ($enum = EntityEnum::tryFrom($candidate)) {
+                return $enum;
+            }
+        }
+
+        $normalizedStored = self::normalizeEntityModelIdentifier($stored);
+
+        foreach (EntityEnum::cases() as $case) {
+            if (
+                self::normalizeEntityModelIdentifier($case->value) === $normalizedStored
+                || self::normalizeEntityModelIdentifier($case->slug()) === $normalizedStored
+            ) {
+                return $case;
+            }
+        }
+
+        return $fallback;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function entityModelIdentifierCandidates(string $stored): array
+    {
+        $candidates = [$stored];
+
+        $slugToApi = str_replace('__', '.', $stored);
+        if ($slugToApi !== $stored) {
+            $candidates[] = $slugToApi;
+
+            // gpt-4__o (slug) → gpt-4.o (wrong) → gpt-4o
+            $slugDotBeforeLetter = preg_replace('/(\d)\.([a-z])/i', '$1$2', $slugToApi);
+            if ($slugDotBeforeLetter !== null && $slugDotBeforeLetter !== $slugToApi) {
+                $candidates[] = $slugDotBeforeLetter;
+            }
+        }
+
+        $underscoreFixed = self::normalizeEntityModelIdentifier($stored);
+        if ($underscoreFixed !== $stored) {
+            $candidates[] = $underscoreFixed;
+        }
+
+        if ($slugToApi !== $stored) {
+            $slugUnderscoreFixed = self::normalizeEntityModelIdentifier($slugToApi);
+            if ($slugUnderscoreFixed !== $slugToApi) {
+                $candidates[] = $slugUnderscoreFixed;
+            }
+        }
+
+        // Underscores used instead of hyphens in suffix segments (e.g. gpt_5_4_mini → gpt-5.4-mini)
+        $hyphenated = str_replace('_', '-', $underscoreFixed);
+        if ($hyphenated !== $underscoreFixed) {
+            $candidates[] = $hyphenated;
+        }
+
+        return array_values(array_unique(array_filter($candidates)));
+    }
+
+    /**
+     * Normalize slug/API typos: __ → ., version underscores, and letter suffixes (4_o → 4o).
+     */
+    private static function normalizeEntityModelIdentifier(string $value): string
+    {
+        $value = str_replace('__', '.', $value);
+
+        $previous = null;
+        while ($previous !== $value) {
+            $previous = $value;
+            // gpt-5_4, gemini-2_5-pro, gpt-4_1-mini, claude-2_1, gpt-image-1_5, etc.
+            $value = preg_replace('/(\d)_(\d)(?=\D|$)/', '$1.$2', $value) ?? $value;
+            // gpt-4_o, gpt-4o-mini typos
+            $value = preg_replace('/(\d)_([a-z])(?=\D|$)/i', '$1$2', $value) ?? $value;
+        }
+
+        return $value;
     }
 
     public static function defaultEngine(): EngineEnum

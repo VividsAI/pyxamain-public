@@ -135,17 +135,7 @@
                 </x-modal>
             @endif
 
-            <x-button
-                class="size-[38px] border-none bg-foreground/5 text-foreground outline-none hover:bg-primary hover:text-primary-foreground max-lg:hidden"
-                variant="none"
-                href="{{ route('dashboard.user.affiliates.index') }}"
-                size="none"
-            >
-                <span class="sr-only">
-                    {{ __('Affiliate Program') }}
-                </span>
-                <x-tabler-gift class="size-5" />
-            </x-button>
+            
 
             @if (Theme::getSetting('dashboard.supportedColorSchemes') === 'all')
                 <x-light-dark-switch class="size-[38px] border border-foreground/10 bg-transparent text-foreground outline-none hover:bg-primary hover:text-primary-foreground" />

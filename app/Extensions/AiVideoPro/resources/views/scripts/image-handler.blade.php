@@ -15,6 +15,12 @@
 		const input = $('#' + id)[0];
 		if (!input) return;
 		input.value = '';
+		delete input.dataset.selectedVideoUrl;
+		delete input.dataset.selectedVideoDuration;
+		const form = input.form || input.closest('form');
+		if (form && input.name === 'kling26_video') {
+			form.querySelectorAll('input[name="kling26_video_url"], input[name="kling26_video_known_duration"]').forEach((el) => el.remove());
+		}
 		$('#' + id).closest('label').find(".file-name").text('');
 		setFilePickerHasFileState(id, false);
 		// Trigger change so Alpine model-specific validation clears too (audio, ref video, etc.)

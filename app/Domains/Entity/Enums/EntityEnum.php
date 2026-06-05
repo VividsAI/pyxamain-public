@@ -307,6 +307,7 @@ enum EntityEnum: string
 
     case GPT_IMAGE_1 = 'gpt-image-1';
     case GPT_IMAGE_1_5 = 'gpt-image-1.5';
+    case GPT_IMAGE_2 = 'gpt-image-2';
 
     case TTS_1 = 'tts-1';
     case TTS_1_HD = 'tts-1-hd';
@@ -317,6 +318,7 @@ enum EntityEnum: string
     case GROK_3_FAST = 'grok-3-fast';
     case GROK_3_MINI_FAST = 'grok-3-mini-fast';
     case GROK_4 = 'grok-4-0709';
+    case GROK_4_3 = 'grok-4.3';
     case GROK_4_FAST = 'grok-4-fast-reasoning';
     case GROK_4_1_FAST_REASONING = 'grok-4-1-fast-reasoning';
     case GROK_4_1_FAST_NON_REASONING = 'grok-4-1-fast-non-reasoning';
@@ -687,6 +689,23 @@ enum EntityEnum: string
         };
     }
 
+    /**
+     * Whether the Responses API accepts reasoning.effort for this model.
+     * Many GPT-5 variants are "reasoning" models but reject the effort parameter.
+     */
+    public function supportsReasoningEffort(): bool
+    {
+        return match ($this) {
+            self::GPT_O_1,
+            self::GPT_O_4_MINI,
+            self::GPT_O_3,
+            self::GPT_O_03_mini,
+            self::GPT_5_PRO,
+            self::GPT_5_2_PRO => true,
+            default           => false,
+        };
+    }
+
     public function isOSeriesModel(): bool
     {
         return match ($this) {
@@ -754,6 +773,7 @@ enum EntityEnum: string
             self::DALL_E_3                    => __('DALL-E 3 The latest DALL·E model released in Nov 2023.'),
             self::GPT_IMAGE_1                 => __('GPT-IMAGE-1 The latest image model released in Nov 2025.'),
             self::GPT_IMAGE_1_5               => __('GPT-IMAGE-1.5 The latest image model released in Dec 2025.'),
+            self::GPT_IMAGE_2                 => __('GPT-IMAGE-2 The latest image model released in 2026.'),
             self::TTS_1                       => __('TTS 1 The latest text to speech model, optimized for speed.'),
             self::TTS_1_HD                    => __('TTS 1 HD The latest text to speech model, optimized for quality.'),
             self::GPT_4_O                     => __('GPT-4o Most advanced works for Vision, multimodal flagship model that’s cheaper and faster than GPT-4 Turbo.  (Updated Knowleddge cutoff of Oct 2023, 128k)'),
@@ -913,6 +933,7 @@ enum EntityEnum: string
             self::GROK_3_FAST                 => __('Grok 3 Fast'),
             self::GROK_3_MINI_FAST            => __('Grok 3 Mini Fast'),
             self::GROK_4                      => __('Grok 4'),
+            self::GROK_4_3                    => __('Grok 4.3'),
             self::GROK_4_FAST                 => __('Grok 4 Fast'),
             self::GROK_4_1_FAST_REASONING     => __('Grok 4.1 Fast Reasoning'),
             self::GROK_4_1_FAST_NON_REASONING => __('Grok 4.1 Fast Non-Reasoning'),
@@ -1199,6 +1220,7 @@ enum EntityEnum: string
             self::DALL_E_3,
             self::GPT_IMAGE_1,
             self::GPT_IMAGE_1_5,
+            self::GPT_IMAGE_2,
             self::TTS_1,
             self::TTS_1_HD,
             self::GPT_4_O,
@@ -1312,7 +1334,7 @@ enum EntityEnum: string
             self::MIDJOURNEY => EngineEnum::PI_API,
             // X AI
             self::GROK_2_1212, self::GROK_2_VISION_1212, self::GROK_3, self::GROK_3_MINI, self::GROK_3_FAST,
-            self::GROK_3_MINI_FAST, self::GROK_4, self::GROK_4_FAST, self::GROK_4_1_FAST_REASONING, self::GROK_4_1_FAST_NON_REASONING => EngineEnum::X_AI,
+            self::GROK_3_MINI_FAST, self::GROK_4, self::GROK_4_3, self::GROK_4_FAST, self::GROK_4_1_FAST_REASONING, self::GROK_4_1_FAST_NON_REASONING => EngineEnum::X_AI,
             // Gamma AI
             self::GAMMA_AI => EngineEnum::GAMMA_AI,
             // FAL AI
@@ -1446,6 +1468,7 @@ enum EntityEnum: string
             self::DALL_E_3                    => OpenAI\DallE3Driver::class,
             self::GPT_IMAGE_1                 => OpenAI\GptImage1Driver::class,
             self::GPT_IMAGE_1_5               => OpenAI\GptImage15Driver::class,
+            self::GPT_IMAGE_2                 => OpenAI\GptImage2Driver::class,
             self::TTS_1                       => OpenAI\TTS1Driver::class,
             self::TTS_1_HD                    => OpenAI\TTS1HDDriver::class,
             self::GPT_4_O                     => OpenAI\GPT4ODriver::class,
@@ -1584,6 +1607,7 @@ enum EntityEnum: string
             self::GROK_3_FAST                 => XAI\Grok3FastDriver::class,
             self::GROK_3_MINI_FAST            => XAI\Grok3MiniFastDriver::class,
             self::GROK_4                      => XAI\Grok4Driver::class,
+            self::GROK_4_3                    => XAI\Grok43Driver::class,
             self::GROK_4_FAST                 => XAI\Grok4FastDriver::class,
             self::GROK_4_1_FAST_REASONING     => XAI\Grok41FastReasoningDriver::class,
             self::GROK_4_1_FAST_NON_REASONING => XAI\Grok41FastNonReasoningDriver::class,
@@ -1859,6 +1883,7 @@ enum EntityEnum: string
             self::DALL_E_3               => 0.08,
             self::GPT_IMAGE_1            => 0.042,
             self::GPT_IMAGE_1_5          => 0.20,
+            self::GPT_IMAGE_2            => 0.20,
             self::TTS_1, self::GPT_4_O => 0.00001995,
             self::GPT_4_O_MINI                => 0.000000798,
             self::GPT_4_O_SEARCH_PREVIEW      => 0.0000133,
@@ -2022,6 +2047,7 @@ enum EntityEnum: string
             self::GROK_3_FAST                 => 0.00003333,
             self::GROK_3_MINI_FAST            => 0.000001,
             self::GROK_4                      => 0.000011000,
+            self::GROK_4_3                    => 0.000011000,
             self::GROK_4_FAST                 => 0.000000650,
             self::GROK_4_1_FAST_REASONING     => 0.00001995,
             self::GROK_4_1_FAST_NON_REASONING => 0.00001995,

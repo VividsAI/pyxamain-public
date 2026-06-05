@@ -24,12 +24,25 @@ class SeoController extends Controller
 
     public function analyseArticle(Request $request): \Illuminate\Http\JsonResponse
     {
-        $analizingResult = SEOService::analiyzeWithAI($request);
-        $percentage = $analizingResult['percentage'];
-        $competitorList = $analizingResult['competitorList'];
-        $longTailList = $analizingResult['longTailList'];
+        try {
+            $analizingResult = SEOService::analiyzeWithAI($request);
 
-        return response()->json(['competitorList' => $competitorList, 'percentage'=> $percentage, 'longTailList' => $longTailList])->header('Content-Type', 'application/json');
+            if (! empty($analizingResult['error'])) {
+                return response()->json([
+                    'message' => $analizingResult['error'],
+                ], 402)->header('Content-Type', 'application/json');
+            }
+
+            return response()->json([
+                'competitorList' => $analizingResult['competitorList'] ?? [],
+                'percentage'     => $analizingResult['percentage'] ?? 0,
+                'longTailList'   => $analizingResult['longTailList'] ?? [],
+            ])->header('Content-Type', 'application/json');
+        } catch (Exception $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+            ], 500)->header('Content-Type', 'application/json');
+        }
     }
 
     public function improveArticle(Request $request)

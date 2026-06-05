@@ -2,6 +2,7 @@
 
 namespace App\Extensions\MultiModel\System\Http\Controllers;
 
+use App\Extensions\MultiModel\System\Services\MultiModelCreditService;
 use App\Http\Controllers\Controller;
 use App\Models\UserOpenaiChatMessage;
 use Illuminate\Http\JsonResponse;
@@ -36,14 +37,40 @@ class MultiModelController extends Controller
             ], 422);
         }
 
-        // Delete other messages with the same shared_uuid
-        $deletedCount = UserOpenaiChatMessage::query()
+        $sharedUuid = (string) $message->shared_uuid;
+
+        MultiModelCreditService::chargeAcceptedResponse($message, Auth::user());
+
+        $siblingMessage = UserOpenaiChatMessage::query()
             ->where('user_id', $message->user_id)
             ->where('user_openai_chat_id', $message->user_openai_chat_id)
-            ->where('shared_uuid', $message->shared_uuid)
+            ->where('shared_uuid', $sharedUuid)
             ->where('id', '!=', $message->id)
-            ->delete();
+            ->first();
 
+        $deletedMessageIds = $siblingMessage ? [$siblingMessage->id] : [];
+        $deletedMessagesLog = json_encode([
+            'action'              => 'multimodel_response_rejected',
+            'shared_uuid'         => $sharedUuid,
+            'accepted_message_id' => $message->id,
+            'accepted_at'         => now()->toIso8601String(),
+        ]);
+
+        // Max two-model flow: there can only be one sibling response.
+        $deletedCount = 0;
+        if ($siblingMessage) {
+            $siblingMessage->shared_uuid_log = $deletedMessagesLog;
+            $siblingMessage->save();
+            $deletedCount = (int) $siblingMessage->delete();
+        }
+
+        $message->shared_uuid_log = json_encode([
+            'action'               => 'multimodel_response_accepted',
+            'shared_uuid'          => $sharedUuid,
+            'deleted_message_ids'  => $deletedMessageIds,
+            'deleted_sibling_count'=> $deletedCount,
+            'accepted_at'          => now()->toIso8601String(),
+        ]);
         $message->shared_uuid = null;
         $message->save();
 

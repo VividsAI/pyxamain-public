@@ -98,11 +98,13 @@ class AIImageProSettingsController extends Controller
         }
 
         $status = $request->get('status', 'all');
+        $page = max(1, (int) $request->get('page', 1));
+        $perPage = max(1, min(48, (int) $request->get('per_page', 12)));
 
         // Build query for publish requests
         $query = AiImageProModel::query()
             ->whereNotNull('publish_requested_at')
-            ->with('user:id,name,avatar');
+            ->with(['user:id,name,avatar', 'reviewedBy:id,name']);
 
         // Filter by status
         if ($status !== 'all') {
@@ -117,8 +119,8 @@ class AIImageProSettingsController extends Controller
             }
         }
 
-        // Get requests
-        $requests = $query->orderBy('publish_requested_at', 'desc')->get();
+        $paginated = $query->orderBy('publish_requested_at', 'desc')->paginate($perPage, ['*'], 'page', $page);
+        $requests = $paginated->getCollection();
 
         // Calculate stats
         $stats = [
@@ -165,6 +167,10 @@ class AIImageProSettingsController extends Controller
                 ? $request->generated_images[0]
                 : null;
 
+            if ($imageUrl && ! str_starts_with($imageUrl, 'http')) {
+                $imageUrl = custom_theme_url('/' . ltrim($imageUrl, '/'));
+            }
+
             $userAvatar = optional($request->user)->avatar;
             if ($userAvatar && strpos($userAvatar, 'http') === false) {
                 $userAvatar = custom_theme_url('/' . $userAvatar);
@@ -188,8 +194,15 @@ class AIImageProSettingsController extends Controller
         });
 
         return response()->json([
-            'requests' => $formattedRequests,
-            'stats'    => $stats,
+            'requests'   => $formattedRequests->values(),
+            'stats'      => $stats,
+            'pagination' => [
+                'current_page' => $paginated->currentPage(),
+                'last_page'    => $paginated->lastPage(),
+                'per_page'     => $paginated->perPage(),
+                'total'        => $paginated->total(),
+                'has_more'     => $paginated->hasMorePages(),
+            ],
         ]);
     }
 

@@ -6,6 +6,7 @@ namespace App\Extensions\ContentManager\System;
 
 use App\Domains\Marketplace\Contracts\UninstallExtensionServiceProviderInterface;
 use App\Extensions\ContentManager\System\Http\Controllers\ContentManagerSettingsController;
+use App\Extensions\ContentManager\System\Http\Controllers\MediaProxyController;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Route;
@@ -91,6 +92,15 @@ class ContentManagerServiceProvider extends ServiceProvider implements Uninstall
             ], function (Router $router) {
                 $router->get('/', 'index')->name('settings');
                 $router->post('/update', 'update')->name('settings.update');
+            });
+
+        $this->router()
+            ->group([
+                'middleware' => ['web', 'auth'],
+                'prefix'     => 'dashboard/user',
+                'as'         => 'dashboard.user.',
+            ], function (Router $router) {
+                $router->get('media-proxy', [MediaProxyController::class, 'fetch'])->name('media-proxy.fetch');
             });
 
         return $this;

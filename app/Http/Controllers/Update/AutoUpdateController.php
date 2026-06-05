@@ -186,7 +186,7 @@ class AutoUpdateController extends Controller
         $this->log(self::SYSTEM_VERSION, $this->getCurrentVersion());
         $lastVersionInfo = $this->getLastVersion(); // get the last version
         $lastVersion = null;
-        if ($lastVersionInfo['version'] <= $this->getCurrentVersion()) { // Check if the current version is the latest
+        if (empty($lastVersionInfo['version']) || $lastVersionInfo['version'] <= $this->getCurrentVersion()) { // Check if the current version is the latest
             $this->log(self::ALREADY_UPDATED);
 
             return false;
@@ -477,7 +477,7 @@ class AutoUpdateController extends Controller
 
         $lastVersion = $this->getLastVersion();
 
-        if (VersionComparator::compareVersion($lastVersion['version'], $this->getCurrentVersion(), '>')) {
+        if (! empty($lastVersion['version']) && VersionComparator::compareVersion($lastVersion['version'], $this->getCurrentVersion(), '>')) {
             $lastVersion['update'] = 'yes'; // Trigger the new version available.
             $lastVersion['version_format'] = format_double($lastVersion['version']);
         }
@@ -487,7 +487,21 @@ class AutoUpdateController extends Controller
 
     private function getLastVersion(): array
     {
-        return Http::acceptJson()->get($this->versionUrl)->json();
+        try {
+            $response = Http::acceptJson()
+                ->timeout(10)
+                ->connectTimeout(5)
+                ->get($this->versionUrl);
+
+            return $response->json() ?? [];
+        } catch (Exception $e) {
+            Log::warning('MagicAI auto-update version check failed', [
+                'url'     => $this->versionUrl,
+                'message' => $e->getMessage(),
+            ]);
+
+            return [];
+        }
     }
 
     private function backup($filename): void

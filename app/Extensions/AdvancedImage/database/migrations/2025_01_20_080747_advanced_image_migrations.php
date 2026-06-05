@@ -26,7 +26,7 @@ return new class extends Migration
 
                 OpenAIGenerator::query()->create($data);
             }
-        } catch (\Exception $exception) {
+        } catch (Exception $exception) {
         }
     }
 

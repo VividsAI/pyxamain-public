@@ -2,6 +2,7 @@
 
 namespace App\Extensions\Chatbot\System\Models;
 
+use App\Extensions\ChatbotCustomerTag\System\Models\ChatbotCustomerTag;
 use App\Helpers\Classes\MarketplaceHelper;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -81,7 +82,7 @@ class ChatbotConversation extends Model
 
     public function customerTags(): BelongsToMany
     {
-        $tagClass = \App\Extensions\ChatbotCustomerTag\System\Models\ChatbotCustomerTag::class;
+        $tagClass = ChatbotCustomerTag::class;
 
         if (! MarketplaceHelper::isRegistered('chatbot-customer-tag') || ! class_exists($tagClass)) {
             return $this->belongsToMany(self::class, $this->getTable(), 'id', 'id')

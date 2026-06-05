@@ -56,7 +56,7 @@
                 'isLastMessage' => $isLastMessage
             ])
         @else
-            <div class="multi-model-response-wrap grid grid-cols-1 gap-x-6 lg:grid-cols-2">
+            <div class="multi-model-response-wrap grid grid-cols-1 gap-x-6 gap-y-5 lg:grid-cols-2">
                 @php
                     $current_shared_uuid = $message->shared_uuid;
                     $paired_messages = $multi_model_message_pairs[$current_shared_uuid] ?? [];

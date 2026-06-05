@@ -71,15 +71,28 @@
 							{{ __('Scan for Plagiarism') }}
 						</x-button>
 					@else
-						<x-button
-							id="scan_btn"
-							size="lg"
-							form="scan_content_form"
-							type="submit"
-							onclick="return sendScanRequest()"
-						>
-							{{ __('Scan for Plagiarism') }}
-						</x-button>
+						<div class="flex flex-wrap gap-3">
+							<x-button
+								id="scan_btn"
+								size="lg"
+								class="flex-1"
+								form="scan_content_form"
+								type="submit"
+								onclick="return sendScanRequest()"
+							>
+								{{ __('Scan for Plagiarism') }}
+							</x-button>
+							<x-button
+								id="scan_again_btn"
+								class="hidden flex-1"
+								size="lg"
+								type="button"
+								variant="outline"
+								onclick="return resetPlagiarismScan()"
+							>
+								{{ __('Scan Again') }}
+							</x-button>
+						</div>
 					@endif
 
 
@@ -108,10 +121,27 @@
 						class="mb-5"
 						size="xs"
 					>
-						<h4 class="my-0">
+						<h4
+							class="my-0"
+							id="result_text"
+						>
 							{{ __('Result Found') }}
 						</h4>
 					</x-card>
+
+					<p
+						class="mb-4 hidden text-center text-2xs text-muted"
+						id="plagiarism_scan_summary"
+					></p>
+
+					<div class="lqd-plagiarism-results scan_results mb-4 flex w-full flex-col gap-3"></div>
+
+					<p
+						class="scan_results_empty m-0 hidden rounded-xl border border-dashed px-4 py-5 text-center text-sm text-muted"
+						id="scan_results_empty"
+					>
+						{{ __('No matching sources found. Your content appears unique.') }}
+					</p>
 				@else
 					<div class="lqd-plagiarism-results scan_results flex w-full flex-col gap-5">
 						<div class="lqd-plagiarism-result-item flex rounded-2xl px-4 shadow-lg shadow-black/5 dark:shadow-white/[2%]">
@@ -260,9 +290,17 @@
         var $contextMenu = $("#contextMenu");
         var selectedSentence = undefined;
         $contextMenu.hide();
-        $("#content_scan").on('input', function(e) {
-            $("#content_length").text($(this).val().length + "/5000");
-        })
+        function getScanText() {
+            const $el = $("#content_scan");
+            return ($el.val() || $el.text() || '').trim();
+        }
+
+        function updateContentLength() {
+            $("#content_length").text(getScanText().length + "/5000");
+        }
+
+        $("#content_scan").on('input', updateContentLength);
+        updateContentLength();
         $("body").on("contextmenu", ".sentence", function(e) {
             selectedSentence = $(this);
             $contextMenu.css({
@@ -304,27 +342,114 @@
         });
     </script>
     <script>
+        function escapeHtml(text) {
+            return $('<div>').text(text || '').html();
+        }
+
+        function renderPlagiarismReport(data) {
+            const report = data.report_data || {};
+            const sources = Array.isArray(report.sources) ? report.sources.slice() : [];
+            const nodes = Array.isArray(report.nodes) ? report.nodes : [];
+            const stats = report.scan_stats || {};
+            const scanText = getScanText();
+
+            sources.sort((a, b) => (b.plagiarism_percent || 0) - (a.plagiarism_percent || 0));
+            sources.forEach((source, i) => { source.index = i; });
+
+            total_percent = sources.length > 0
+                ? parseFloat(sources[0].plagiarism_percent) || 0
+                : parseFloat(report.overall_score ?? data.result?.score ?? 0) || 0;
+
+            renderChart(total_percent);
+            $(".total_percent span").text(Number(total_percent).toFixed(2));
+
+            const flagged = stats.total_plagiarism_words ?? 0;
+            $("#plagiarism_scan_summary")
+                .text(flagged + " {{ __('flagged') }} · " + sources.length + " {{ __('sources') }}")
+                .removeClass('hidden');
+
+            $("#result_text").text("{{ __('Result Found') }} (" + sources.length + ")");
+            $(".scan_results").empty();
+
+            if (sources.length === 0) {
+                $("#scan_results_empty").removeClass('hidden');
+            } else {
+                $("#scan_results_empty").addClass('hidden');
+                sources.slice(0, 5).forEach((source, i) => {
+                    const resultTemplate = document.querySelector("#result_template").content.cloneNode(true);
+                    $(resultTemplate.querySelector('.result_index')).text(i + 1);
+                    $(resultTemplate.querySelector('.result_url_p')).text(source.link?.name || '');
+                    $(resultTemplate.querySelector('.result_url')).attr('href', source.link?.urls?.[0] || '#');
+                    $(resultTemplate.querySelector('.result_percent')).text((source.plagiarism_percent || 0) + "%");
+                    $(".scan_results").append(resultTemplate);
+                });
+            }
+
+            let reContent = "";
+            nodes.forEach((node) => {
+                const plagiarized = node.plagiarized === true || (Array.isArray(node.sources) && node.sources.length > 0);
+                const tColor = plagiarized ? "#FF01011A" : "#1CA6851A";
+                reContent += "<span class='sentence hover:opacity-80 cursor-pointer' style='background-color:" + tColor + "'>" +
+                    escapeHtml(node.text || '').replace(/\n/g, '<br>') +
+                    "</span>";
+            });
+
+            if (!reContent && scanText) {
+                reContent = escapeHtml(scanText).replace(/\n/g, '<br>');
+            }
+
+            $("#content_result").removeClass('hidden').html(reContent);
+            $("#content_scan").addClass('hidden');
+            $("#scan_btn").addClass('hidden');
+            $("#scan_again_btn").removeClass('hidden');
+
+            const formData_ = new FormData();
+            formData_.append('input', scanText);
+            formData_.append('percent', total_percent);
+            formData_.append('text', reContent);
+
+            $.ajax({
+                type: "post",
+                headers: { 'X-CSRF-TOKEN': "{{ csrf_token() }}" },
+                url: "/dashboard/user/openai/plagiarismsave",
+                data: formData_,
+                contentType: false,
+                processData: false,
+            });
+        }
+
+        function resetPlagiarismScan() {
+            $("#content_result").addClass('hidden').empty();
+            $("#content_scan").removeClass('hidden').show();
+            $("#scan_btn").removeClass('hidden');
+            $("#scan_again_btn").addClass('hidden');
+            $(".scan_results").empty();
+            $("#scan_results_empty").addClass('hidden');
+            $("#plagiarism_scan_summary").addClass('hidden');
+            $("#result_text").text("{{ __('Result Found') }}");
+            return false;
+        }
+
         function sendScanRequest(ev) {
             "use strict";
             ev?.preventDefault();
 
-            if ($("#content_scan").val().length < 80) {
-                toastr.warning('The length of content should be bigger than 80 characters.');
+            const scanText = getScanText();
+
+            if (scanText.length < 100) {
+                toastr.warning('{{ __('The length of content should be bigger than 100 characters.') }}');
                 return false;
             }
 
-            var formData = new FormData();
-
-            formData.append('text', $("#content_scan").val());
+            const formData = new FormData();
+            formData.append('text', scanText);
 
             Alpine.store('appLoadingIndicator').show();
             $('#scan_btn').prop('disabled', true);
 
             $.ajax({
                 type: "post",
-                headers: {
-                    'X-CSRF-TOKEN': "{{ csrf_token() }}",
-                },
+                headers: { 'X-CSRF-TOKEN': "{{ csrf_token() }}" },
                 url: "/dashboard/user/openai/plagiarismcheck",
                 data: formData,
                 contentType: false,
@@ -332,113 +457,27 @@
                 success: function(data) {
                     $('#scan_btn').prop('disabled', false);
                     Alpine.store('appLoadingIndicator').hide();
-                    let sources = data.data.report_data.sources;
-                    $(".scan_results").empty();
 
-                    for (let i = 0; i < sources.length; i++) {
-                        sources[i].index = i;
+                    if (!data || !data.report_data) {
+                        toastr.warning('{{ __('Unexpected response from plagiarism service.') }}');
+                        return;
                     }
 
-                    sources.sort((a, b) => {
-                        return b.plagiarism_percent - a.plagiarism_percent;
-                    })
-
-                    $("#result_text").text("Result Found(" + Math.max(sources.length, 5) + ")");
-
-                    for (let i = 0; i < sources.length && i < 5; i++) {
-                        let resultTemplate = document.querySelector("#result_template").content.cloneNode(true);
-                        $(resultTemplate.querySelector('.result_index')).text(i + 1);
-                        $(resultTemplate.querySelector('.result_url_p')).text(sources[i].link.name);
-                        $(resultTemplate.querySelector('.result_url')).attr('href', sources[i].link.urls[0]);
-                        $(resultTemplate.querySelector('.result_percent')).text(sources[i]
-                            .plagiarism_percent + "%");
-                        $(".scan_results").append(resultTemplate);
+                    try {
+                        renderPlagiarismReport(data);
+                    } catch (e) {
+                        console.error(e);
+                        toastr.warning('{{ __('Could not display plagiarism results.') }}');
                     }
-                    if (sources.length == 0) {
-                        total_percent = 0;
-                    } else {
-                        total_percent = sources[0].plagiarism_percent;
-                    }
-                    renderChart(total_percent);
-                    $(".total_percent span").text(total_percent);
-                    let nodes = data.data.report_data.nodes;
-
-                    let content = $("#content_scan").text();
-
-                    let reContent = "";
-
-                    function getColorByNumber(number) {
-                        const green = Math.floor(255 * (1 - number / 100));
-                        const red = Math.floor(255 * number / 100);
-                        const rgbColor = `rgba(${red}, ${green}, 0, 0.7)`;
-
-                        return rgbColor;
-                    }
-
-                    for (let i = 0; i < nodes.length; i++) {
-                        // if (nodes[i].sources.length == 0) {
-                        //     reContent += " " + nodes[i].text.replace(/\n/g, "<br>");
-                        // } else {
-                        let tColor = "#FFC7001A";
-                        for (let j = Math.min(5, sources.length) - 1; j >= 0; j--) {
-                            for (let k = 0; k < nodes[i].sources.length; k++) {
-                                if (nodes[i].sources[k] == sources[j].index) {
-                                    tColor = "#FF01011A"
-                                }
-                            }
-                        }
-                        reContent += (
-                            "<span class='sentence hover:opacity-80 cursor-pointer' style='background-color: " +
-                            tColor +
-                            "'>" +
-                            " " + nodes[i].text.replace(/\n/g, "<br>") +
-                            '</span>');
-                        // }
-                    }
-                    reContent += ""
-                    $("#content_result").removeClass('hidden');
-                    $("#content_result").html(reContent);
-                    $("#content_scan").hide();
-                    var $contextMenu = $("#contextMenu");
-                    $("body").on("contextmenu", ".sentence", function(e) {
-                        $contextMenu.css({
-                            display: "block"
-                        });
-                        $contextMenu.css({
-                            display: "absolute",
-                            left: e.pageX,
-                            top: e.pageY
-                        });
-                        return false;
-                    });
-
-                    var formData_ = new FormData();
-
-                    formData_.append('input', $("#content_scan").val());
-                    formData_.append('percent', total_percent);
-                    formData_.append('text', reContent);
-
-                    $.ajax({
-                        type: "post",
-                        headers: {
-                            'X-CSRF-TOKEN': "{{ csrf_token() }}",
-                        },
-                        url: "/dashboard/user/openai/plagiarismsave",
-                        data: formData_,
-                        contentType: false,
-                        processData: false,
-                        success: function() {
-
-                        }
-                    });
                 },
-                error: function(data) {
-                    toastr.warning(data.responseJSON.message);
-                    console.log(data);
+                error: function(xhr) {
+                    const message = xhr.responseJSON?.message || '{{ __('Something went wrong. Please try again.') }}';
+                    toastr.warning(message);
                     Alpine.store('appLoadingIndicator').hide();
                     $('#scan_btn').prop('disabled', false);
                 }
             });
+
             return false;
         }
     </script>

@@ -411,7 +411,14 @@ class AIController extends Controller
 
         $post = OpenAIGenerator::where('slug', $post_type)->first();
 
-        if ($post && (int) $post->custom_template === 1) {
+        if (! $post) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => __('Invalid post type.'),
+            ], 404);
+        }
+
+        if ((int) $post->custom_template === 1) {
             $custom_template = OpenAIGenerator::find($request->openai_id);
             $prompt = $custom_template->prompt;
 
@@ -420,6 +427,9 @@ class AIController extends Controller
             }
 
             foreach (json_decode($custom_template->questions, false, 512, JSON_THROW_ON_ERROR) as $question) {
+                if (empty($question->name)) {
+                    continue;
+                }
                 $question_name = '**' . $question->name . '**';
                 $prompt = str_replace($question_name, $request[$question->name], $prompt);
             }
@@ -1718,6 +1728,103 @@ class AIController extends Controller
             : $this->processOpenAIImage($model, $param);
         Usage::getSingle()->updateImageCounts($driver->calculate());
         $driver->decreaseCredit();
+        $savePath = $this->saveImageOutputToStorage($imageDetails);
+
+        return '![Image](' . $savePath . ')';
+    }
+
+    public function generateImageWithFluxSchnell(?string $prompt): ?string
+    {
+        $chkLmt = Helper::checkImageDailyLimit('generate_openai_image_output_lock');
+        if ($chkLmt->getStatusCode() === 429) {
+            return __('Daily image generation limit reached');
+        }
+
+        $model = EntityEnum::FLUX_SCHNELL;
+        $user = Auth::user();
+        $driver = Entity::driver($model)->forUser($user)->inputImageCount(1);
+        if (! $user) {
+            return __('You have no credits left. Please consider upgrading your plan.');
+        }
+
+        $isUnlimitedImageCredit = false;
+        $deductedImageCredits = 0;
+
+        $creditResult = $this->checkAndDeductImageCredits($model, $user, 1);
+        if ($creditResult['error'] !== null) {
+            return $creditResult['error'];
+        }
+        $isUnlimitedImageCredit = (bool) ($creditResult['isUnlimited'] ?? false);
+        $deductedImageCredits = (int) ($creditResult['deductedAmount'] ?? 0);
+        $refundDeductedCredits = static function () use ($user, $isUnlimitedImageCredit, $deductedImageCredits): void {
+            if (! $isUnlimitedImageCredit && $deductedImageCredits > 0) {
+                $user->increment('image_credits', $deductedImageCredits);
+            }
+        };
+
+        try {
+            $imageDetails = $this->processFalAIImage($model, [
+                'description'     => $prompt,
+                'image_generator' => EntityEnum::FLUX_SCHNELL->value,
+            ]);
+        } catch (Exception $e) {
+            $refundDeductedCredits();
+            return $e->getMessage() ?: __('Image generation failed');
+        }
+
+        $requestId = (string) ($imageDetails['requestId'] ?? '');
+        if ($requestId === '') {
+            $refundDeductedCredits();
+            return __('Image generation failed');
+        }
+
+        $maxWaitSeconds = 90;
+        $pollIntervalSeconds = 2;
+        $startedAt = time();
+        $resolvedImage = null;
+
+        while ((time() - $startedAt) < $maxWaitSeconds) {
+            $check = FalAIService::check($requestId, $model);
+
+            if ($check === null) {
+                sleep($pollIntervalSeconds);
+                continue;
+            }
+
+            if (is_array($check) && isset($check['error'])) {
+                $refundDeductedCredits();
+                return __('Image generation failed: ') . ($check['error'] ?? __('Unknown error'));
+            }
+
+            if (is_array($check) && isset($check['image']) && is_array($check['image'])) {
+                $resolvedImage = $check['image'];
+                break;
+            }
+
+            sleep($pollIntervalSeconds);
+        }
+
+        if (! $resolvedImage || ! isset($resolvedImage['url'])) {
+            $refundDeductedCredits();
+            return __('Image generation is taking longer than expected. Please try again.');
+        }
+
+        $imageUrl = (string) ($resolvedImage['url'] ?? '');
+        $imagePayload = $this->resolveFalImagePayload($imageUrl, (string) ($resolvedImage['content_type'] ?? ''));
+        if (! $imagePayload) {
+            $refundDeductedCredits();
+            return __('Image generated but failed to download output.');
+        }
+
+        $extension = mimeToExtension($imagePayload['mime'] ?: 'image/png') ?: 'png';
+        $imageDetails = [
+            'prompt'       => (string) $prompt,
+            'imageContent' => $imagePayload['binary'],
+            'nameOfImage'  => Str::random(12) . '-FLUX-SCHNELL-' . Str::slug(explode(' ', mb_substr((string) $prompt, 0, 15))[0]) . '.' . $extension,
+        ];
+
+        Usage::getSingle()->updateImageCounts($driver->calculate());
+
         $savePath = $this->saveImageOutputToStorage($imageDetails);
 
         return '![Image](' . $savePath . ')';

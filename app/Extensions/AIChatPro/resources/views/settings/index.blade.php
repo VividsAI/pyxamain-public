@@ -84,7 +84,6 @@
 
 				@includeIf('multi-model::settings')
 
-				@includeIf('chat-pro-temp-chat::settings.allow-button')
 
 				@includeIf('canvas::settings')
 

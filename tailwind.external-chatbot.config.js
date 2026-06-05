@@ -2,6 +2,11 @@ import defaultConfig from './tailwind.config';
 
 /** @type {import('tailwindcss').Config} */
 export default {
+	// Scope utilities to the chatbot widget so frame CSS can load on the dashboard editor safely.
+	important: '.lqd-ext-chatbot',
+	corePlugins: {
+		preflight: false,
+	},
 	content: [
 		'./resources/views/**/components/**/*.blade.php',
 		'./app/Extensions/Chatbot/**/*.blade.php',

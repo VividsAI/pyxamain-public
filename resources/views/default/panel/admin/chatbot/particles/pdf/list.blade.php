@@ -1,10 +1,12 @@
 @foreach ($items as $item)
     <div
-        class="item flex items-center justify-between rounded-lg border p-1.5"
+        class="item flex items-center justify-between gap-3 rounded-lg border p-1.5"
         id="div-item-{{ $item->id }}"
     >
         <x-forms.input
-            class:container="grow"
+            class:container="grow min-w-0"
+            class:label="min-w-0"
+            class:label-txt="block min-w-0 grow truncate"
             class:custom-wrap="size-7"
             id="item_{{ $item->id }}"
             :checked="$item->status == 'trained'"
@@ -12,10 +14,11 @@
             type="checkbox"
             value="{{ $item->id }}"
             label="{{ $item->getAttribute('type_value') }}"
+            title="{{ $item->getAttribute('type_value') }}"
             custom
         />
 
-        <div class="flex items-center justify-between gap-1">
+        <div class="flex shrink-0 items-center justify-end gap-1">
             <x-badge
                 class="text-2xs"
                 variant="{{ $item->status == 'waiting' ? 'secondary' : 'success' }}"

@@ -21,6 +21,7 @@
                 favorites: [],
                 likes: [],
                 isAuthenticated: {{ auth()->check() ? 'true' : 'false' }},
+                isDemo: {{ $app_is_demo ? 'true' : 'false' }},
 
                 init() {
                     // Initialize user preferences
@@ -343,6 +344,84 @@
                     this.showNotification('{{ __('Download started') }}', 'success');
                 },
 
+                getBaseImageId(imageId) {
+                    return String(imageId || '').split('-')[0];
+                },
+
+                imageIdMatchesBase(imageId, baseId) {
+                    const normalized = String(imageId || '');
+                    const normalizedBase = String(baseId || '');
+
+                    if (!normalized || !normalizedBase) {
+                        return false;
+                    }
+
+                    return normalized === normalizedBase || normalized.startsWith(`${normalizedBase}-`);
+                },
+
+                removeDeletedImageFromFavorites(baseId) {
+                    const currentFavorites = Array.isArray(this.favorites) ? this.favorites : [];
+                    this.favorites = currentFavorites.filter((favoriteId) => !this.imageIdMatchesBase(favoriteId, baseId));
+                    this.saveFavorites();
+                },
+
+                async deleteGeneratedImage(imageId) {
+                    if (!imageId) {
+                        return;
+                    }
+
+                    if (this.isDemo) {
+                        this.showNotification('{{ __('This feature is disabled in demo mode.') }}', 'info');
+                        return;
+                    }
+
+                    if (!confirm('{{ __('Are you sure you want to delete this image?') }}')) {
+                        return;
+                    }
+
+                    try {
+                        const response = await fetch('{{ route('ai-image-pro.media-library.delete') }}', {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                            },
+                            body: JSON.stringify({
+                                image_ids: [String(imageId)]
+                            })
+                        });
+
+                        const data = await response.json();
+
+                        if (!data.success) {
+                            this.showNotification(data.message || '{{ __('Failed to delete image') }}', 'error');
+                            return;
+                        }
+
+                        const baseId = this.getBaseImageId(imageId);
+                        this.removeDeletedImageFromFavorites(baseId);
+
+                        window.dispatchEvent(new CustomEvent('ai-image-pro:image-deleted', {
+                            detail: {
+                                imageId: String(imageId),
+                                baseId: String(baseId),
+                            }
+                        }));
+
+                        if (this.activeModal && this.imageIdMatchesBase(this.activeModal.id, baseId)) {
+                            this.modalShow = false;
+                            this.activeModal = null;
+                            this.activeModalId = null;
+                            this.activeModalIdPrefix = null;
+                        }
+
+                        this.showNotification(data.message || '{{ __('Image deleted successfully') }}', 'success');
+                    } catch (error) {
+                        console.error('Failed to delete image:', error);
+                        this.showNotification('{{ __('Failed to delete image') }}', 'error');
+                    }
+                },
+
                 // Share image
                 async shareImage(imageId, image = null) {
                     let shareUrl;
@@ -498,9 +577,10 @@
 
                     sessionStorage.setItem('pendingImageForChatAssistant', JSON.stringify(imageData));
 
-                    // Redirect to AI Chat Image page
                     @if (\App\Helpers\Classes\MarketplaceHelper::isRegistered('ai-chat-pro-image-chat'))
                         window.location.href = '{{ route('ai-chat-image.index') }}';
+                    @else
+                        this.showNotification('{{ __('AI Chat Image is not available') }}', 'error');
                     @endif
                 },
 

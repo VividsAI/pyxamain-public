@@ -468,6 +468,23 @@ class AiVideoProController extends Controller
             }
         }
 
+        if (($validated['action'] ?? '') === 'veo') {
+            foreach (['first_frame_url', 'last_frame_url', 'reference_image_1_url', 'reference_image_2_url', 'reference_image_3_url'] as $field) {
+                $file = $validated[$field] ?? $request->file($field);
+                if ($file instanceof UploadedFile) {
+                    $validated[$field] = $file;
+                }
+            }
+        }
+
+        if (($validated['action'] ?? '') === 'luma-labs') {
+            foreach (['luma_labs_audio', 'luma_labs_audio_prompt', 'luma_labs_audio_negative_prompt'] as $field) {
+                if ($request->has($field)) {
+                    $validated[$field] = $request->input($field);
+                }
+            }
+        }
+
         // Check API key based on action
         $action = $validated['action'] ?? null;
         if (in_array($action, ['sora', 'veo', 'wan', 'infinitalk', 'kling-ai-avatar', 'kling-motion-control', 'mj-api', 'bytedance-v1-pro', 'bytedance-v1-pro-fast', 'bytedance-v1-lite', 'runway'], true)) {
@@ -1042,15 +1059,47 @@ class AiVideoProController extends Controller
     }
 
     /**
+     * Detect reference video duration, preferring a local media-library path over a re-uploaded temp file.
+     */
+    private function detectReferenceVideoDurationSeconds(string $uploadedPath, ?string $videoUrl = null, ?float $knownDuration = null): ?float
+    {
+        $paths = [];
+
+        if ($videoUrl !== null && $videoUrl !== '') {
+            $localPath = resolveLocalUploadPathFromUrl($videoUrl);
+            if ($localPath !== null) {
+                $paths[] = $localPath;
+            }
+        }
+
+        if ($uploadedPath !== '' && is_readable($uploadedPath)) {
+            $paths[] = $uploadedPath;
+        }
+
+        foreach ($paths as $path) {
+            $duration = getVideoDurationSeconds($path);
+            if ($duration !== null && $duration > 0) {
+                return $duration;
+            }
+        }
+
+        if ($knownDuration !== null && $knownDuration > 0 && $videoUrl !== null && $videoUrl !== '' && resolveLocalUploadPathFromUrl($videoUrl) !== null) {
+            return $knownDuration;
+        }
+
+        return null;
+    }
+
+    /**
      * Validate video file duration against config. Returns error message or null if valid.
      *
      * @param  string  $path  Real path to uploaded video file
      * @param  array{min_seconds: int, max_seconds: int, tolerance: float}  $config
      * @param  string|null  $orientationLabel  Optional label for error (e.g. "Image" / "Video") when max depends on orientation
      */
-    private function validateVideoDurationWithConfig(string $path, array $config, ?string $orientationLabel = null): ?string
+    private function validateVideoDurationWithConfig(string $path, array $config, ?string $orientationLabel = null, ?string $videoUrl = null, ?float $knownDuration = null): ?string
     {
-        $durationSeconds = getVideoDurationSeconds($path);
+        $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, $videoUrl, $knownDuration);
         if ($durationSeconds === null) {
             return __('Could not detect reference video duration. Please use MP4 or MOV.');
         }
@@ -1120,9 +1169,12 @@ class AiVideoProController extends Controller
 
         $orientation = strtolower((string) $params['character_orientation']);
         $orientationLabel = $orientation === 'video' ? __('Video') : __('Image');
-        $error = $this->validateVideoDurationWithConfig($path, $config, $orientationLabel);
+        $videoUrl = request()->input('kling26_video_url') ?: request()->input('video_urls.0');
+        $knownDuration = request()->input('kling26_video_known_duration');
+        $knownDuration = is_numeric($knownDuration) ? (float) $knownDuration : null;
+        $error = $this->validateVideoDurationWithConfig($path, $config, $orientationLabel, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
         if ($error !== null) {
-            $durationSeconds = getVideoDurationSeconds($path);
+            $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
 
             return [
                 'error'            => $error,
@@ -1131,7 +1183,7 @@ class AiVideoProController extends Controller
             ];
         }
 
-        $durationSeconds = getVideoDurationSeconds($path);
+        $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
         if ($durationSeconds === null) {
             return [
                 'error'            => __('Could not detect reference video duration.'),
@@ -1268,10 +1320,12 @@ class AiVideoProController extends Controller
         }
 
         $request->validate([
-            'video'                 => 'required|file|mimes:mp4,mov,avi,wmv,flv,webm',
-            'feature'               => 'required|string',
-            'character_orientation' => 'nullable|string|in:image,video',
-            'kling26_mode'          => 'nullable|string|in:720p,1080p',
+            'video'                       => 'required|file|mimes:mp4,mov,avi,wmv,flv,webm',
+            'feature'                     => 'required|string',
+            'character_orientation'       => 'nullable|string|in:image,video',
+            'kling26_mode'                => 'nullable|string|in:720p,1080p',
+            'video_url'                   => 'nullable|string|max:2048',
+            'kling26_video_known_duration' => 'nullable|numeric|min:0|max:600',
         ]);
 
         $featureKey = $request->input('feature');
@@ -1300,9 +1354,12 @@ class AiVideoProController extends Controller
         if (isset($params['character_orientation'])) {
             $orientationLabel = strtolower($params['character_orientation']) === 'video' ? __('Video') : __('Image');
         }
-        $error = $this->validateVideoDurationWithConfig($path, $config, $orientationLabel);
+        $videoUrl = $request->input('video_url');
+        $knownDuration = $request->input('kling26_video_known_duration');
+        $knownDuration = is_numeric($knownDuration) ? (float) $knownDuration : null;
+        $error = $this->validateVideoDurationWithConfig($path, $config, $orientationLabel, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
         if ($error !== null) {
-            $durationSeconds = getVideoDurationSeconds($path);
+            $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
 
             return response()->json([
                 'error'            => $error,
@@ -1310,7 +1367,7 @@ class AiVideoProController extends Controller
             ], 422);
         }
 
-        $durationSeconds = getVideoDurationSeconds($path);
+        $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
 
         $payload = [
             'duration_seconds' => $durationSeconds !== null ? round($durationSeconds, 2) : null,
@@ -1346,9 +1403,11 @@ class AiVideoProController extends Controller
     public function validateKlingMotionRefVideo(Request $request): JsonResponse
     {
         $request->validate([
-            'video'                 => 'required|file|mimes:mp4,mov,avi,wmv,flv,webm',
-            'character_orientation' => 'required|string|in:image,video',
-            'kling26_mode'          => 'nullable|string|in:720p,1080p',
+            'video'                       => 'required|file|mimes:mp4,mov,avi,wmv,flv,webm',
+            'character_orientation'       => 'required|string|in:image,video',
+            'kling26_mode'                => 'nullable|string|in:720p,1080p',
+            'video_url'                   => 'nullable|string|max:2048',
+            'kling26_video_known_duration' => 'nullable|numeric|min:0|max:600',
         ]);
         $request->merge(['feature' => 'kling-motion-control']);
 
@@ -1479,6 +1538,22 @@ class AiVideoProController extends Controller
 
     private function handleVeo(array $validated, EntityEnum $entityEnum, $driver, int $modelCreditCost = 0): RedirectResponse
     {
+        $feature = $validated['feature'] ?? '';
+        if (str_contains($feature, 'image-to-video') && ! str_contains($feature, 'reference-to-video')) {
+            $missingFrames = [];
+            foreach (['first_frame_url' => __('first frame image'), 'last_frame_url' => __('last frame image')] as $field => $label) {
+                $file = $validated[$field] ?? null;
+                if (! $file instanceof UploadedFile) {
+                    $missingFrames[] = $label;
+                }
+            }
+            if (! empty($missingFrames)) {
+                return $this->errorResponse(
+                    __('Please upload the :frames.', ['frames' => implode(' and ', $missingFrames)])
+                );
+            }
+        }
+
         // Use Kie.ai service for all Veo models
         $payload = $this->buildVeoPayload($validated);
         
@@ -1733,23 +1808,24 @@ class AiVideoProController extends Controller
 
         if ($isI2V) {
             $imageFile = $validated['image_url'] ?? null;
-            if (! $imageFile) {
+            if (! $imageFile instanceof UploadedFile) {
                 return $this->errorResponse(__('Image is required for Wan 2.6 Image to Video.'));
             }
-            $uploadedImageUrl = $this->uploadSingleFile($validated, 'image_url', true);
-            if (! $uploadedImageUrl) {
-                return $this->errorResponse(__('Failed to upload image.'));
+            try {
+                $payload['image_url'] = KieAIService::uploadWanI2VImage($imageFile);
+            } catch (RuntimeException $e) {
+                return $this->errorResponse($e->getMessage());
             }
-            $payload['image_url'] = $uploadedImageUrl;
         }
 
         if ($isV2V) {
             $videoUrls = [];
             foreach (['wan_video_1', 'wan_video_2', 'wan_video_3'] as $field) {
-                if (! empty($validated[$field]) && $validated[$field] instanceof \Illuminate\Http\UploadedFile) {
-                    $url = $this->uploadSingleFile($validated, $field, true);
-                    if ($url) {
-                        $videoUrls[] = $url;
+                if (! empty($validated[$field]) && $validated[$field] instanceof UploadedFile) {
+                    try {
+                        $videoUrls[] = KieAIService::uploadWanV2VVideo($validated[$field]);
+                    } catch (RuntimeException $e) {
+                        return $this->errorResponse($e->getMessage());
                     }
                 }
             }
@@ -2814,15 +2890,26 @@ class AiVideoProController extends Controller
         ]);
 
         $audioEnabled = $this->isLumaLabsAudioEnabled($validated);
-        $audioPrompt = trim((string) ($validated['luma_labs_audio_prompt'] ?? ''));
-        if ($audioPrompt === '') {
-            $audioPrompt = trim((string) ($validated['prompt'] ?? ''));
+        if ($audioEnabled) {
+            $audioResolution = $this->resolveLumaLabsAudioPrompt($validated);
+            if ($audioResolution['error'] !== null) {
+                return $this->errorResponse($audioResolution['error']);
+            }
+        } else {
+            $audioResolution = [
+                'prompt'          => '',
+                'negative_prompt' => '',
+                'used_fallback'   => false,
+                'error'           => null,
+            ];
         }
+
         $generationOptions = [
             'luma_labs' => [
                 'audio_enabled'         => $audioEnabled,
-                'audio_prompt'          => $audioPrompt,
-                'audio_negative_prompt' => trim((string) ($validated['luma_labs_audio_negative_prompt'] ?? '')),
+                'audio_prompt'          => $audioResolution['prompt'],
+                'audio_negative_prompt' => $audioResolution['negative_prompt'],
+                'audio_used_fallback'   => $audioResolution['used_fallback'],
                 'audio_request_sent'    => false,
             ],
         ];
@@ -2924,10 +3011,16 @@ class AiVideoProController extends Controller
     {
         $feature = $validated['feature'];
 
-        // Image-to-video: first frame + last frame
+        // Image-to-video: first frame + last frame (only set keys when upload succeeds)
         if (str_contains($feature, 'image-to-video') && ! str_contains($feature, 'reference-to-video')) {
-            $payload['first_frame_url'] = $this->uploadSingleFile($validated, 'first_frame_url', true);
-            $payload['last_frame_url'] = $this->uploadSingleFile($validated, 'last_frame_url', true);
+            $firstFrameUrl = $this->uploadSingleFile($validated, 'first_frame_url', true);
+            if ($firstFrameUrl) {
+                $payload['first_frame_url'] = $firstFrameUrl;
+            }
+            $lastFrameUrl = $this->uploadSingleFile($validated, 'last_frame_url', true);
+            if ($lastFrameUrl) {
+                $payload['last_frame_url'] = $lastFrameUrl;
+            }
         }
         // Reference to Video: three reference images
         elseif (str_contains($feature, 'reference-to-video')) {
@@ -3290,6 +3383,49 @@ class AiVideoProController extends Controller
         $v = $validated['luma_labs_audio'] ?? '0';
 
         return $v === true || $v === 1 || $v === '1';
+    }
+
+    /**
+     * Resolve Luma add-audio prompt. When AI audio is on, the audio description box must be used
+     * (not silently replaced by the video prompt) so language instructions are honored.
+     *
+     * @return array{prompt: string, negative_prompt: string, used_fallback: bool, error: ?string}
+     */
+    private function resolveLumaLabsAudioPrompt(array $validated): array
+    {
+        $custom = trim((string) ($validated['luma_labs_audio_prompt'] ?? ''));
+        $negative = trim((string) ($validated['luma_labs_audio_negative_prompt'] ?? ''));
+
+        if ($custom === '') {
+            return [
+                'prompt'          => '',
+                'negative_prompt' => $negative,
+                'used_fallback'   => false,
+                'error'           => __('Audio description is required when AI audio is enabled. Include the language you want (e.g. “Urdu dialogue: …”).'),
+            ];
+        }
+
+        return [
+            'prompt'          => $this->formatLumaLabsAudioPromptForApi($custom),
+            'negative_prompt' => $negative,
+            'used_fallback'   => false,
+            'error'           => null,
+        ];
+    }
+
+    /**
+     * Luma has no separate language parameter; reinforce language/locale in the text prompt.
+     */
+    private function formatLumaLabsAudioPromptForApi(string $userPrompt): string
+    {
+        $userPrompt = trim($userPrompt);
+        if ($userPrompt === '') {
+            return '';
+        }
+
+        return 'Generate all audio (music, dialogue, narration, and effects) strictly according to the following description. '
+            . 'Match any specified language, accent, lyrics, or speech style exactly: '
+            . $userPrompt;
     }
 
     public function checkVideoStatus(Request $request): JsonResponse

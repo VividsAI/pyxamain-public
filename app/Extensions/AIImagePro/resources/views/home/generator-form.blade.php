@@ -756,6 +756,40 @@
                     return this.currentInputs.find(input => input.name === 'prompt');
                 },
 
+                validateRequiredUploadInputs() {
+                    const requiredUploadInputs = (this.currentModel?.inputs || []).filter((input) => {
+                        return (input?.type === 'image' || input?.type === 'file') && !!input.required;
+                    });
+
+                    for (const input of requiredUploadInputs) {
+                        const expectedName = `${input.name}${input.multiple ? '[]' : ''}`;
+                        const fileInput = Array.from(this.$refs.formElement.querySelectorAll('input[type="file"]'))
+                            .find((el) => el.name === expectedName);
+
+                        const hasFiles = fileInput && fileInput.files && fileInput.files.length > 0;
+                        if (!hasFiles) {
+                            const fallbackLabel = input.name === 'image_reference'
+                                ? '{{ __('Reference image') }}'
+                                : String(input.name || '').replace(/[_\[\]]+/g, ' ').trim();
+                            const fieldLabel = String(input.label || fallbackLabel || '{{ __('File') }}').trim();
+                            window.toastr?.error?.(`{{ __('Please upload') }} ${fieldLabel}.`);
+                            return false;
+                        }
+                    }
+
+                    return true;
+                },
+
+                normalizeBooleanInputs(formData) {
+                    const checkboxInputs = (this.currentModel?.inputs || []).filter((input) => input?.type === 'checkbox');
+
+                    checkboxInputs.forEach((input) => {
+                        const rawValue = this.formValues[input.name];
+                        const normalized = rawValue === true || rawValue === 1 || rawValue === '1' || rawValue === 'true' || rawValue === 'on';
+                        formData.set(input.name, normalized ? '1' : '0');
+                    });
+                },
+
                 async submitForm() {
                     if (this.isSubmitting) return;
 
@@ -764,8 +798,13 @@
                         return;
                     }
 
+                    if (!this.validateRequiredUploadInputs()) {
+                        return;
+                    }
+
                     const form = this.$refs.formElement;
                     const formData = new FormData(form);
+                    this.normalizeBooleanInputs(formData);
 
                     // Ensure model values are included
                     if (this.selectedModel === 'nano-banana-pro') {

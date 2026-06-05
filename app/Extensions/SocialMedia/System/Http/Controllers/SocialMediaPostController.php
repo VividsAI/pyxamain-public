@@ -10,6 +10,7 @@ use App\Extensions\SocialMedia\System\Models\SocialMediaCampaign;
 use App\Extensions\SocialMedia\System\Models\SocialMediaPlatform;
 use App\Extensions\SocialMedia\System\Models\SocialMediaPost;
 use App\Extensions\SocialMedia\System\Models\SocialMediaSharedLog;
+use App\Extensions\SocialMedia\System\Services\SocialMediaLogMessageFormatter;
 use App\Extensions\SocialMedia\System\Services\Publisher\Contracts\BasePublisherService;
 use App\Extensions\SocialMedia\System\Services\Publisher\PublisherDriver;
 use App\Extensions\SocialMedia\System\Services\SocialMediaShareService;
@@ -621,14 +622,16 @@ class SocialMediaPostController extends Controller
             ->limit(5)
             ->get(['id', 'response', 'status', 'created_at']);
 
+        $formatter = app(SocialMediaLogMessageFormatter::class);
+
         return response()->json([
             'success' => true,
-            'logs'    => $logs->map(function (SocialMediaSharedLog $log) {
+            'logs'    => $logs->map(function (SocialMediaSharedLog $log) use ($formatter) {
                 return [
                     'id'         => $log->id,
                     'status'     => $log->status?->value ?? null,
                     'created_at' => optional($log->created_at)->toIso8601String(),
-                    'response'   => $log->response,
+                    'formatted'  => $formatter->format($log->response),
                 ];
             }),
         ]);

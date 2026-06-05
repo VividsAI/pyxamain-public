@@ -159,6 +159,9 @@
                             </div>
                         @endif
                         @foreach (json_decode($openai->questions) ?? [] as $question)
+                            @if (empty($question->name))
+                                @continue
+                            @endif
                             @php
                                 $placeholder = isset($question->description) && !empty($question->description) ? __($question->description) : __($question->question);
                             @endphp
@@ -551,7 +554,9 @@
 			@endif
 
 			@foreach (json_decode($openai->questions) ?? [] as $question)
-			formData.append('{{ $question->name }}', $("{{ '#' . $question->name }}").val());
+			@if (!empty($question->name))
+			formData.append('{{ $question->name }}', $('#{{ $question->name }}').val());
+			@endif
 			@endforeach
 
 			$.ajax({

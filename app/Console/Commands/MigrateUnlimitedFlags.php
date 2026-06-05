@@ -26,7 +26,7 @@ class MigrateUnlimitedFlags extends Command
 
         $map = [
             'x_ai' => [
-                'grok-4-1-fast-reasoning',
+                'grok-4.3',
             ],
             'gemini' => [
                 'gemini-3-pro-preview',

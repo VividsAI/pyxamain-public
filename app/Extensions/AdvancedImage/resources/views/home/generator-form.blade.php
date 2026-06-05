@@ -350,13 +350,13 @@
                                 <input
                                     class="absolute inset-0 z-2 cursor-pointer opacity-0"
                                     id="image_src"
-                                    :name="generator === 'gpt-image-1' || generator === 'gpt-image-1-5' || generator === 'flux-pro-kontext' ? 'image_src[]' :
+                                    :name="generator === 'gpt-image-1' || generator === 'gpt-image-1-5' || generator === 'gpt-image-2' || generator === 'flux-pro-kontext' ? 'image_src[]' :
                                         'image_src'"
                                     type="file"
                                     accept="image/*"
                                     x-ref="formFileInput"
                                     @input="handleFileChange"
-                                    :multiple="generator === 'gpt-image-1' || generator === 'gpt-image-1-5' || generator === 'flux-pro-kontext'"
+                                    :multiple="generator === 'gpt-image-1' || generator === 'gpt-image-1-5' || generator === 'gpt-image-2' || generator === 'flux-pro-kontext'"
                                 >
                             </div>
                         </div>
@@ -398,7 +398,15 @@
                 pickerModalOpen: false,
                 uploadingImages: [],
                 lastUploadingImages: [],
-                supportImageModels: ['stable_diffusion', 'gpt-image-1', 'gpt-image-1-5', 'flux-pro-kontext', 'nano-banana', 'xai/grok-imagine-image'],
+                supportImageModels: [
+                    'stable_diffusion',
+                    'gpt-image-1',
+                    'gpt-image-1-5',
+                    'gpt-image-2',
+                    'flux-pro-kontext',
+                    'nano-banana',
+                    'xai/grok-imagine-image'
+                ],
 
                 handleDragOver(event) {
                     this.$refs.dropArea.classList.add('drag-over');
@@ -453,7 +461,6 @@
 
                     this.handleFiles(files);
                 },
-                // TODO: handle files array
                 handleFiles(files) {
                     this.$refs.promptInput?.focus();
 
@@ -514,7 +521,7 @@
             const imageGenerator = $('#image_generator');
             const fileInput = $('#image_src')[0];
             const image = fileInput?.files[0];
-            const supportImageModels = ['stable_diffusion', 'gpt-image-1', 'gpt-image-1-5', 'flux-pro-kontext', 'nano-banana', 'xai/grok-imagine-image'];
+            const supportImageModels = ['stable_diffusion', 'gpt-image-1', 'gpt-image-1-5', 'gpt-image-2', 'flux-pro-kontext', 'nano-banana', 'xai/grok-imagine-image'];
 
             if (templateInput.val()) {
                 descriptionInput.val(`${templateInput.val()} content: ${descriptionInput.val()}`);

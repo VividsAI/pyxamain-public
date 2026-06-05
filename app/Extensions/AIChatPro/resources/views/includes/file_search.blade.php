@@ -1,11 +1,10 @@
 <button
     class="lqd-chat-file-search-btn group"
     id="file_search_button"
-    x-data="fileSearchToggle({ enabled: false })"
-    :class="{ 'active': enabled }"
+    :class="{ 'active': hasToolSelected('file_search') }"
     type="button"
     title="{{ __('File Search') }}"
-    @click.prevent="toggle"
+    @click.prevent="toggleToolSelection('file_search'); toastr[hasToolSelected('file_search') ? 'success' : 'info'](hasToolSelected('file_search') ? 'File search enabled' : 'File search disabled')"
 >
     <x-tabler-file-search class="size-4.5 shrink-0 opacity-75" />
     <span class="truncate">{{ __('File Search') }}</span>
@@ -14,21 +13,7 @@
 @push('script')
 <script>
 document.addEventListener('alpine:init', () => {
-    Alpine.data('fileSearchToggle', (options = { enabled: false }) => ({
-        enabled: options.enabled,
-
-        toggle() {
-            this.enabled = !this.enabled;
-
-            // GLOBAL FLAG (used later when submitting prompt)
-            window.fileSearchEnabled = this.enabled;
-            if (this.enabled) {
-                toastr.success('File search enabled');
-            } else {
-                toastr.info('File search disabled');
-            }
-        }
-    }));
+    window.fileSearchEnabled = false;
 });
 </script>
 @endpush

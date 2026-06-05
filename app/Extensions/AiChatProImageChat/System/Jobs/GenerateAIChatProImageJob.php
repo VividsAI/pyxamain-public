@@ -3,6 +3,7 @@
 namespace App\Extensions\AiChatProImageChat\System\Jobs;
 
 use App\Extensions\AiChatProImageChat\System\Models\AiChatProImageModel;
+use App\Helpers\Classes\ImageGenerationPollJobDispatcher;
 use App\Services\Ai\AIImageClient;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -66,15 +67,16 @@ class GenerateAIChatProImageJob implements ShouldQueue
                     $requests[$i] = $result['request_id'];
 
                     $record->update([
+                        'request_id' => $result['request_id'],
                         'metadata' => array_merge($record->metadata ?? [], [
                             'requests' => $requests,
                         ]),
                     ]);
 
-                    // Dispatch a job to poll for the result
-                    dispatch(new PollChatImageGenerationJob($record->id, $result['request_id']))
-                        ->onQueue('ai-chat-image')
-                        ->delay(now()->addSeconds(5));
+                    ImageGenerationPollJobDispatcher::dispatchChatPollIfIdle(
+                        $record->fresh(),
+                        $result['request_id']
+                    );
                 } else {
                     $allAsync = false;
                     if (isset($result[0])) {

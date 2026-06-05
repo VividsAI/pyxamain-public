@@ -47,7 +47,7 @@ class ModelCouncilService
         $allowedModelSlugs = (array) ($context['allowed_model_slugs'] ?? []);
 
         $normalizedHistory = $this->normalizeHistory($history);
-        $synthesisModel = $this->resolveSynthesisModel((string) $request->input('synthesis_model_slug', ''), $allowedModelSlugs);
+        $synthesisModel = $this->resolveSynthesisModel((string) $request->input('synthesis_model_slug', ''), $allowedModelSlugs, $selectedModelSlugs);
 
         $message = UserOpenaiChatMessage::create([
             'user_id'             => auth()->id(),
@@ -128,8 +128,9 @@ class ModelCouncilService
             $failedModelsCount = collect($modelResults)->filter(fn ($row) => (bool) ($row['failed'] ?? false))->count();
             $confidencePercent = (int) ($normalizedSynthesis['confidence_percent'] ?? $this->estimateConfidence($modelResults));
             $overlapPercent = (int) ($normalizedSynthesis['overlap_percent'] ?? 0);
-            $titles = $this->resolveCouncilTitles($synthesisPayload);
-            $agreementTableRows = $this->resolveAgreementTableRows($synthesisPayload, $respondedModelsCount, $failedModelsCount, $confidencePercent, $overlapPercent);
+            $councilLabels = $this->mergeCouncilLabels($synthesisPayload);
+            $titles = $this->buildCouncilTitles($councilLabels);
+            $agreementTableRows = $this->resolveAgreementTableRows($synthesisPayload, $respondedModelsCount, $failedModelsCount, $confidencePercent, $overlapPercent, $councilLabels);
             $agreementAnalysis = array_values((array) ($normalizedSynthesis['agreement_analysis'] ?? []));
             $disagreements = array_values((array) ($normalizedSynthesis['disagreements'] ?? []));
             $uniqueDiscoveries = array_values((array) ($normalizedSynthesis['unique_discoveries'] ?? []));
@@ -141,8 +142,8 @@ class ModelCouncilService
                 'overlap_percent'        => $overlapPercent,
                 'discovery_style'        => 'comparative_insights_v1',
                 'labels'                 => [
-                    'responded_models' => __('Models Responded'),
-                    'confidence'       => __('Confidence'),
+                    'responded_models' => $councilLabels['responded_models'],
+                    'confidence'       => $councilLabels['confidence'],
                 ],
             ];
 
@@ -270,7 +271,7 @@ class ModelCouncilService
         /** @var Collection<int, string> $selectedModelSlugs */
         $selectedModelSlugs = $context['selected_model_slugs'];
         $allowedModelSlugs = (array) ($context['allowed_model_slugs'] ?? []);
-        $synthesisModel = $this->resolveSynthesisModel((string) $request->input('synthesis_model_slug', ''), $allowedModelSlugs);
+        $synthesisModel = $this->resolveSynthesisModel((string) $request->input('synthesis_model_slug', ''), $allowedModelSlugs, $selectedModelSlugs);
         $skipModelReplay = (bool) $request->boolean('skip_model_replay', false);
 
         $message = UserOpenaiChatMessage::create([
@@ -399,8 +400,9 @@ class ModelCouncilService
             $failedModelsCount = collect($modelResults)->filter(fn ($row) => (bool) ($row['failed'] ?? false))->count();
             $confidencePercent = (int) ($normalizedSynthesis['confidence_percent'] ?? $this->estimateConfidence($modelResults));
             $overlapPercent = (int) ($normalizedSynthesis['overlap_percent'] ?? 0);
-            $titles = $this->resolveCouncilTitles($synthesisPayload);
-            $agreementTableRows = $this->resolveAgreementTableRows($synthesisPayload, $respondedModelsCount, $failedModelsCount, $confidencePercent, $overlapPercent);
+            $councilLabels = $this->mergeCouncilLabels($synthesisPayload);
+            $titles = $this->buildCouncilTitles($councilLabels);
+            $agreementTableRows = $this->resolveAgreementTableRows($synthesisPayload, $respondedModelsCount, $failedModelsCount, $confidencePercent, $overlapPercent, $councilLabels);
             $agreementAnalysis = array_values((array) ($normalizedSynthesis['agreement_analysis'] ?? []));
             $disagreements = array_values((array) ($normalizedSynthesis['disagreements'] ?? []));
             $uniqueDiscoveries = array_values((array) ($normalizedSynthesis['unique_discoveries'] ?? []));
@@ -412,8 +414,8 @@ class ModelCouncilService
                 'overlap_percent'        => $overlapPercent,
                 'discovery_style'        => 'comparative_insights_v1',
                 'labels'                 => [
-                    'responded_models' => __('Models Responded'),
-                    'confidence'       => __('Confidence'),
+                    'responded_models' => $councilLabels['responded_models'],
+                    'confidence'       => $councilLabels['confidence'],
                 ],
             ];
 
@@ -605,7 +607,8 @@ class ModelCouncilService
             ob_implicit_flush(true);
         }
 
-        while (ob_get_level() > 0) {
+        $minLevel = config('octane.enabled') ? 1 : 0;
+        while (ob_get_level() > $minLevel) {
             if (! @ob_end_flush()) {
                 break;
             }
@@ -622,53 +625,126 @@ class ModelCouncilService
         }
     }
 
-    private function resolveCouncilTitles(array $synthesisPayload): array
+    /**
+     * Default UI labels for the council card. Used as a fallback when the
+     * synthesis AI does not provide its own labels (e.g. AI call failed).
+     *
+     * @return array<string, string>
+     */
+    private function councilLabelDefaults(): array
     {
         return [
-            'final_answer'       => (string) __('Final Synthesized Answer'),
-            'agreement_level'    => (string) __('Agreement Level'),
-            'confidence_impact'  => (string) __('Confidence Impact'),
-            'agreement_analysis' => (string) __('Where Models Agree'),
-            'disagreements'      => (string) __('Where Models Disagree'),
-            'discoveries'        => (string) __('Unique Discoveries'),
-            'model_replies'      => (string) __('Model Replies'),
+            'final_answer_title'       => (string) __('Final Synthesized Answer'),
+            'agreement_level_title'    => (string) __('Agreement Level'),
+            'confidence_impact_title'  => (string) __('Confidence Impact'),
+            'agreement_analysis_title' => (string) __('Where Models Agree'),
+            'disagreements_title'      => (string) __('Where Models Disagree'),
+            'discoveries_title'        => (string) __('Unique Discoveries'),
+            'model_replies_title'      => (string) __('Model Replies'),
+            'overlap_suffix'           => (string) __('overlap'),
+            'impact_very_high'         => (string) __('Very High'),
+            'impact_high'              => (string) __('High'),
+            'impact_medium'            => (string) __('Medium'),
+            'impact_low'               => (string) __('Low'),
+            'responded_models'         => (string) __('Models Responded'),
+            'confidence'               => (string) __('Confidence'),
         ];
     }
 
+    /**
+     * Merge AI-supplied labels (in user's language) over localized defaults.
+     * Any blank/missing AI value falls back to its __() default.
+     *
+     * @return array<string, string>
+     */
+    private function mergeCouncilLabels(array $synthesisPayload): array
+    {
+        $defaults = $this->councilLabelDefaults();
+        $aiLabels = $synthesisPayload['labels'] ?? null;
+
+        if (! is_array($aiLabels)) {
+            return $defaults;
+        }
+
+        $merged = $defaults;
+        foreach ($defaults as $key => $default) {
+            $candidate = $aiLabels[$key] ?? null;
+            if (! is_string($candidate)) {
+                continue;
+            }
+            $candidate = trim($candidate);
+            if ($candidate === '') {
+                continue;
+            }
+            $merged[$key] = $candidate;
+        }
+
+        return $merged;
+    }
+
+    /**
+     * Build the section title map consumed by the Blade view from a resolved
+     * label set.
+     *
+     * @param  array<string, string>  $labels
+     *
+     * @return array<string, string>
+     */
+    private function buildCouncilTitles(array $labels): array
+    {
+        return [
+            'final_answer'       => (string) ($labels['final_answer_title'] ?? __('Final Synthesized Answer')),
+            'agreement_level'    => (string) ($labels['agreement_level_title'] ?? __('Agreement Level')),
+            'confidence_impact'  => (string) ($labels['confidence_impact_title'] ?? __('Confidence Impact')),
+            'agreement_analysis' => (string) ($labels['agreement_analysis_title'] ?? __('Where Models Agree')),
+            'disagreements'      => (string) ($labels['disagreements_title'] ?? __('Where Models Disagree')),
+            'discoveries'        => (string) ($labels['discoveries_title'] ?? __('Unique Discoveries')),
+            'model_replies'      => (string) ($labels['model_replies_title'] ?? __('Model Replies')),
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $labels
+     */
     private function resolveAgreementTableRows(
         array $synthesisPayload,
         int $respondedModelsCount,
         int $failedModelsCount,
         int $confidencePercent,
-        int $overlapPercent = 0
+        int $overlapPercent = 0,
+        array $labels = []
     ): array {
         $resolvedOverlap = max(0, min(100, $overlapPercent > 0 ? $overlapPercent : $confidencePercent));
+        $overlapSuffix = (string) ($labels['overlap_suffix'] ?? __('overlap'));
 
         return [
             [
-                'level'  => sprintf('%d%% %s', $resolvedOverlap, __('overlap')),
-                'impact' => $this->resolveConfidenceImpactLabel($resolvedOverlap, $confidencePercent),
+                'level'  => sprintf('%d%% %s', $resolvedOverlap, $overlapSuffix),
+                'impact' => $this->resolveConfidenceImpactLabel($resolvedOverlap, $confidencePercent, $labels),
             ],
         ];
     }
 
-    private function resolveConfidenceImpactLabel(int $overlapPercent, int $confidencePercent = 0): string
+    /**
+     * @param  array<string, string>  $labels
+     */
+    private function resolveConfidenceImpactLabel(int $overlapPercent, int $confidencePercent = 0, array $labels = []): string
     {
         $overlap = max(0, min(100, $overlapPercent));
 
         if ($overlap >= 80) {
-            return (string) __('Very High');
+            return (string) ($labels['impact_very_high'] ?? __('Very High'));
         }
 
         if ($overlap >= 60) {
-            return (string) __('High');
+            return (string) ($labels['impact_high'] ?? __('High'));
         }
 
         if ($overlap >= 40) {
-            return (string) __('Medium');
+            return (string) ($labels['impact_medium'] ?? __('Medium'));
         }
 
-        return (string) __('Low');
+        return (string) ($labels['impact_low'] ?? __('Low'));
     }
 
     private function prepareCouncilContext(Request $request, ?User $user): array
@@ -734,16 +810,6 @@ class ModelCouncilService
         }
 
         $allowedModelSlugs = $this->allowedModelSlugsForUser($user);
-        if (! $user->isAdmin()) {
-            $invalidModels = $selectedModelSlugs->filter(fn ($slug) => ! in_array($slug, $allowedModelSlugs, true));
-            if ($invalidModels->isNotEmpty()) {
-                return [
-                    'error'  => __('Some selected models are not available in your plan.'),
-                    'status' => 403,
-                ];
-            }
-        }
-
         $hasCredit = $selectedModelSlugs->contains(function (string $slug) {
             try {
                 $driver = EntityFacade::driver(EntityEnum::fromSlug($slug));
@@ -1039,7 +1105,11 @@ class ModelCouncilService
                     ]);
 
                     if (! ($result['failed'] ?? true) && ! empty($result['response_text'])) {
-                        $usedCredit = $this->chargeModelOutput((string) $result['model_slug'], (string) $result['response_text']);
+                        $usedCredit = $this->chargeModelOutput(
+                            (string) $result['model_slug'],
+                            (string) $result['response_text'],
+                            auth()->user()
+                        );
                         $responseRow->credits = $usedCredit;
                         $responseRow->save();
                         $totalCredits += $usedCredit;
@@ -1047,7 +1117,7 @@ class ModelCouncilService
                 }
 
                 if ($synthesisModel && $successfulResults->isNotEmpty() && $finalAnswer !== '') {
-                    $totalCredits += $this->chargeModelOutput($synthesisModel->slug(), $finalAnswer);
+                    $totalCredits += $this->chargeModelOutput($synthesisModel->slug(), $finalAnswer, auth()->user());
                 }
 
                 $message->credits = $totalCredits;
@@ -1091,10 +1161,18 @@ class ModelCouncilService
                 $message->credits = 0;
                 $message->save();
 
-                $existingModelCredits = 0;
+                $totalModelCredits = 0;
+                $billingUser = auth()->user();
                 foreach ($modelResults as $result) {
-                    $rowCredit = (int) ($result['credits'] ?? 0);
-                    $existingModelCredits += max(0, $rowCredit);
+                    $rowCredit = 0;
+                    if (! ($result['failed'] ?? true) && ! empty($result['response_text'])) {
+                        $rowCredit = $this->chargeModelOutput(
+                            (string) ($result['model_slug'] ?? ''),
+                            (string) $result['response_text'],
+                            $billingUser
+                        );
+                    }
+                    $totalModelCredits += $rowCredit;
 
                     ModelCouncilResponse::create([
                         'user_openai_chat_message_id' => $message->id,
@@ -1109,15 +1187,15 @@ class ModelCouncilService
 
                 $synthesisCredit = 0;
                 if ($synthesisModel && $successfulResults->isNotEmpty() && $finalAnswer !== '') {
-                    $synthesisCredit = $this->chargeModelOutput($synthesisModel->slug(), $finalAnswer);
+                    $synthesisCredit = $this->chargeModelOutput($synthesisModel->slug(), $finalAnswer, $billingUser);
                 }
 
-                $message->credits = $existingModelCredits + $synthesisCredit;
+                $message->credits = $totalModelCredits + $synthesisCredit;
                 $message->save();
 
                 if (! empty($chatParams['chat'])) {
                     $chat = $chatParams['chat'];
-                    $chat->total_credits += $synthesisCredit;
+                    $chat->total_credits += $totalModelCredits + $synthesisCredit;
                     $chat->save();
                 }
 
@@ -1335,16 +1413,6 @@ class ModelCouncilService
         }
 
         $allowedModelSlugs = $this->allowedModelSlugsForUser($user);
-        if (! $user->isAdmin()) {
-            $invalidModels = $selectedModelSlugs->filter(fn ($slug) => ! in_array($slug, $allowedModelSlugs, true));
-            if ($invalidModels->isNotEmpty()) {
-                return [
-                    'error'  => __('Some selected models are not available in your plan.'),
-                    'status' => 403,
-                ];
-            }
-        }
-
         $normalizedHistory = $this->normalizeHistory($history);
         $modelResults = $this->executeParallelCalls($selectedModelSlugs, $normalizedHistory);
 
@@ -1356,7 +1424,7 @@ class ModelCouncilService
             ];
         }
 
-        $synthesisModel = $this->resolveSynthesisModel((string) $request->input('synthesis_model_slug', ''), $allowedModelSlugs);
+        $synthesisModel = $this->resolveSynthesisModel((string) $request->input('synthesis_model_slug', ''), $allowedModelSlugs, $selectedModelSlugs);
 
         if ($synthesisModel && ! $this->hasCreditForModel($synthesisModel->slug())) {
             return [
@@ -1386,8 +1454,9 @@ class ModelCouncilService
         $failedModelsCount = collect($modelResults)->filter(fn ($row) => (bool) ($row['failed'] ?? false))->count();
         $confidencePercent = (int) ($normalizedSynthesis['confidence_percent'] ?? $this->estimateConfidence($modelResults));
         $overlapPercent = (int) ($normalizedSynthesis['overlap_percent'] ?? 0);
-        $titles = $this->resolveCouncilTitles($synthesisPayload);
-        $agreementTableRows = $this->resolveAgreementTableRows($synthesisPayload, $respondedModelsCount, $failedModelsCount, $confidencePercent, $overlapPercent);
+        $councilLabels = $this->mergeCouncilLabels($synthesisPayload);
+        $titles = $this->buildCouncilTitles($councilLabels);
+        $agreementTableRows = $this->resolveAgreementTableRows($synthesisPayload, $respondedModelsCount, $failedModelsCount, $confidencePercent, $overlapPercent, $councilLabels);
         $councilResponse = [
             'meta' => [
                 'responded_models_count' => $respondedModelsCount,
@@ -1396,8 +1465,8 @@ class ModelCouncilService
                 'overlap_percent'        => $overlapPercent,
                 'discovery_style'        => 'comparative_insights_v1',
                 'labels'                 => [
-                    'responded_models' => __('Models Responded'),
-                    'confidence'       => __('Confidence'),
+                    'responded_models' => $councilLabels['responded_models'],
+                    'confidence'       => $councilLabels['confidence'],
                 ],
             ],
             'titles'                 => $titles,
@@ -1446,7 +1515,7 @@ class ModelCouncilService
                 ]);
 
                 if (! ($result['failed'] ?? true) && ! empty($result['response_text'])) {
-                    $usedCredit = $this->chargeModelOutput($result['model_slug'], (string) $result['response_text']);
+                    $usedCredit = $this->chargeModelOutput($result['model_slug'], (string) $result['response_text'], auth()->user());
                     $responseRow->credits = $usedCredit;
                     $responseRow->save();
                     $totalCredits += $usedCredit;
@@ -1454,7 +1523,7 @@ class ModelCouncilService
             }
 
             if ($synthesisModel && $successfulResults->isNotEmpty()) {
-                $synthesisCredit = $this->chargeModelOutput($synthesisModel->slug(), $finalAnswer);
+                $synthesisCredit = $this->chargeModelOutput($synthesisModel->slug(), $finalAnswer, auth()->user());
                 $totalCredits += $synthesisCredit;
             }
 
@@ -1874,41 +1943,62 @@ class ModelCouncilService
         return $totalTime > 0 ? (int) round($totalTime * 1000) : null;
     }
 
-    private function resolveSynthesisModel(string $requestedSynthesisModel, array $allowedModelSlugs): ?EntityEnum
+    private function resolveSynthesisModel(string $requestedSynthesisModel, array $allowedModelSlugs, ?Collection $selectedModelSlugs = null): ?EntityEnum
     {
         $candidateSlug = trim($requestedSynthesisModel);
+        $userExplicitlyChose = $candidateSlug !== '';
+        $resolved = null;
 
         if ($candidateSlug !== '') {
             try {
                 $candidate = EntityEnum::fromSlug($candidateSlug);
-
                 if (auth()->user()?->isAdmin() || in_array($candidate->slug(), $allowedModelSlugs, true)) {
-                    return $candidate;
+                    $resolved = $candidate;
                 }
-            } catch (Throwable $e) {
-                // Use fallback below
+            } catch (Throwable) {
+                // fallback below
             }
         }
 
-        $settingModel = trim((string) setting('ai_chat_pro_council_synthesis_model', ''));
-        if ($settingModel !== '') {
+        if (! $resolved) {
+            $settingModel = trim((string) setting('ai_chat_pro_council_synthesis_model', ''));
+            if ($settingModel !== '') {
+                try {
+                    $resolved = EntityEnum::fromSlug($settingModel);
+                } catch (Throwable) {
+                    // fallback below
+                }
+            }
+        }
+
+        if (! $resolved) {
             try {
-                return EntityEnum::fromSlug($settingModel);
-            } catch (Throwable $e) {
-                // Ignore and fallback
+                $defaultEngine = EngineEnum::fromSlug(setting('default_ai_engine', EngineEnum::OPEN_AI->slug()));
+                $resolved = match ($defaultEngine) {
+                    EngineEnum::OPEN_ROUTER => EntityEnum::fromSlug(setting('default_open_router_model', EntityEnum::PERPLEXITY_LLAMA_31_SONAR_8B->slug())),
+                    default                 => $defaultEngine->getDefaultWordModel($this->settings()),
+                };
+            } catch (Throwable) {
+                $resolved = EntityEnum::GPT_4_O;
             }
         }
 
-        try {
-            $defaultEngine = EngineEnum::fromSlug(setting('default_ai_engine', EngineEnum::OPEN_AI->slug()));
+        if (! $userExplicitlyChose && $resolved && $selectedModelSlugs && ! $this->hasCreditForModel($resolved->slug())) {
+            foreach ($selectedModelSlugs as $slug) {
+                $slugString = (string) $slug;
+                if ($this->hasCreditForModel($slugString)) {
+                    try {
+                        $resolved = EntityEnum::fromSlug($slugString);
 
-            return match ($defaultEngine) {
-                EngineEnum::OPEN_ROUTER => EntityEnum::fromSlug(setting('default_open_router_model', EntityEnum::PERPLEXITY_LLAMA_31_SONAR_8B->slug())),
-                default                 => $defaultEngine->getDefaultWordModel($this->settings()),
-            };
-        } catch (Throwable $e) {
-            return EntityEnum::GPT_4_O;
+                        break;
+                    } catch (Throwable) {
+                        continue;
+                    }
+                }
+            }
         }
+
+        return $resolved;
     }
 
     private function settings(): Setting
@@ -1954,7 +2044,23 @@ Return only valid JSON with this shape:
   "agreement_analysis": ["string"],
   "disagreements": ["string"],
   "unique_discoveries": ["string"],
-  "confidence_percent": 0
+  "confidence_percent": "<integer 0-100>",
+  "labels": {
+    "final_answer_title": "string",
+    "agreement_level_title": "string",
+    "confidence_impact_title": "string",
+    "agreement_analysis_title": "string",
+    "disagreements_title": "string",
+    "discoveries_title": "string",
+    "model_replies_title": "string",
+    "overlap_suffix": "string",
+    "impact_very_high": "string",
+    "impact_high": "string",
+    "impact_medium": "string",
+    "impact_low": "string",
+    "responded_models": "string",
+    "confidence": "string"
+  }
 }
 
 ## final_answer
@@ -1976,13 +2082,31 @@ Each item MUST start with [M1] or similar tag, name the model, state the UNIQUE 
 GOOD: "[M1] {$firstModelLabel} uniquely identifies MOİ Sahne as a performing arts center hosting concerts and theater within the mall complex — a cultural dimension other models missed entirely."
 BAD: "[M1] One model adds extra detail." (what detail? why does it matter?)
 
+## labels
+Provide UI labels translated into the SAME language as the user question. Each value is a short header/word the UI renders directly. English reference values (translate these — do NOT output the English):
+- final_answer_title: "Final Synthesized Answer"
+- agreement_level_title: "Agreement Level"
+- confidence_impact_title: "Confidence Impact"
+- agreement_analysis_title: "Where Models Agree"
+- disagreements_title: "Where Models Disagree"
+- discoveries_title: "Unique Discoveries"
+- model_replies_title: "Model Replies"
+- overlap_suffix: "overlap" (the word that follows a percentage, e.g. "82% overlap")
+- impact_very_high: "Very High"
+- impact_high: "High"
+- impact_medium: "Medium"
+- impact_low: "Low"
+- responded_models: "Models Responded"
+- confidence: "Confidence"
+Keep each value concise (1–4 words). Keep the JSON keys in English.
+
 ## Rules
-- Use the same language as the user question for ALL fields.
+- Use the same language as the user question for ALL fields, including every value inside `labels`.
 - Reference models by their actual names (e.g. "{$firstModelLabel}") in the text body, not just M1/M2.
 - Every list item MUST start with model evidence tags in square brackets [M1,M2].
 - Only include claims explicitly supported by the model outputs.
 - Be SPECIFIC: mention actual facts, features, numbers, recommendations, or arguments — not meta-commentary about response style.
-- confidence_percent: 0-100 integer reflecting how strongly models agree on factual content.
+- confidence_percent: integer 0-100 reflecting how strongly models agree on factual content. Score 80-100 if models agree on core facts with minor wording differences. Score 50-79 if models agree on most points but diverge on some details. Score 20-49 if models give substantially different answers. Score 0-19 only if models directly contradict each other. You MUST evaluate this carefully — do not default to 0.
 - Output raw JSON only, no markdown code fences.
 TXT;
 
@@ -3491,26 +3615,15 @@ TXT;
             $calculated = max($calculated, 45);
         }
         $calculated = max(10, min(100, $calculated));
+
+        // The synthesis LLM evaluates semantic agreement between model responses.
+        // Give its assessment significant weight since token-based Jaccard similarity
+        // produces inherently low scores for paraphrased AI responses.
         if ($requestedConfidence > 0) {
-            $calculated = (int) round(($calculated * 0.85) + (max(0, min(100, $requestedConfidence)) * 0.15));
+            $calculated = (int) round(($calculated * 0.45) + (max(0, min(100, $requestedConfidence)) * 0.55));
         }
 
-        $calculated = min($calculated, $this->confidenceCeilingForOverlap($overlapPercent));
-
         return max(10, min(100, $calculated));
-    }
-
-    private function confidenceCeilingForOverlap(int $overlapPercent): int
-    {
-        $overlap = max(0, min(100, $overlapPercent));
-
-        return match (true) {
-            $overlap < 30 => 58,
-            $overlap < 45 => 64,
-            $overlap < 60 => 74,
-            $overlap < 75 => 84,
-            default       => 100,
-        };
     }
 
     private function estimateConfidence(array $modelResults): int
@@ -3534,14 +3647,19 @@ TXT;
         }
     }
 
-    private function chargeModelOutput(string $modelSlug, string $responseText): int
+    private function chargeModelOutput(string $modelSlug, string $responseText, ?User $user = null): int
     {
         if ($responseText === '') {
             return 0;
         }
 
+        $user ??= auth()->user();
+        if (! $user) {
+            return 0;
+        }
+
         try {
-            $driver = EntityFacade::driver(EntityEnum::fromSlug($modelSlug));
+            $driver = EntityFacade::driver(EntityEnum::fromSlug($modelSlug))->forUser($user);
             $driver->input($responseText)->calculateCredit();
 
             $usedCredit = (int) ceil(max(1, $driver->getCalculatedInputCredit()));

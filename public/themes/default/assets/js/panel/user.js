@@ -39,6 +39,31 @@ function userSave( user_id ) {
 	formData.append( 'country', $( "#country" ).val() );
 	formData.append( 'type', $( "#type" ).val() );
 	formData.append( 'status', $( "#status" ).val() );
+	formData.append( 'skills_limit', $( "#skills_limit" ).val() );
+	formData.append( 'video_credits', $( "#video_credits" ).val() || 0 );
+	formData.append( 'image_credits', $( "#image_credits" ).val() || 0 );
+
+	const collectCheckboxGroup = ( namePrefix, target ) => {
+		$( 'input[type=checkbox][name^="' + namePrefix + '"]' ).each( function () {
+			const match = $( this ).attr( 'name' ).match( /\[([^\]]+)\]/ );
+
+			if ( match ) {
+				target[ match[ 1 ] ] = $( this ).is( ':checked' );
+			}
+		} );
+	};
+
+	const planAiTools = {};
+	collectCheckboxGroup( 'plan_ai_tools', planAiTools );
+	formData.append( 'plan_ai_tools', JSON.stringify( planAiTools ) );
+
+	const planFeatures = {};
+	collectCheckboxGroup( 'plan_features', planFeatures );
+	formData.append( 'plan_features', JSON.stringify( planFeatures ) );
+
+	const openAiItems = {};
+	collectCheckboxGroup( 'open_ai_items', openAiItems );
+	formData.append( 'open_ai_items', JSON.stringify( openAiItems ) );
 
     collectCreditsToFormData(formData);
 

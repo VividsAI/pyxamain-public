@@ -7,6 +7,7 @@ namespace App\Extensions\AIChatProSkills\System\Http\Controllers;
 use App\Extensions\AIChatProSkills\System\Http\Requests\ImportGithubSkillRequest;
 use App\Extensions\AIChatProSkills\System\Http\Requests\StoreSkillRequest;
 use App\Extensions\AIChatProSkills\System\Models\Skill;
+use App\Extensions\AIChatProSkills\System\Services\SkillCreatorPersistService;
 use App\Extensions\AIChatProSkills\System\Services\SkillParserService;
 use App\Helpers\Classes\Helper;
 use App\Http\Controllers\Controller;
@@ -20,7 +21,8 @@ use ZipArchive;
 class UserSkillController extends Controller
 {
     public function __construct(
-        private SkillParserService $parser
+        private SkillParserService $parser,
+        private SkillCreatorPersistService $skillCreatorPersist
     ) {}
 
     /**
@@ -40,20 +42,23 @@ class UserSkillController extends Controller
     /**
      * Auto-add seeded skills (e.g. Skill Creator) for the user if not already added.
      */
-    private function ensureSeededSkillsAttached($user): void
+    private function ensureSeededSkillsAttached(object $user): void
     {
-        $seededSkillIds = Skill::query()->active()->where('source', 'seeded')->pluck('id');
+        $seededSkillIds = Skill::query()->active()->where('source', 'seeded')->pluck('id')
+            ->map(static fn ($id) => (int) $id);
 
         if ($seededSkillIds->isEmpty()) {
             return;
         }
 
         $existingSeededIds = $user->belongsToMany(Skill::class, 'user_skills')
-            ->whereIn('skills.id', $seededSkillIds)
-            ->pluck('skills.id');
-        $missingSeeded = $seededSkillIds->diff($existingSeededIds);
+            ->whereIn('skills.id', $seededSkillIds->all())
+            ->pluck('skills.id')
+            ->map(static fn ($id) => (int) $id);
 
-        if ($missingSeeded->isNotEmpty()) {
+        $missingSeeded = $seededSkillIds->diff($existingSeededIds)->values()->all();
+
+        if ($missingSeeded !== []) {
             $user->belongsToMany(Skill::class, 'user_skills')->attach($missingSeeded);
         }
     }
@@ -70,9 +75,13 @@ class UserSkillController extends Controller
         $userSkillPivots = $user->belongsToMany(Skill::class, 'user_skills')
             ->withPivot('auto_use')
             ->get()
-            ->keyBy('id');
+            ->keyBy(static fn (Skill $skill) => (int) $skill->getKey());
 
-        $userSkillIds = $userSkillPivots->keys()->toArray();
+        $userSkillIds = $userSkillPivots->keys()
+            ->map(static fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
 
         $query = Skill::query()->active();
 
@@ -96,11 +105,12 @@ class UserSkillController extends Controller
         }
 
         $skills = $query->get()->map(function (Skill $skill) use ($userSkillIds, $userSkillPivots, $user) {
-            $isAdded = in_array($skill->id, $userSkillIds);
+            $isAdded = in_array((int) $skill->id, $userSkillIds, true);
             $autoUse = false;
 
-            if ($isAdded && $userSkillPivots->has($skill->id)) {
-                $autoUse = (bool) ($userSkillPivots->get($skill->id)->pivot->auto_use ?? false);
+            $skillIdInt = (int) $skill->id;
+            if ($isAdded && $userSkillPivots->has($skillIdInt)) {
+                $autoUse = (bool) ($userSkillPivots->get($skillIdInt)->pivot->auto_use ?? false);
             }
 
             return [
@@ -157,7 +167,9 @@ class UserSkillController extends Controller
 
     public function removeSkill(Request $request, Skill $skill): JsonResponse
     {
-        $request->user()->belongsToMany(Skill::class, 'user_skills')->detach($skill->id);
+        $user = $request->user();
+
+        $user->belongsToMany(Skill::class, 'user_skills')->detach($skill->id);
 
         return response()->json(['message' => __('Skill removed.')]);
     }
@@ -201,8 +213,31 @@ class UserSkillController extends Controller
             return response()->json(['message' => __('Your current plan does not include Skills. Please upgrade your plan.')], 403);
         }
 
+        if (! $this->skillCreatorPersist->userCanCreateMoreSkills($user)) {
+            return response()->json(['message' => __('You reached your skill upload limit for this account.')], 403);
+        }
+
         if ($request->hasFile('file')) {
             $uploadedFile = $request->file('file');
+            $extension = strtolower((string) $uploadedFile->getClientOriginalExtension());
+            $mime = strtolower((string) $uploadedFile->getMimeType());
+
+            // Defense-in-depth: block archive/container uploads.
+            if (
+                in_array($extension, ['zip', 'skill'], true)
+                || $mime === 'application/zip'
+                || $this->parser->isZipFile($uploadedFile)
+            ) {
+                return response()->json(['message' => __('Zip and .skill uploads are not allowed. Please upload a single markdown file.')], 422);
+            }
+
+            // Accept markdown-like files even when browser/OS reports generic mime.
+            $isMarkdownByExt = in_array($extension, ['md', 'markdown'], true);
+            $isMarkdownByMime = in_array($mime, ['text/plain', 'text/markdown', 'text/x-markdown', 'application/octet-stream'], true);
+
+            if (! $isMarkdownByExt && ! $isMarkdownByMime) {
+                return response()->json(['message' => __('Please upload a markdown file (.md).')], 422);
+            }
 
             $parsed = $this->parser->parseSkillFile($uploadedFile);
 
@@ -213,19 +248,13 @@ class UserSkillController extends Controller
             $parsed['instructions'] = $this->parser->sanitizeInstructions($parsed['instructions']);
             $slug = Skill::uniqueSlug($parsed['name'], $user->id);
 
-            // Extract and store files on disk
-            $bundledResources = $parsed['bundled_resources'];
-            $isZip = $this->parser->isZipFile($uploadedFile);
-
-            if ($isZip) {
-                $bundledResources = $this->parser->extractAndStoreZipFiles($uploadedFile, $user->id, $slug);
-            } else {
-                $this->parser->storeSkillMdFile(
-                    file_get_contents($uploadedFile->getRealPath()),
-                    $user->id,
-                    $slug
-                );
-            }
+            // Store only the uploaded markdown as SKILL.md.
+            $bundledResources = null;
+            $this->parser->storeSkillMdFile(
+                file_get_contents($uploadedFile->getRealPath()),
+                $user->id,
+                $slug
+            );
 
             $skill = Skill::query()->create([
                 'user_id'            => $user->id,
@@ -263,24 +292,22 @@ class UserSkillController extends Controller
             return response()->json(['message' => __('Your current plan does not include Skills. Please upgrade your plan.')], 403);
         }
 
+        if (! $this->skillCreatorPersist->userCanCreateMoreSkills($user)) {
+            return response()->json(['message' => __('You reached your skill upload limit for this account.')], 403);
+        }
+
         try {
-            $parsed = $this->parser->parseGithubUrl($request->input('url'));
+            $parsed = $this->parser->importGithubSingleFile($request->input('url'));
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
         if (! $this->parser->validateSchema($parsed)) {
-            return response()->json(['message' => __('Invalid skill file. SKILL.md must contain a name and instructions.')], 422);
+            return response()->json(['message' => __('Invalid skill file. The .md file must include a name (in YAML frontmatter or filename) and instructions.')], 422);
         }
 
         $parsed['instructions'] = $this->parser->sanitizeInstructions($parsed['instructions']);
         $slug = Skill::uniqueSlug($parsed['name'], $user->id);
-
-        // Store all fetched files to disk
-        $bundledResources = $parsed['bundled_resources'];
-        if (! empty($parsed['files'])) {
-            $bundledResources = $this->parser->storeSkillFiles($parsed['files'], $user->id, $slug);
-        }
 
         $skill = Skill::query()->create([
             'user_id'            => $user->id,
@@ -288,7 +315,7 @@ class UserSkillController extends Controller
             'slug'               => $slug,
             'description'        => $parsed['description'] ?: $parsed['name'],
             'instructions'       => $parsed['instructions'],
-            'bundled_resources'  => ! empty($bundledResources) ? $bundledResources : null,
+            'bundled_resources'  => $parsed['bundled_resources'] ?? null,
             'source'             => 'github',
             'source_url'         => $request->input('url'),
             'is_public'          => false,
@@ -310,7 +337,13 @@ class UserSkillController extends Controller
             return response()->json(['message' => __('This feature is disabled in Demo version.')], 403);
         }
 
-        $request->validate(['url' => ['required', 'url']]);
+        $request->validate([
+            'url' => ['required', 'url', 'regex:#^https://github\.com/[^/]+/[^/]+/blob/[^/]+/.+\.md$#i'],
+        ]);
+
+        if (! $this->parser->isGithubBlobFileUrl($request->input('url'))) {
+            return response()->json(['message' => __('Please provide a direct GitHub link to a single .md file.')], 422);
+        }
 
         try {
             $files = $this->parser->scanGithubRepo($request->input('url'));
@@ -319,7 +352,7 @@ class UserSkillController extends Controller
         }
 
         if (empty($files)) {
-            return response()->json(['message' => __('No skill files (.md) found in this repository.')], 422);
+            return response()->json(['message' => __('Could not read the markdown file from GitHub.')], 422);
         }
 
         return response()->json(['files' => $files]);
@@ -350,13 +383,17 @@ class UserSkillController extends Controller
 
         foreach ($skillFolders as $skillFolder) {
             try {
-                // Each entry is a skill folder path (containing SKILL.md)
-                $folderPath = dirname($skillFolder);
-                if ($folderPath === '.') {
-                    $folderPath = $skillFolder;
-                }
+                if ($this->parser->isGithubBlobFileUrl($url)) {
+                    $parsed = $this->parser->importGithubSingleFile($url);
+                } else {
+                    // Each entry is a skill folder path (containing SKILL.md)
+                    $folderPath = dirname($skillFolder);
+                    if ($folderPath === '.') {
+                        $folderPath = $skillFolder;
+                    }
 
-                $parsed = $this->parser->fetchGithubSkillFolder($url, $folderPath);
+                    $parsed = $this->parser->fetchGithubSkillFolder($url, $folderPath);
+                }
 
                 if (! $this->parser->validateSchema($parsed)) {
                     $errors[] = $folderPath . ': ' . __('Missing name or instructions.');
@@ -567,6 +604,10 @@ class UserSkillController extends Controller
             return response()->json(['message' => __('Your current plan does not include Skills. Please upgrade your plan.')], 403);
         }
 
+        if (! $this->skillCreatorPersist->userCanCreateMoreSkills($user)) {
+            return response()->json(['message' => __('You reached your skill upload limit for this account.')], 403);
+        }
+
         $files = $request->input('files', []);
 
         if (! is_array($files) || empty($files)) {
@@ -580,46 +621,11 @@ class UserSkillController extends Controller
             }
         }
 
-        // Find SKILL.md content
-        $skillMdContent = null;
-        foreach ($files as $file) {
-            if (strtoupper(basename($file['path'] ?? '')) === 'SKILL.MD') {
-                $skillMdContent = $file['content'] ?? '';
+        $skill = $this->skillCreatorPersist->createPersonalSkillFromFiles($user, $files);
 
-                break;
-            }
-        }
-
-        if ($skillMdContent === null) {
-            return response()->json(['message' => __('SKILL.md is required.')], 422);
-        }
-
-        $parsed = Skill::parseSkillMd($skillMdContent);
-
-        if (! $this->parser->validateSchema($parsed)) {
+        if (! $skill) {
             return response()->json(['message' => __('Invalid skill. Name and instructions are required.')], 422);
         }
-
-        $parsed['instructions'] = $this->parser->sanitizeInstructions($parsed['instructions']);
-        $slug = Skill::uniqueSlug($parsed['name'], $user->id);
-
-        // Store all files to disk
-        $bundledResources = $this->parser->storeSkillFiles($files, $user->id, $slug);
-
-        $skill = Skill::query()->create([
-            'user_id'            => $user->id,
-            'name'               => $parsed['name'],
-            'slug'               => $slug,
-            'description'        => $parsed['description'] ?: $parsed['name'],
-            'instructions'       => $parsed['instructions'],
-            'bundled_resources'  => ! empty($bundledResources) ? $bundledResources : null,
-            'source'             => 'created',
-            'is_public'          => false,
-            'status'             => 'active',
-        ]);
-
-        // Auto-add to user's collection
-        $user->belongsToMany(Skill::class, 'user_skills')->attach($skill->id);
 
         return response()->json([
             'message' => __('Skill added successfully.'),

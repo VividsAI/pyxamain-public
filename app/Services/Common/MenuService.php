@@ -1284,7 +1284,7 @@ class MenuService
                 'active_condition' => [
                     'dashboard.user.generator.index',
                 ],
-                'show_condition' => (bool) Helper::setting('feature_ai_advanced_editor', null, $setting),
+                'show_condition' => false,
             ],
             'ai_writer' => [
                 'parent_key'       => null,
@@ -1459,7 +1459,7 @@ class MenuService
                 'active_condition' => [
                     'dashboard.user.openai.rewriter', 'dashboard.user.openai.rewriter.*',
                 ],
-                'show_condition' => (bool) Helper::setting('feature_ai_rewriter', null, $setting),
+                'show_condition' => false,
             ],
             'ai_chat_image' => [
                 'parent_key'       => null,
@@ -1658,7 +1658,7 @@ class MenuService
                 'type'             => 'item',
                 'extension'        => null,
                 'active_condition' => null,
-                'show_condition'   => (bool) Helper::setting('feature_ai_code', null, $setting),
+                'show_condition'   => false,
             ],
             'ai_presentation' => [
                 'parent_key'       => null,
@@ -1834,7 +1834,7 @@ class MenuService
                 'type'             => 'item',
                 'extension'        => true,
                 'active_condition' => null,
-                'show_condition'   => Route::has('dashboard.user.advanced-image.index'),
+                'show_condition'   => false,
             ],
             'ai_avatar' => [
                 'parent_key'       => null,
@@ -2254,6 +2254,25 @@ class MenuService
                 'extension'        => null,
                 'active_condition' => [
                     'dashboard.admin.users.add_on_credit_logs',
+                ],
+                'show_condition' => true,
+                'is_admin'       => true,
+                'admin_permission' => 'user_management',
+            ],
+            'user_video_credit_usage' => [
+                'parent_key'       => 'user_management',
+                'key'              => 'user_video_credit_usage',
+                'route'            => 'dashboard.admin.users.video_credit_usage',
+                'label'            => 'Credit Usage',
+                'icon'             => null,
+                'svg'              => null,
+                'order'            => 35,
+                'is_active'        => true,
+                'params'           => [],
+                'type'             => 'item',
+                'extension'        => null,
+                'active_condition' => [
+                    'dashboard.admin.users.video_credit_usage',
                 ],
                 'show_condition' => true,
                 'is_admin'       => true,

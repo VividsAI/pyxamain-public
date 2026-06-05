@@ -778,112 +778,112 @@ class ModelConfigurationService
             //         ],
             //     ],
             // ],
-            'fal-sora' => [
-                'label'     => __('Generate video with Sora 2'),
-                'isActive'  => true,
-                'subModels' => [
-                    // Image to Video
-                    'fal-sora' => [
-                        'isActive' => true,
-                        'features' => [
-                            EntityEnum::FAL_SORA2_I2V_720_4S->value => [
-                                'label'  => __('Sora 2 · Image to Video'),
-                                'inputs' => [
-                                    self::promptInput('Video description*', __('The text prompt describing the video you want to generate.'), 4, true),
-                                    self::imageUpload(null, 'image_url', __('Reference Image*'), true, __('The URL of the image to use as the first frame.')),
-                                    self::selectInput('fal_sora_duration', __('Duration'), [
-                                        ['value' => '4', 'label' => '4 seconds'],
-                                        ['value' => '8', 'label' => '8 seconds'],
-                                        ['value' => '12', 'label' => '12 seconds'],
-                                    ], '4', __('Duration of the generated video in seconds.')),
-                                    self::selectInput('fal_sora_resolution', __('Resolution'), [
-                                        ['value' => '720p', 'label' => '720p'],
-                                    ], '720p', __('The resolution of the generated video.')),
-                                    self::selectInput('fal_sora_aspect_ratio', __('Aspect Ratio'), [
-                                        ['value' => '16:9', 'label' => '16:9'],
-                                        ['value' => '9:16', 'label' => '9:16'],
-                                    ], '16:9', __('The aspect ratio of the generated video.')),
-                                ],
-                            ],
-                        ],
-                    ],
-                    // Text to Video
-                    'fal-sora-ttv' => [
-                        'isActive' => true,
-                        'features' => [
-                            EntityEnum::FAL_SORA2_TTV_720_4S->value => [
-                                'label'  => __('Sora 2 · Text to Video'),
-                                'inputs' => [
-                                    self::promptInput('Video description*', __('The text prompt describing the video you want to generate.'), 4, true),
-                                    self::selectInput('fal_sora_ttv_duration', __('Duration'), [
-                                        ['value' => '4', 'label' => '4 seconds'],
-                                        ['value' => '8', 'label' => '8 seconds'],
-                                        ['value' => '12', 'label' => '12 seconds'],
-                                    ], '4', __('Duration of the generated video in seconds.')),
-                                    self::selectInput('fal_sora_ttv_resolution', __('Resolution'), [
-                                        ['value' => '720p', 'label' => '720p'],
-                                    ], '720p', __('The resolution of the generated video.')),
-                                    self::selectInput('fal_sora_ttv_aspect_ratio', __('Aspect Ratio'), [
-                                        ['value' => '16:9', 'label' => '16:9'],
-                                        ['value' => '9:16', 'label' => '9:16'],
-                                    ], '16:9', __('The aspect ratio of the generated video.')),
-                                ],
-                            ],
-                        ],
-                    ],
-                    // Pro Text to Video
-                    'fal-sora-pro-ttv' => [
-                        'isActive' => true,
-                        'features' => [
-                            EntityEnum::FAL_SORA2_PRO_TTV_720_4S->value => [
-                                'label'  => __('Sora 2 Pro · Text to Video'),
-                                'inputs' => [
-                                    self::promptInput('Video description*', __('The text prompt describing the video you want to generate.'), 4, true),
-                                    self::selectInput('fal_sora_pro_ttv_duration', __('Duration'), [
-                                        ['value' => '4', 'label' => '4 seconds'],
-                                        ['value' => '8', 'label' => '8 seconds'],
-                                        ['value' => '12', 'label' => '12 seconds'],
-                                    ], '4', __('Duration of the generated video in seconds.')),
-                                    self::selectInput('fal_sora_pro_ttv_resolution', __('Resolution'), [
-                                        ['value' => '720p', 'label' => '720p'],
-                                        ['value' => '1080p', 'label' => '1080p'],
-                                    ], '720p', __('The resolution of the generated video.')),
-                                    self::selectInput('fal_sora_pro_ttv_aspect_ratio', __('Aspect Ratio'), [
-                                        ['value' => '16:9', 'label' => '16:9'],
-                                        ['value' => '9:16', 'label' => '9:16'],
-                                    ], '16:9', __('The aspect ratio of the generated video.')),
-                                ],
-                            ],
-                        ],
-                    ],
-                    // Pro Image to Video
-                    'fal-sora-pro' => [
-                        'isActive' => true,
-                        'features' => [
-                            EntityEnum::FAL_SORA2_PRO_I2V_720_4S->value => [
-                                'label'  => __('Sora 2 Pro · Image to Video'),
-                                'inputs' => [
-                                    self::promptInput('Video description*', __('The text prompt describing the video you want to generate.'), 4, true),
-                                    self::imageUpload(null, 'image_url', __('Reference Image*'), true, __('The URL of the image to use as the first frame.')),
-                                    self::selectInput('fal_sora_pro_duration', __('Duration'), [
-                                        ['value' => '4', 'label' => '4 seconds'],
-                                        ['value' => '8', 'label' => '8 seconds'],
-                                        ['value' => '12', 'label' => '12 seconds'],
-                                    ], '4', __('Duration of the generated video in seconds.')),
-                                    self::selectInput('fal_sora_pro_resolution', __('Resolution'), [
-                                        ['value' => '720p', 'label' => '720p'],
-                                        ['value' => '1080p', 'label' => '1080p'],
-                                    ], '720p', __('The resolution of the generated video.')),
-                                    self::selectInput('fal_sora_pro_aspect_ratio', __('Aspect Ratio'), [
-                                        ['value' => '16:9', 'label' => '16:9'],
-                                        ['value' => '9:16', 'label' => '9:16'],
-                                    ], '16:9', __('The aspect ratio of the generated video.')),
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
+            // 'fal-sora' => [
+            //     'label'     => __('Generate video with Sora 2'),
+            //     'isActive'  => true,
+            //     'subModels' => [
+            //         // Image to Video
+            //         'fal-sora' => [
+            //             'isActive' => true,
+            //             'features' => [
+            //                 EntityEnum::FAL_SORA2_I2V_720_4S->value => [
+            //                     'label'  => __('Sora 2 · Image to Video'),
+            //                     'inputs' => [
+            //                         self::promptInput('Video description*', __('The text prompt describing the video you want to generate.'), 4, true),
+            //                         self::imageUpload(null, 'image_url', __('Reference Image*'), true, __('The URL of the image to use as the first frame.')),
+            //                         self::selectInput('fal_sora_duration', __('Duration'), [
+            //                             ['value' => '4', 'label' => '4 seconds'],
+            //                             ['value' => '8', 'label' => '8 seconds'],
+            //                             ['value' => '12', 'label' => '12 seconds'],
+            //                         ], '4', __('Duration of the generated video in seconds.')),
+            //                         self::selectInput('fal_sora_resolution', __('Resolution'), [
+            //                             ['value' => '720p', 'label' => '720p'],
+            //                         ], '720p', __('The resolution of the generated video.')),
+            //                         self::selectInput('fal_sora_aspect_ratio', __('Aspect Ratio'), [
+            //                             ['value' => '16:9', 'label' => '16:9'],
+            //                             ['value' => '9:16', 'label' => '9:16'],
+            //                         ], '16:9', __('The aspect ratio of the generated video.')),
+            //                     ],
+            //                 ],
+            //             ],
+            //         ],
+            //         // Text to Video
+            //         'fal-sora-ttv' => [
+            //             'isActive' => true,
+            //             'features' => [
+            //                 EntityEnum::FAL_SORA2_TTV_720_4S->value => [
+            //                     'label'  => __('Sora 2 · Text to Video'),
+            //                     'inputs' => [
+            //                         self::promptInput('Video description*', __('The text prompt describing the video you want to generate.'), 4, true),
+            //                         self::selectInput('fal_sora_ttv_duration', __('Duration'), [
+            //                             ['value' => '4', 'label' => '4 seconds'],
+            //                             ['value' => '8', 'label' => '8 seconds'],
+            //                             ['value' => '12', 'label' => '12 seconds'],
+            //                         ], '4', __('Duration of the generated video in seconds.')),
+            //                         self::selectInput('fal_sora_ttv_resolution', __('Resolution'), [
+            //                             ['value' => '720p', 'label' => '720p'],
+            //                         ], '720p', __('The resolution of the generated video.')),
+            //                         self::selectInput('fal_sora_ttv_aspect_ratio', __('Aspect Ratio'), [
+            //                             ['value' => '16:9', 'label' => '16:9'],
+            //                             ['value' => '9:16', 'label' => '9:16'],
+            //                         ], '16:9', __('The aspect ratio of the generated video.')),
+            //                     ],
+            //                 ],
+            //             ],
+            //         ],
+            //         // Pro Text to Video
+            //         'fal-sora-pro-ttv' => [
+            //             'isActive' => true,
+            //             'features' => [
+            //                 EntityEnum::FAL_SORA2_PRO_TTV_720_4S->value => [
+            //                     'label'  => __('Sora 2 Pro · Text to Video'),
+            //                     'inputs' => [
+            //                         self::promptInput('Video description*', __('The text prompt describing the video you want to generate.'), 4, true),
+            //                         self::selectInput('fal_sora_pro_ttv_duration', __('Duration'), [
+            //                             ['value' => '4', 'label' => '4 seconds'],
+            //                             ['value' => '8', 'label' => '8 seconds'],
+            //                             ['value' => '12', 'label' => '12 seconds'],
+            //                         ], '4', __('Duration of the generated video in seconds.')),
+            //                         self::selectInput('fal_sora_pro_ttv_resolution', __('Resolution'), [
+            //                             ['value' => '720p', 'label' => '720p'],
+            //                             ['value' => '1080p', 'label' => '1080p'],
+            //                         ], '720p', __('The resolution of the generated video.')),
+            //                         self::selectInput('fal_sora_pro_ttv_aspect_ratio', __('Aspect Ratio'), [
+            //                             ['value' => '16:9', 'label' => '16:9'],
+            //                             ['value' => '9:16', 'label' => '9:16'],
+            //                         ], '16:9', __('The aspect ratio of the generated video.')),
+            //                     ],
+            //                 ],
+            //             ],
+            //         ],
+            //         // Pro Image to Video
+            //         'fal-sora-pro' => [
+            //             'isActive' => true,
+            //             'features' => [
+            //                 EntityEnum::FAL_SORA2_PRO_I2V_720_4S->value => [
+            //                     'label'  => __('Sora 2 Pro · Image to Video'),
+            //                     'inputs' => [
+            //                         self::promptInput('Video description*', __('The text prompt describing the video you want to generate.'), 4, true),
+            //                         self::imageUpload(null, 'image_url', __('Reference Image*'), true, __('The URL of the image to use as the first frame.')),
+            //                         self::selectInput('fal_sora_pro_duration', __('Duration'), [
+            //                             ['value' => '4', 'label' => '4 seconds'],
+            //                             ['value' => '8', 'label' => '8 seconds'],
+            //                             ['value' => '12', 'label' => '12 seconds'],
+            //                         ], '4', __('Duration of the generated video in seconds.')),
+            //                         self::selectInput('fal_sora_pro_resolution', __('Resolution'), [
+            //                             ['value' => '720p', 'label' => '720p'],
+            //                             ['value' => '1080p', 'label' => '1080p'],
+            //                         ], '720p', __('The resolution of the generated video.')),
+            //                         self::selectInput('fal_sora_pro_aspect_ratio', __('Aspect Ratio'), [
+            //                             ['value' => '16:9', 'label' => '16:9'],
+            //                             ['value' => '9:16', 'label' => '9:16'],
+            //                         ], '16:9', __('The aspect ratio of the generated video.')),
+            //                     ],
+            //                 ],
+            //             ],
+            //         ],
+            //     ],
+            // ],
             'veo' => [
                 'label'     => __('Generate video with Google VEO 3.1'),
                 'isActive'  => true,
@@ -900,7 +900,6 @@ class ModelConfigurationService
                                         ['value' => '16:9', 'label' => '16:9 (Landscape)'],
                                         ['value' => '9:16', 'label' => '9:16 (Portrait)'],
                                     ], '16:9', __('Select video aspect ratio.')),
-                                    self::seedInput(),
                                 ],
                             ],
                             EntityEnum::VEO_3_1_IMAGE_TO_VIDEO_FAST->value => [
@@ -913,7 +912,6 @@ class ModelConfigurationService
                                         ['value' => '16:9', 'label' => '16:9 (Landscape)'],
                                         ['value' => '9:16', 'label' => '9:16 (Portrait)'],
                                     ], '16:9', __('Select video aspect ratio.')),
-                                    self::seedInput(),
                                 ],
                             ],
                             EntityEnum::VEO_3_1_REFERENCE_TO_VIDEO_FAST->value => [
@@ -927,7 +925,6 @@ class ModelConfigurationService
                                         ['value' => '16:9', 'label' => '16:9 (Landscape)'],
                                         ['value' => '9:16', 'label' => '9:16 (Portrait)'],
                                     ], '16:9', __('Select video aspect ratio.')),
-                                    self::seedInput(),
                                 ],
                             ],
                         ],
@@ -943,7 +940,6 @@ class ModelConfigurationService
                                         ['value' => '16:9', 'label' => '16:9 (Landscape)'],
                                         ['value' => '9:16', 'label' => '9:16 (Portrait)'],
                                     ], '16:9', __('Select video aspect ratio.')),
-                                    self::seedInput(),
                                 ],
                             ],
                             EntityEnum::VEO_3_1_IMAGE_TO_VIDEO_QUALITY->value => [
@@ -956,7 +952,6 @@ class ModelConfigurationService
                                         ['value' => '16:9', 'label' => '16:9 (Landscape)'],
                                         ['value' => '9:16', 'label' => '9:16 (Portrait)'],
                                     ], '16:9', __('Select video aspect ratio.')),
-                                    self::seedInput(),
                                 ],
                             ],
                         ],
@@ -1032,7 +1027,7 @@ class ModelConfigurationService
                                         ['value' => '0', 'label' => __('Disabled')],
                                         ['value' => '1', 'label' => __('Enabled — adds extra video credits (see note below)')],
                                     ], '0', __('If enabled, we add an extra cost of :credits video credits.', ['credits' => AiVideoProController::lumaLabsAudioExtraVideoCredits()]), false),
-                                    array_merge(self::textareaInput('luma_labs_audio_prompt', __('Audio description'), __('Describe the sound or music. Leave empty to reuse the video prompt.'), 2, false), ['show_if' => 'luma_labs_audio']),
+                                    array_merge(self::textareaInput('luma_labs_audio_prompt', __('Audio description'), __('Describe the sound, music, or dialogue. Include the language explicitly (e.g. “Urdu narration: …”). Required when AI audio is enabled.'), 2, false), ['show_if' => 'luma_labs_audio']),
                                     array_merge(self::textareaInput('luma_labs_audio_negative_prompt', __('Audio negative prompt (optional)'), __('What to avoid in the generated audio.'), 2, false), ['show_if' => 'luma_labs_audio']),
                                 ],
                             ],
@@ -1070,7 +1065,7 @@ class ModelConfigurationService
                                         ['value' => '0', 'label' => __('Disabled')],
                                         ['value' => '1', 'label' => __('Enabled — adds extra video credits (see note below)')],
                                     ], '0', __('If enabled, we add an extra cost of :credits video credits.', ['credits' => AiVideoProController::lumaLabsAudioExtraVideoCredits()]), false),
-                                    array_merge(self::textareaInput('luma_labs_audio_prompt', __('Audio description'), __('Describe the sound or music. Leave empty to reuse the video prompt.'), 2, false), ['show_if' => 'luma_labs_audio']),
+                                    array_merge(self::textareaInput('luma_labs_audio_prompt', __('Audio description'), __('Describe the sound, music, or dialogue. Include the language explicitly (e.g. “Urdu narration: …”). Required when AI audio is enabled.'), 2, false), ['show_if' => 'luma_labs_audio']),
                                     array_merge(self::textareaInput('luma_labs_audio_negative_prompt', __('Audio negative prompt (optional)'), __('What to avoid in the generated audio.'), 2, false), ['show_if' => 'luma_labs_audio']),
                                 ],
                             ],
@@ -1441,59 +1436,59 @@ class ModelConfigurationService
                     ],
                 ],
             ],
-            'mj-api' => [
-                'label'     => __('Generate video with Midjourney'),
-                'isActive'  => true,
-                'subModels' => [
-                    'mj-api' => [
-                        'isActive' => true,
-                        'features' => [
-                            EntityEnum::MJ_API_IMAGE_TO_VIDEO->value => [
-                                'label'  => EntityEnum::MJ_API_IMAGE_TO_VIDEO->label(),
-                                'inputs' => [
-                                    self::promptInput('Video prompt*', __('Text prompt for video generation.'), 4, true),
-                                    self::imageUpload(null, 'image_url', __('Reference Image*'), true, __('Image to video uses this as the starting frame.')),
-                                    self::selectInput('enable_translation', __('Enable translation'), [
-                                        ['value' => '0', 'label' => __('No')],
-                                        ['value' => '1', 'label' => __('Yes')],
-                                    ], '0', __('Enable translation for the prompt.'), false),
-                                    [
-                                        'type'        => 'text',
-                                        'name'        => 'mj_api_watermark',
-                                        'label'       => __('Watermark'),
-                                        'placeholder' => __('my watermark'),
-                                        'required'    => false,
-                                        'tooltip'     => __('Watermark identifier (optional).'),
-                                    ],
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
-            'infinitalk' => [
-                'label'     => __('Generate video with Infinitalk'),
-                'isActive'  => true,
-                'subModels' => [
-                    'infinitalk' => [
-                        'isActive' => true,
-                        'features' => [
-                            EntityEnum::INFINITALK_FROM_AUDIO->value => [
-                                'label'  => EntityEnum::INFINITALK_FROM_AUDIO->label(),
-                                'inputs' => [
-                                    self::promptInput('Video Description*', __('The text prompt to guide video generation.'), 4, true),
-                                    self::imageUpload(null, 'image_url', __('Upload Image*'), true, __('If the image does not match the chosen aspect ratio, it is resized and center cropped.')),
-                                    self::audioUpload('audio_url', __('Upload Audio*'), true, __('Audio duration must not exceed 15 seconds..')),
-                                    self::selectInput('infinitalk_resolution', __('Resolution'), [
-                                        ['value' => '480p', 'label' => '480p'],
-                                        ['value' => '720p', 'label' => '720p'],
-                                    ], '720p', __('Resolution of the video to generate. Must be either 480p or 720p..')),
-                                ],
-                            ],
-                        ],
-                    ],
-                ],
-            ],
+            // 'mj-api' => [
+            //     'label'     => __('Generate video with Midjourney'),
+            //     'isActive'  => true,
+            //     'subModels' => [
+            //         'mj-api' => [
+            //             'isActive' => true,
+            //             'features' => [
+            //                 EntityEnum::MJ_API_IMAGE_TO_VIDEO->value => [
+            //                     'label'  => EntityEnum::MJ_API_IMAGE_TO_VIDEO->label(),
+            //                     'inputs' => [
+            //                         self::promptInput('Video prompt*', __('Text prompt for video generation.'), 4, true),
+            //                         self::imageUpload(null, 'image_url', __('Reference Image*'), true, __('Image to video uses this as the starting frame.')),
+            //                         self::selectInput('enable_translation', __('Enable translation'), [
+            //                             ['value' => '0', 'label' => __('No')],
+            //                             ['value' => '1', 'label' => __('Yes')],
+            //                         ], '0', __('Enable translation for the prompt.'), false),
+            //                         [
+            //                             'type'        => 'text',
+            //                             'name'        => 'mj_api_watermark',
+            //                             'label'       => __('Watermark'),
+            //                             'placeholder' => __('my watermark'),
+            //                             'required'    => false,
+            //                             'tooltip'     => __('Watermark identifier (optional).'),
+            //                         ],
+            //                     ],
+            //                 ],
+            //             ],
+            //         ],
+            //     ],
+            // ],
+            // 'infinitalk' => [
+            //     'label'     => __('Generate video with Infinitalk'),
+            //     'isActive'  => true,
+            //     'subModels' => [
+            //         'infinitalk' => [
+            //             'isActive' => true,
+            //             'features' => [
+            //                 EntityEnum::INFINITALK_FROM_AUDIO->value => [
+            //                     'label'  => EntityEnum::INFINITALK_FROM_AUDIO->label(),
+            //                     'inputs' => [
+            //                         self::promptInput('Video Description*', __('The text prompt to guide video generation.'), 4, true),
+            //                         self::imageUpload(null, 'image_url', __('Upload Image*'), true, __('If the image does not match the chosen aspect ratio, it is resized and center cropped.')),
+            //                         self::audioUpload('audio_url', __('Upload Audio*'), true, __('Audio duration must not exceed 15 seconds..')),
+            //                         self::selectInput('infinitalk_resolution', __('Resolution'), [
+            //                             ['value' => '480p', 'label' => '480p'],
+            //                             ['value' => '720p', 'label' => '720p'],
+            //                         ], '720p', __('Resolution of the video to generate. Must be either 480p or 720p..')),
+            //                     ],
+            //                 ],
+            //             ],
+            //         ],
+            //     ],
+            // ],
             // 'kling' => [
             //     'label'     => __('Generate video with Kling'),
             //     'isActive'  => true,

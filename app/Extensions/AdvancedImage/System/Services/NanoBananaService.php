@@ -35,6 +35,7 @@ class NanoBananaService
         }
 
         return match ($this->tool) {
+            'edit_with_ai'                 => $this->edit_with_ai($entry),
             'reimagine'                    => $this->reimagine($entry),
             'remove_background'            => $this->remove_background($entry),
             'inpainting'                   => $this->inpainting($entry),
@@ -70,6 +71,31 @@ class NanoBananaService
                 prompt: 'Turn this sketch into a photorealistic image. Prompt: ' . $this->request->get('description'),
                 entity: $entity,
                 images: $images
+            );
+
+            return $this->responseArray($response);
+
+        } catch (Exception $exception) {
+            return [
+                'status'  => 'error',
+                'message' => $exception->getMessage() ?? 'Unable to process action.',
+            ];
+        }
+    }
+
+    public function edit_with_ai(EntityEnum $entity): array
+    {
+        $this->request->validate([
+            'description' => 'required',
+        ]);
+
+        try {
+            $response = self::generateImage(
+                prompt: $this->request->get('description'),
+                entity: $entity,
+                images: self::createImageUrls([
+                    $this->request->file('uploaded_image'),
+                ])
             );
 
             return $this->responseArray($response);
@@ -222,7 +248,7 @@ class NanoBananaService
         try {
             $response = self::generateImage(
                 prompt: 'Apply the general visual style of: [image 1] to [image 2].' . $this->request->get('description'),
-                entity: EntityEnum::FLUX_PRO_KONTEXT_MAX_MULTI,
+                entity: $entity,
                 images: self::createImageUrls([
                     $this->request->file('uploaded_image'),
                     $this->request->file('reference_image'),

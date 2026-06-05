@@ -68,21 +68,17 @@ class YoutubeService extends BasePublisherService
 
     private function buildMetadata(PlatformEnum $platform, array $config): array
     {
-        $isShorts = $platform === PlatformEnum::youtube_shorts;
-
         $content = trim(strip_tags((string) $this->post->content));
 
-        $titleLimit = $isShorts ? 80 : 100;
+        $titleLimit = 100;
 
-        // Build title with proper fallback
         if (empty($content)) {
-            $title = $isShorts ? 'New Short' : 'New video';
+            $title = 'New video';
         } else {
             $title = Str::of($content)->limit($titleLimit)->toString();
 
-            // If limit resulted in empty string, use fallback
             if (empty(trim($title))) {
-                $title = $isShorts ? 'New Short' : 'New video';
+                $title = 'New video';
             }
         }
 
@@ -94,32 +90,12 @@ class YoutubeService extends BasePublisherService
             ->values()
             ->all();
 
-        // For YouTube Shorts, ensure #Shorts is in title, description, and tags
-        if ($isShorts) {
-            if (! in_array('Shorts', $hashtags, true)) {
-                array_unshift($hashtags, 'Shorts');
-            }
-
-            // Add #Shorts to title if not present
-            if (! str_contains($title, '#Shorts')) {
-                $shortsTag = ' #Shorts';
-                $title = Str::of($title)->limit($titleLimit - strlen($shortsTag), '')->toString() . $shortsTag;
-            }
-
-            // Add #Shorts to description if not present
-            if (! str_contains($description, '#Shorts')) {
-                $description = trim($description . "\n\n#Shorts");
-            }
-        }
-
-        // Don't use array_filter on snippet as it might remove the title if it evaluates to false
         $snippet = [
             'title'       => $title,
             'description' => $description,
             'categoryId'  => data_get($config, 'options.category_id', '22'),
         ];
 
-        // Add tags only if not empty
         if (! empty($hashtags)) {
             $snippet['tags'] = $hashtags;
         }

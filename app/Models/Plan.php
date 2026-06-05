@@ -73,6 +73,7 @@ class Plan extends Model
         'affiliate_status',
         'video_credits',
         'image_credits',
+        'skills_limit',
         'voice_call_seconds_limit',
         'deep_research_request_limit',
     ];
@@ -103,6 +104,7 @@ class Plan extends Model
     protected $casts = [
         'video_credits'            => 'integer',
         'image_credits'            => 'integer',
+        'skills_limit'             => 'integer',
         'open_ai_items'             => 'json',
         'plan_ai_tools'             => 'json',
         'plan_features'             => 'json',
@@ -119,6 +121,7 @@ class Plan extends Model
         'chatbot_human_agent'       => 'boolean',
         'social_media_agent_limits' => 'array',
         'blogpilot_limits'          => 'array',
+        'chatbot_channels'          => 'array',
     ];
 
     protected static function boot(): void
@@ -369,7 +372,7 @@ class Plan extends Model
             'max_tokens'                    => null,
             'can_create_ai_images'          => true,
             'plan_type'                     => AccessType::REGULAR->value,
-            'features'                      => [],
+            'features'                      => '',
             'is_team_plan'                  => false,
             'price_tax_included'            => true,
             'user_api'                      => false,
@@ -390,6 +393,7 @@ class Plan extends Model
             ],
             'video_credits'                 => 0,
             'image_credits'                 => 0,
+            'skills_limit'                  => 0,
             'default_ai_model'                  => Helper::defaultWordModel()->slug(),
             'ai_models'                         => EngineEnum::getNestedPlanLimits(),
             'hidden_url'                        => null,

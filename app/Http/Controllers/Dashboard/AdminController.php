@@ -36,7 +36,8 @@ use App\Models\OpenaiGeneratorChatCategory;
 use App\Models\OpenaiGeneratorFilter;
 use App\Models\ParentCreditLog;
 use App\Models\Plan;
-use App\Models\UserOpenai;
+use App\Extensions\AIImagePro\System\Models\AiImageProModel;
+use App\Extensions\AiChatProImageChat\System\Models\AiChatProImageModel;
 use App\Extensions\AiVideoPro\System\Models\UserFall;
 use App\Models\Section\AdvancedFeaturesSection;
 use App\Models\Section\BannerBottomText;
@@ -48,6 +49,7 @@ use App\Models\SocialMediaAccounts;
 use App\Models\Testimonials;
 use App\Models\User;
 use App\Models\UserActivity;
+use App\Models\UserOpenaiChatMessage;
 use App\Models\UserAffiliate;
 use App\Models\UserOpenaiChat;
 use App\Services\Assistant\AssistantService;
@@ -59,6 +61,7 @@ use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -196,8 +199,7 @@ class AdminController extends Controller
         $perPage = min(max((int) $request->input('per_page', 25), 10), 100);
         $userId = $request->integer('user_id');
         $type = trim((string) $request->input('type', ''));
-        $videoCreditUsed = null;
-        $imageCreditUsed = null;
+        $selectedUserCredits = null;
 
         $query = ParentCreditLog::query()
             ->select([
@@ -225,15 +227,335 @@ class AdminController extends Controller
             ->orderBy('users.email')
             ->get();
 
-        if ($type === 'video' && $userId > 0) {
-            $videoCreditUsed = UserFall::getTotalCreditUsedByUserId($userId);
+        if ($userId > 0) {
+            $selectedUserCredits = User::query()
+                ->select(['id', 'video_credits', 'image_credits'])
+                ->find($userId);
         }
 
-        if ($type === 'image' && $userId > 0) {
-            $imageCreditUsed = UserOpenai::getTotalRestoredImageCreditsByUserId($userId);
+        return view('panel.admin.users.add_on_credit_logs', compact(
+            'logs',
+            'usersForFilter',
+            'selectedUserCredits',
+        ));
+    }
+
+    public function videoCreditUsageReport(Request $request): View
+    {
+        $userInput = trim((string) $request->input('user_id', ''));
+        $isAllUsers = $userInput === 'all';
+        $userId = $isAllUsers ? 0 : (int) $userInput;
+        $videoUsageFrom = trim((string) $request->input('video_usage_from', ''));
+        $videoUsageTo = trim((string) $request->input('video_usage_to', ''));
+        $logType = trim((string) $request->input('log_type', 'video'));
+        $logTypeConfig = [
+            'video' => [
+                'label' => __('Video'),
+                'model' => UserFall::class,
+                'table' => 'user_fall',
+                'restored_at' => 'video_credits_restored_at',
+                'model_column' => 'model',
+                'status_column' => 'status',
+                'credit_column' => 'model_credit_cost',
+                'credit_cast_to_int' => false,
+            ],
+            'image' => [
+                'label' => __('AI Image Pro'),
+                'model' => AiImageProModel::class,
+                'table' => 'ai_image_pro',
+                'restored_at' => 'image_credits_restored_at',
+                'model_column' => 'model',
+                'status_column' => 'status',
+                'credit_column' => 'model_credit_cost',
+                'credit_cast_to_int' => false,
+            ],
+            'chat_image' => [
+                'label' => __('AI Chat Pro Image'),
+                'model' => AiChatProImageModel::class,
+                'table' => 'ai_chat_pro_image',
+                'restored_at' => 'image_credits_restored_at',
+                'model_column' => 'model',
+                'status_column' => 'status',
+                'credit_column' => 'model_credit_cost',
+                'credit_cast_to_int' => false,
+            ],
+            'chat' => [
+                'label' => __('Chat'),
+                'model' => UserOpenaiChatMessage::class,
+                'table' => 'user_openai_chat_messages',
+                'restored_at' => null,
+                'model_column' => 'model_slug',
+                'status_column' => null,
+                'credit_column' => 'credits',
+                'credit_cast_to_int' => true,
+            ],
+        ];
+        if (! isset($logTypeConfig[$logType])) {
+            $logType = 'video';
+        }
+        $creditFlow = trim((string) $request->input('credit_flow', 'deducted'));
+        $allowedCreditFlows = ['deducted', 'refunded'];
+        if (! in_array($creditFlow, $allowedCreditFlows, true)) {
+            $creditFlow = 'deducted';
+        }
+        if ($logType === 'chat') {
+            $creditFlow = 'deducted';
         }
 
-        return view('panel.admin.users.add_on_credit_logs', compact('logs', 'usersForFilter', 'videoCreditUsed', 'imageCreditUsed'));
+        $videoUsageFromAt = null;
+        $videoUsageToAt = null;
+
+        if ($videoUsageFrom !== '') {
+            try {
+                $videoUsageFromAt = Carbon::createFromFormat('Y-m-d', $videoUsageFrom)->startOfDay();
+            } catch (\Throwable) {
+                $videoUsageFrom = '';
+            }
+        }
+
+        if ($videoUsageTo !== '') {
+            try {
+                $videoUsageToAt = Carbon::createFromFormat('Y-m-d', $videoUsageTo)->endOfDay();
+            } catch (\Throwable) {
+                $videoUsageTo = '';
+            }
+        }
+
+        if ($videoUsageFromAt && $videoUsageToAt && $videoUsageFromAt->gt($videoUsageToAt)) {
+            [$videoUsageFromAt, $videoUsageToAt] = [$videoUsageToAt->copy()->startOfDay(), $videoUsageFromAt->copy()->endOfDay()];
+            [$videoUsageFrom, $videoUsageTo] = [$videoUsageTo, $videoUsageFrom];
+        }
+
+        if ($isAllUsers && $videoUsageFromAt && $videoUsageToAt) {
+            $todayEnd = Carbon::now()->endOfDay();
+            $minAllowedStart = Carbon::now()->subDays(44)->startOfDay();
+
+            if ($videoUsageFromAt->lt($minAllowedStart)) {
+                $videoUsageFromAt = $minAllowedStart->copy();
+                $videoUsageFrom = $videoUsageFromAt->format('Y-m-d');
+            }
+            if ($videoUsageToAt->gt($todayEnd)) {
+                $videoUsageToAt = $todayEnd->copy();
+                $videoUsageTo = $videoUsageToAt->format('Y-m-d');
+            }
+
+            $maxToDate = $videoUsageFromAt->copy()->addDays(44)->endOfDay();
+            if ($videoUsageToAt->gt($maxToDate)) {
+                $videoUsageToAt = $maxToDate;
+                $videoUsageTo = $videoUsageToAt->format('Y-m-d');
+            }
+        }
+
+        $filtersComplete = ($isAllUsers || $userId > 0)
+            && $videoUsageFromAt !== null
+            && $videoUsageToAt !== null;
+
+        $usersForFilter = User::query()
+            ->select(['users.id', 'users.email', 'users.name', 'users.surname'])
+            ->orderBy('users.email')
+            ->get();
+
+        $videoCreditsUsedInRange = null;
+        $videoChartDaily = ['labels' => [], 'series' => []];
+        $videoChartByModel = ['labels' => [], 'series' => []];
+        $videoUsageLogs = (new LengthAwarePaginator([], 0, 20, 1))
+            ->withPath($request->url())
+            ->appends($request->query());
+
+        if ($filtersComplete) {
+            $sourceModel = $logTypeConfig[$logType]['model'];
+            $sourceTable = $logTypeConfig[$logType]['table'];
+            $sourceRestoredAt = $logTypeConfig[$logType]['restored_at'];
+            $sourceModelColumn = $logTypeConfig[$logType]['model_column'];
+            $sourceStatusColumn = $logTypeConfig[$logType]['status_column'];
+            $sourceCreditColumn = $logTypeConfig[$logType]['credit_column'];
+            $sourceCreditCastToInt = (bool) ($logTypeConfig[$logType]['credit_cast_to_int'] ?? false);
+            $qualifiedCreditColumn = "{$sourceTable}.{$sourceCreditColumn}";
+            $creditExpr = $sourceCreditCastToInt
+                ? (DB::connection()->getDriverName() === 'sqlite'
+                    ? "CAST({$qualifiedCreditColumn} AS INTEGER)"
+                    : "CAST({$qualifiedCreditColumn} AS UNSIGNED)")
+                : $qualifiedCreditColumn;
+            $displayModelSql = ($sourceModelColumn ?? null)
+                ? "{$sourceTable}.{$sourceModelColumn}"
+                : 'NULL';
+            if ($logType === 'chat') {
+                $displayModelSql = "COALESCE(
+                    NULLIF(NULLIF(NULLIF(LOWER(TRIM({$sourceTable}.model_slug)), ''), 'ai-chat-bot'), 'ai chat bot'),
+                    NULLIF(NULLIF(NULLIF(LOWER(TRIM(occ.slug)), ''), 'ai-chat-bot'), 'ai chat bot'),
+                    NULLIF(NULLIF(NULLIF(LOWER(TRIM(occ.name)), ''), 'ai-chat-bot'), 'ai chat bot')
+                )";
+            }
+            $dateDayExpr = DB::connection()->getDriverName() === 'sqlite'
+                ? 'date(created_at)'
+                : 'DATE(created_at)';
+            $dateDayRestoredExpr = $sourceRestoredAt
+                ? (DB::connection()->getDriverName() === 'sqlite'
+                    ? "date({$sourceRestoredAt})"
+                    : "DATE({$sourceRestoredAt})")
+                : null;
+
+            $deductedTotal = (int) ($sourceModel::query()
+                ->when(! $isAllUsers, fn ($q) => $q->where('user_id', $userId))
+                ->whereRaw("{$creditExpr} > 0")
+                ->where('created_at', '>=', $videoUsageFromAt)
+                ->where('created_at', '<=', $videoUsageToAt)
+                ->selectRaw("SUM({$creditExpr}) as total_credits")
+                ->value('total_credits') ?? 0);
+
+            $refundedTotal = 0;
+            if ($sourceRestoredAt) {
+                $refundedTotal = (int) ($sourceModel::query()
+                    ->when(! $isAllUsers, fn ($q) => $q->where('user_id', $userId))
+                    ->whereRaw("{$creditExpr} > 0")
+                    ->whereNotNull($sourceRestoredAt)
+                    ->where($sourceRestoredAt, '>=', $videoUsageFromAt)
+                    ->where($sourceRestoredAt, '<=', $videoUsageToAt)
+                    ->selectRaw("SUM({$creditExpr}) as total_credits")
+                    ->value('total_credits') ?? 0);
+            }
+
+            $videoCreditsUsedInRange = $creditFlow === 'refunded'
+                ? $refundedTotal
+                : $deductedTotal;
+
+            $dailyDeductedSums = $sourceModel::query()
+                ->when(! $isAllUsers, fn ($q) => $q->where('user_id', $userId))
+                ->whereRaw("{$creditExpr} > 0")
+                ->where('created_at', '>=', $videoUsageFromAt)
+                ->where('created_at', '<=', $videoUsageToAt)
+                ->selectRaw("{$dateDayExpr} as d")
+                ->selectRaw("SUM({$creditExpr}) as credits")
+                ->groupBy(DB::raw($dateDayExpr))
+                ->pluck('credits', 'd');
+
+            $dailyRefundedSums = collect();
+            if ($sourceRestoredAt && $dateDayRestoredExpr) {
+                $dailyRefundedSums = $sourceModel::query()
+                    ->when(! $isAllUsers, fn ($q) => $q->where('user_id', $userId))
+                    ->whereRaw("{$creditExpr} > 0")
+                    ->whereNotNull($sourceRestoredAt)
+                    ->where($sourceRestoredAt, '>=', $videoUsageFromAt)
+                    ->where($sourceRestoredAt, '<=', $videoUsageToAt)
+                    ->selectRaw("{$dateDayRestoredExpr} as d")
+                    ->selectRaw("SUM({$creditExpr}) as credits")
+                    ->groupBy(DB::raw($dateDayRestoredExpr))
+                    ->pluck('credits', 'd');
+            }
+
+            $dayLabels = [];
+            $daySeries = [];
+            $cursor = $videoUsageFromAt->copy()->startOfDay();
+            $endDay = $videoUsageToAt->copy()->startOfDay();
+            while ($cursor->lte($endDay)) {
+                $key = $cursor->format('Y-m-d');
+                $dayLabels[] = $cursor->format('M j');
+                $dailyDeducted = (int) ($dailyDeductedSums[$key] ?? 0);
+                $dailyRefunded = (int) ($dailyRefundedSums[$key] ?? 0);
+                $daySeries[] = $creditFlow === 'refunded'
+                    ? $dailyRefunded
+                    : $dailyDeducted;
+                $cursor->addDay();
+            }
+            $videoChartDaily = ['labels' => $dayLabels, 'series' => $daySeries];
+
+            $modelTotals = $sourceModel::query()
+                ->when(
+                    $logType === 'chat',
+                    fn ($q) => $q->leftJoin('user_openai_chat as chat_ctx', 'chat_ctx.id', '=', "{$sourceTable}.user_openai_chat_id")
+                        ->leftJoin('openai_chat_category as occ', 'occ.id', '=', 'chat_ctx.openai_chat_category_id')
+                )
+                ->when(! $isAllUsers, fn ($q) => $q->where("{$sourceTable}.user_id", $userId))
+                ->whereRaw("{$creditExpr} > 0")
+                ->when(
+                    $creditFlow === 'refunded' && $sourceRestoredAt,
+                    fn ($q) => $q->whereNotNull("{$sourceTable}.{$sourceRestoredAt}")
+                        ->where("{$sourceTable}.{$sourceRestoredAt}", '>=', $videoUsageFromAt)
+                        ->where("{$sourceTable}.{$sourceRestoredAt}", '<=', $videoUsageToAt),
+                    fn ($q) => $q->where("{$sourceTable}.created_at", '>=', $videoUsageFromAt)
+                        ->where("{$sourceTable}.created_at", '<=', $videoUsageToAt)
+                )
+                ->selectRaw("{$displayModelSql} as model_display")
+                ->selectRaw("{$creditExpr} as model_credit_cost")
+                ->get()
+                ->groupBy(fn ($row) => trim((string) $row->model_display) === '' ? __('Unknown') : $row->model_display)
+                ->map(fn ($rows) => (int) $rows->sum('model_credit_cost'))
+                ->sortDesc();
+
+            $topN = 8;
+            $modelLabels = [];
+            $modelSeries = [];
+            $idx = 0;
+            $otherTotal = 0;
+            foreach ($modelTotals as $name => $total) {
+                if ($idx < $topN) {
+                    $modelLabels[] = Str::limit((string) $name, 36);
+                    $modelSeries[] = $total;
+                    $idx++;
+                } else {
+                    $otherTotal += $total;
+                }
+            }
+            if ($otherTotal > 0) {
+                $modelLabels[] = __('Other models');
+                $modelSeries[] = $otherTotal;
+            }
+            $videoChartByModel = ['labels' => $modelLabels, 'series' => $modelSeries];
+
+            $videoUsageLogs = $sourceModel::query()
+                ->when(
+                    $logType === 'chat',
+                    fn ($q) => $q->leftJoin('user_openai_chat as chat_row', 'chat_row.id', '=', "{$sourceTable}.user_openai_chat_id")
+                        ->leftJoin('openai_chat_category as occ', 'occ.id', '=', 'chat_row.openai_chat_category_id')
+                )
+                ->select([
+                    "{$sourceTable}.id",
+                    "{$sourceTable}.user_id",
+                    DB::raw("{$displayModelSql} as model_display"),
+                    DB::raw(($sourceStatusColumn ? "{$sourceTable}.{$sourceStatusColumn}" : 'NULL') . ' as status'),
+                    DB::raw("{$creditExpr} as model_credit_cost"),
+                    DB::raw(($sourceRestoredAt ? "{$sourceTable}.{$sourceRestoredAt}" : 'NULL') . ' as video_credits_restored_at'),
+                    "{$sourceTable}.created_at",
+                    'users.email as user_email',
+                    'users.name as user_name',
+                    'users.surname as user_surname',
+                    DB::raw("'" . $logType . "' as usage_type"),
+                ])
+                ->leftJoin('users', 'users.id', '=', "{$sourceTable}.user_id")
+                ->when(! $isAllUsers, fn ($q) => $q->where("{$sourceTable}.user_id", $userId))
+                ->whereRaw("{$creditExpr} > 0")
+                ->when(
+                    $creditFlow === 'refunded',
+                    fn ($q) => $sourceRestoredAt
+                        ? $q->whereNotNull("{$sourceTable}.{$sourceRestoredAt}")
+                            ->where("{$sourceTable}.{$sourceRestoredAt}", '>=', $videoUsageFromAt)
+                            ->where("{$sourceTable}.{$sourceRestoredAt}", '<=', $videoUsageToAt)
+                            ->orderByDesc("{$sourceTable}.created_at")
+                            ->orderByDesc("{$sourceTable}.id")
+                        : $q->whereRaw('1 = 0'),
+                    fn ($q) => $q->where("{$sourceTable}.created_at", '>=', $videoUsageFromAt)
+                        ->where("{$sourceTable}.created_at", '<=', $videoUsageToAt)
+                        ->orderByDesc("{$sourceTable}.created_at")
+                        ->orderByDesc("{$sourceTable}.id")
+                )
+                ->paginate(20)
+                ->appends($request->query());
+        }
+
+        return view('panel.admin.users.video_credit_usage', compact(
+            'usersForFilter',
+            'isAllUsers',
+            'videoCreditsUsedInRange',
+            'videoChartDaily',
+            'videoChartByModel',
+            'videoUsageLogs',
+            'videoUsageFrom',
+            'videoUsageTo',
+            'filtersComplete',
+            'creditFlow',
+            'logType',
+            'logTypeConfig',
+        ));
     }
 
     public function userExport($type)
@@ -498,8 +820,12 @@ class AdminController extends Controller
             'country'                  => 'nullable',
             'type'                     => ['required', new Enum(Roles::class)],
             'status'                   => 'nullable|in:0,1',
+            'skills_limit'             => 'nullable|integer|min:0',
             'video_credits'            => 'nullable|integer|min:0',
             'image_credits'            => 'nullable|integer|min:0',
+            'plan_ai_tools'            => 'nullable|json',
+            'plan_features'            => 'nullable|json',
+            'open_ai_items'            => 'nullable|json',
             'entities.*.*.isUnlimited' => [
                 'sometimes',
                 function ($attribute, $value, $fail) {
@@ -513,7 +839,7 @@ class AdminController extends Controller
         ]);
         $entities = $request->input('entities');
         $user = User::query()->find($request->user_id);
-        $user->update([
+        $userData = [
             'name'          => $request->name,
             'surname'       => $request->surname,
             'phone'         => $request->phone,
@@ -521,9 +847,24 @@ class AdminController extends Controller
             'country'       => $request->country,
             'type'          => $request->type,
             'status'        => $request->status,
+            'skills_limit'  => (int) ($request->skills_limit ?? $user->skills_limit ?? 0),
             'video_credits' => (int) ($request->video_credits ?? $user->video_credits ?? 0),
             'image_credits' => (int) ($request->image_credits ?? $user->image_credits ?? 0),
-        ]);
+        ];
+
+        if ($request->filled('plan_ai_tools')) {
+            $userData['plan_ai_tools'] = $request->plan_ai_tools;
+        }
+
+        if ($request->filled('plan_features')) {
+            $userData['plan_features'] = $request->plan_features;
+        }
+
+        if ($request->filled('open_ai_items')) {
+            $userData['open_ai_items'] = $request->open_ai_items;
+        }
+
+        $user->update($userData);
 
         $user->updateCredits($entities);
     }

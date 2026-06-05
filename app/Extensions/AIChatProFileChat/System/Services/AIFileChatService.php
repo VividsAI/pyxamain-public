@@ -120,7 +120,10 @@ class AIFileChatService
                     return false;
                 }
             } else {
-                $localPath = public_path($localPath);
+                // local path: convert to public_path if needed
+                if (! filter_var($localPath, FILTER_VALIDATE_URL)) {
+                    $localPath = public_path($localPath);
+                }
             }
 
             if (! file_exists($localPath) || ! is_readable($localPath)) {
@@ -236,6 +239,17 @@ class AIFileChatService
         if (str_contains($ct, 'text/plain')) {
             return 'txt';
         }
+        if (str_contains($ct, 'text/x-c++')) {
+            return 'cpp';
+        }
+        if (str_contains($ct, 'text/x-chdr')) {
+            return 'h';
+        }
+        if ($ct === 'text/x-c' || str_starts_with($ct, 'text/x-c;')) {
+            $fromName = strtolower((string) pathinfo((string) $this->displayFileName, PATHINFO_EXTENSION));
+
+            return in_array($fromName, ['h', 'hpp', 'hxx'], true) ? $fromName : 'c';
+        }
         if (str_contains($ct, 'application/pdf') || str_contains($ct, '/pdf')) {
             return 'pdf';
         }
@@ -290,6 +304,8 @@ class AIFileChatService
             }
 
             $vsArr = ! empty($vs) ? json_decode(json_encode($vs), true) : null;
+            $status = $vs?->status ?? $vsArr['status'] ?? null;
+            $fc = $vsArr['file_counts'] ?? null;
             $lastError = $vsArr['lastError'] ?? $vsArr['last_error'] ?? null;
 
             if (! empty($lastError)) {
@@ -301,7 +317,13 @@ class AIFileChatService
             }
 
             if ((microtime(true) - $start) >= $maxSeconds) {
-                return ['ready' => false, 'vs' => $vsArr, 'error' => 'timeout'];
+                return [
+                    'ready' => false,
+                    'vs' => $vsArr,
+                    'error' => 'timeout',
+                    'status' => $status,
+                    'file_counts' => $fc,
+                ];
             }
 
             usleep((int) ($delay * 1_000_000));

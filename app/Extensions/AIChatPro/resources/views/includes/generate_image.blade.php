@@ -1,11 +1,10 @@
 <button
     class="lqd-chat-generate-image-btn group"
     id="generate_image_button"
-    x-data="imageToggle({ enabled: false })"
-    :class="{ 'active': enabled }"
+    :class="{ 'active': hasToolSelected('generate_image') }"
     type="button"
     title="{{ __('Generate Image') }}"
-    @click.prevent="toggle"
+    @click.prevent="toggleToolSelection('generate_image'); toastr[hasToolSelected('generate_image') ? 'success' : 'info'](hasToolSelected('generate_image') ? 'Image generation enabled' : 'Image generation disabled')"
 >
     <x-tabler-photo-up class="size-4.5 shrink-0 opacity-75" />
     <span class="truncate">{{ __('Generate Image') }}</span>
@@ -16,22 +15,7 @@
 @push('script')
 <script>
 document.addEventListener('alpine:init', () => {
-    Alpine.data('imageToggle', (options = { enabled: false }) => ({
-        enabled: options.enabled,
-
-        toggle() {
-            this.enabled = !this.enabled;
-            // GLOBAL FLAG (accessible anywhere)
-            window.imageModeEnabled = this.enabled;
-            // TOASTERS
-            if (this.enabled) {
-                toastr.success('Image generation enabled');
-            } else {
-                toastr.info('Image generation disabled');
-            }
-        }
-
-    }));
+    window.imageModeEnabled = false;
 });
 </script>
 @endpush

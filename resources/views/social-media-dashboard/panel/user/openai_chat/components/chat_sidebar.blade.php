@@ -53,7 +53,7 @@
                                     id="selectDocInput"
                                     type="file"
                                     style="display: none;"
-                                    accept=".pdf, .csv, .docx, .xlsx, .xls"
+                                    accept=".pdf, .doc, .docx, .csv, .xls, .xlsx"
                                 />
                                 <x-button
                                     class="lqd-upload-doc-trigger relative z-20 flex h-16 w-full grow items-center justify-between !rounded-[calc(var(--input-rounded)*var(--input-rounded-multiplier))] bg-heading-foreground/5 px-[22px] py-3 text-sm font-semibold text-heading-foreground transition-all hover:translate-y-0 hover:bg-gradient-to-r hover:from-gradient-from hover:via-gradient-via hover:to-gradient-to hover:text-primary-foreground"

@@ -138,7 +138,7 @@ class ImageSearchService
             ApiHelper::setOpenAiKey();
 
             $model = setting('openai_realtime_model', EntityEnum::GPT_4_O_SEARCH_PREVIEW->value);
-            $prompt = "Search the web for: {$query} images. "
+            $prompt = "Search the web for: {$query}. "
                 . "Find {$num} different web pages with relevant images. "
                 . 'For each page you find, tell me the page title, the website name, and include the link to the page. '
                 . 'Make sure to cite your sources.';
@@ -151,15 +151,12 @@ class ImageSearchService
             if ($isChatModel) {
                 $response = OpenAI::chat()->create([
                     'model'              => $model,
-                    'web_search_options' => ['search_context_size' => 'low'],
+                    'web_search_options' => ['search_context_size' => 'medium'],
                     'messages'           => [
                         ['role' => 'user', 'content' => $prompt],
                     ],
                 ]);
 
-                // The PHP SDK maps the JSON key "url_citation" to the camelCase property
-                // "urlCitations" on OpenAI\Responses\Chat\CreateResponseChoiceAnnotations.
-                // The url and title live on $annotation->urlCitations, not on $annotation directly.
                 foreach ($response->choices as $choice) {
                     $msg = $choice->message;
                     foreach ($msg->annotations ?? [] as $annotation) {
@@ -177,7 +174,7 @@ class ImageSearchService
                     'tools' => [
                         [
                             'type'                => 'web_search_preview',
-                            'search_context_size' => 'low',
+                            'search_context_size' => 'medium',
                         ],
                     ],
                     'input' => $prompt,
@@ -201,33 +198,34 @@ class ImageSearchService
                 }
             }
 
-            // Use annotations (real cited URLs) and fetch OG images concurrently
-            $uniqueAnnotations = collect($annotations)->unique('url')->take($num + 3);
+            // Fetch OG images from cited page URLs (take extra to compensate for pages without images)
+            $uniqueAnnotations = collect($annotations)->unique('url')->take($num * 3);
             $urlMap = $uniqueAnnotations->values()->all();
 
-            $responses = Http::pool(fn (Pool $pool) => collect($urlMap)->map(fn ($annotation) => $pool->timeout(5)
+            if (empty($urlMap)) {
+                return [];
+            }
+
+            $pageResponses = Http::pool(fn (Pool $pool) => collect($urlMap)->map(fn ($annotation) => $pool->timeout(5)
                 ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; MagicAI/1.0)'])
                 ->get($annotation['url'])
             )->all());
 
-            $results = [];
+            // Extract OG images from fetched pages
+            $candidates = [];
 
-            foreach ($responses as $index => $response) {
-                if (count($results) >= $num) {
-                    break;
-                }
-
+            foreach ($pageResponses as $index => $pageResponse) {
                 try {
-                    if (! $response instanceof \Illuminate\Http\Client\Response || ! $response->successful()) {
+                    if (! $pageResponse instanceof \Illuminate\Http\Client\Response || ! $pageResponse->successful()) {
                         continue;
                     }
 
-                    $ogImage = $this->extractOgImage($response->body(), $urlMap[$index]['url']);
+                    $ogImage = $this->extractOgImage($pageResponse->body(), $urlMap[$index]['url']);
 
                     if ($ogImage) {
                         $domain = parse_url($urlMap[$index]['url'], PHP_URL_HOST) ?: '';
 
-                        $results[] = [
+                        $candidates[] = [
                             'title'        => $urlMap[$index]['title'],
                             'imageUrl'     => $ogImage,
                             'thumbnailUrl' => $ogImage,
@@ -243,29 +241,47 @@ class ImageSearchService
                 }
             }
 
+            if (empty($candidates)) {
+                return [];
+            }
+
+            // Validate image URLs are actually accessible with concurrent HEAD requests
+            $headResponses = Http::pool(fn (Pool $pool) => collect($candidates)->map(fn ($candidate) => $pool->timeout(3)
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; MagicAI/1.0)'])
+                ->head($candidate['imageUrl'])
+            )->all());
+
+            $results = [];
+
+            foreach ($headResponses as $index => $headResponse) {
+                if (count($results) >= $num) {
+                    break;
+                }
+
+                try {
+                    if (! $headResponse instanceof \Illuminate\Http\Client\Response) {
+                        continue;
+                    }
+
+                    if (! $headResponse->successful()) {
+                        continue;
+                    }
+
+                    $contentType = $headResponse->header('Content-Type');
+
+                    if ($contentType && ! str_starts_with($contentType, 'image/')) {
+                        continue;
+                    }
+
+                    $results[] = $candidates[$index];
+                } catch (Throwable) {
+                    continue;
+                }
+            }
+
             return $results;
         } catch (Throwable) {
             return [];
-        }
-    }
-
-    /**
-     * Fetch the Open Graph image from a web page URL.
-     */
-    private function fetchOgImage(string $url): ?string
-    {
-        try {
-            $response = Http::timeout(5)
-                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; MagicAI/1.0)'])
-                ->get($url);
-
-            if (! $response->successful()) {
-                return null;
-            }
-
-            return $this->extractOgImage($response->body(), $url);
-        } catch (Throwable) {
-            return null;
         }
     }
 

@@ -7,6 +7,8 @@ use App\Domains\Entity\Enums\EntityEnum;
 use App\Domains\Entity\Facades\Entity as EntityFacade;
 use App\Domains\Entity\Models\Entity;
 use App\Extensions\AiChatProImageChat\System\Services\AIChatImageService;
+use App\Extensions\AIChatProSkills\System\Models\Skill;
+use App\Extensions\AIChatProSkills\System\Services\SkillOrchestratorService;
 use App\Extensions\ModelCouncil\System\Services\ModelCouncilService;
 use App\Extensions\SocialMedia\System\Models\SocialMediaPostDailyMetric;
 use App\Extensions\SocialMediaAgent\System\Models\SocialMediaAgent;
@@ -49,10 +51,20 @@ class GeneratorController extends Controller
 {
     protected bool $realtimeCreditsFailed = false;
 
-    /** Perplexity API: max messages in one request (context window ~200k tokens for sonar-pro). */
-    private const PERPLEXITY_MAX_MESSAGES = 20;
+    /**
+     * Perplexity history is budgeted by CHARACTERS, not message count, so we don't lose
+     * context when recent turns happen to be tiny (e.g. "ok", "thanks") nor blow the
+     * window when they happen to be huge.
+     *
+     * sonar-pro has a 200k token context window (~768k chars). The upstream
+     * addPreviousMessagesToHistory already caps total history at 100k chars (~25k tokens),
+     * so we mirror that here. Worst case remains ~25k tokens of history, leaving ~175k
+     * tokens for the system prompt, Perplexity's web-search result injections, and the
+     * 8k output tokens.
+     */
+    private const PERPLEXITY_HISTORY_CHAR_BUDGET = 100000;
 
-    /** Max characters per message to stay within context; ~4k chars ≈ 1k tokens. */
+    /** Per-message char cap; prevents a single huge turn from monopolizing the budget. ~3k tokens. */
     private const PERPLEXITY_MAX_MESSAGE_CHARS = 12000;
 
     protected $settings;
@@ -127,14 +139,22 @@ class GeneratorController extends Controller
 
         $chatParams['retry_vector'] = (int) $request->get('retry_vector') === 1;
         $chatParams['generate_image_button'] = (int) $request->get('generate_image_button') === 1;
-        $chatParams['file_search_button'] = (int) $request->get('file_search_button') === 1;
+        $chatParams['file_search_button'] = (int) $request->get('file_search_button') === 1 && (int) setting('openai_file_search', 0) === 1;
+
+        $message = $this->createChatMessage($user, $chatParams);
+        $tempChatActive = false;
+
+        if (
+            $chatParams['chat_type'] === 'chatPro'
+            && MarketplaceHelper::isRegistered('ai-chat-pro')
+            && $chatParams['generate_image_button']
+            && (bool) setting('ai_chat_pro_image_generation_feature', '0')
+        ) {
+            return $this->streamService->streamGeneratedImageResponse($message, $chatParams);
+        }
 
         $chat_bot = $this->determineChatBot($chatParams['chatbot_front_model']);
         $default_ai_engine = $this->determineAiEngine($chat_bot, $chatParams['chatbot_front_model']);
-
-        $message = $this->createChatMessage($user, $chatParams);
-        $isFileSearch = setting('openai_file_search', 0) && ! $chatParams['contain_images'];
-        $tempChatActive = false;
 
         $usePerplexityStream = $chatParams['realtime']
             && setting('default_realtime') === 'perplexity'
@@ -161,9 +181,7 @@ class GeneratorController extends Controller
             $history,
             $message,
             $chatParams,
-            $default_ai_engine,
-            $isFileSearch,
-            $tempChatActive
+            $default_ai_engine
         );
     }
 
@@ -299,7 +317,49 @@ class GeneratorController extends Controller
             'chat'                => $chat,
             'openRouter'          => $this->determineOpenRouter($request->get('chatbot_front_model', null)),
             'contain_images'      => (int) $request->get('contain_images') === 1,
+            'auto_skills'         => collect(),
+            'used_skills'         => [],
         ];
+
+        // Resolve selected skill IDs (from chat UI) and auto-use skills into real Skill models.
+        // StreamService expects actual Skill model objects in auto_skills.
+        if (class_exists(Skill::class) && $request->user()) {
+            $selectedSkillIds = collect(explode(',', (string) $request->get('skill_ids', '')))
+                ->map(static fn ($id) => (int) trim($id))
+                ->filter(static fn ($id) => $id > 0)
+                ->unique()
+                ->values()
+                ->all();
+            $data['selected_skill_ids'] = $selectedSkillIds;
+
+            $skillsQuery = $request->user()
+                ->belongsToMany(Skill::class, 'user_skills')
+                ->where('skills.status', 'active');
+
+            if (! empty($selectedSkillIds)) {
+                // Orchestrate only among explicit skill_ids sent by chat UI.
+                $selectedSkills = (clone $skillsQuery)
+                    ->whereIn('skills.id', $selectedSkillIds)
+                    ->select('skills.*')
+                    ->get();
+
+                if ($selectedSkills->isNotEmpty()) {
+                    $finalSkills = app(SkillOrchestratorService::class)->pickBestSkills(
+                        $selectedSkills,
+                        (string) ($data['prompt'] ?? '')
+                    );
+
+                    if ($finalSkills->isNotEmpty()) {
+                        $data['auto_skills'] = $finalSkills->values();
+                    } else {
+                        // Safety fallback: first selected skill.
+                        $data['auto_skills'] = collect([$selectedSkills->first()]);
+                    }
+                } else {
+                    $data['auto_skills'] = collect();
+                }
+            } 
+        }
 
         if ($request->get('template_type') === 'chatPro-image' && MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')) {
             $imageParams = AIChatImageService::extractImageChatParameters($request);
@@ -335,7 +395,7 @@ class GeneratorController extends Controller
         } elseif ($default_ai_engine === EngineEnum::DEEP_SEEK->value) {
             $chat_bot = setting('deepseek_default_model', EntityEnum::DEEPSEEK_CHAT->value);
         } elseif ($default_ai_engine === EngineEnum::X_AI->value) {
-            $chat_bot = setting('xai_default_model', EntityEnum::GROK_2_1212->value);
+            $chat_bot = setting('xai_default_model', EntityEnum::GROK_4_3->value);
         } else {
             $chat_bot = $this->settings?->openai_default_model ?: EntityEnum::GPT_4_O->value;
         }
@@ -419,10 +479,10 @@ class GeneratorController extends Controller
             'images'              => is_array($chatParams['images']) ? implode(',', $chatParams['images']) : $chatParams['images'],
             'pdfName'             => $chatParams['pdfname'],
             'pdfPath'             => $chatParams['pdfpath'],
+            'model_slug'          => $chatParams['chatbot_front_model'] ?? null,
         ];
 
         if (! empty($chatParams['shared_message_uuid'])) {
-            $attributes['model_slug'] = $chatParams['chatbot_front_model'];
             $attributes['shared_uuid'] = $chatParams['shared_message_uuid'];
         }
 
@@ -805,8 +865,9 @@ class GeneratorController extends Controller
         $contain_images = $this->checkIfHistoryContainsImages($selectedMessages);
         $count = count($selectedMessages);
 
-        if ($count > 1) {
-            foreach ($selectedMessages as $threeMessage) {
+        // Include even a single prior turn so context is not lost in short chats.
+        if ($count > 0) {
+            foreach ($selectedMessages as $message) {
                 if ($contain_images) {
                     $history[] = [
                         'role'    => 'user',
@@ -814,18 +875,18 @@ class GeneratorController extends Controller
                             [
                                 [
                                     'type' => 'input_text',
-                                    'text' => $threeMessage->input,
+                                    'text' => $message->input,
                                 ],
                             ],
-                            $this->processMessageImages($threeMessage->images, $assistant)
+                            $this->processMessageImages($message->images, $assistant)
                         ),
                     ];
                 } else {
-                    $history[] = ['role' => 'user', 'content' => $threeMessage->input ?? ''];
+                    $history[] = ['role' => 'user', 'content' => $message->input ?? ''];
                 }
 
-                if ($threeMessage->output !== null && $threeMessage->output !== '') {
-                    $history[] = ['role' => 'assistant', 'content' => $threeMessage->output];
+                if ($message->output !== null && $message->output !== '') {
+                    $history[] = ['role' => 'assistant', 'content' => $message->output];
                 }
             }
         }
@@ -883,13 +944,76 @@ class GeneratorController extends Controller
     {
         if (setting('default_realtime', 'serper') == 'serper' &&
             ! is_null($this->settings_two->serper_api_key)) {
-            return $this->getRealtimePrompt($chatParams['prompt']);
+            $searchQuery = $this->buildContextualSearchQuery($chatParams['prompt'] ?? '', $history);
+
+            return $this->getRealtimePrompt($chatParams['prompt'] ?? '', $searchQuery);
         }
-        //  elseif (setting('default_realtime') == 'perplexity' && ! is_null(setting('perplexity_key'))) {
-        //     return $this->realtimePromptPerplexity($chatParams['prompt'], $history);
-        // }
+     
 
         return null;
+    }
+
+    /**
+     * Build a self-contained search query for Serper using the recent conversation context.
+     *
+     * Without this, follow-ups like "what about silver?" lose the topical anchor
+     * ("gold rate in Pakistan") and Serper returns generic, irrelevant results.
+     */
+    private function buildContextualSearchQuery(string $prompt, array $history): string
+    {
+        $prompt = trim($prompt);
+
+        $maxUserTurns = 2;
+        $maxAssistantSnippetChars = 240;
+        $maxQueryChars = 380;
+
+        $userTurns = [];
+        $lastAssistantSnippet = null;
+
+        foreach (array_reverse($history) as $msg) {
+            $role = $msg['role'] ?? null;
+            $content = $msg['content'] ?? '';
+
+            if (is_array($content)) {
+                $content = collect($content)
+                    ->map(static fn ($p) => is_array($p) ? ($p['text'] ?? $p['content'] ?? '') : (string) $p)
+                    ->filter()
+                    ->implode(' ');
+            }
+
+            $content = trim((string) $content);
+            if ($content === '') {
+                continue;
+            }
+
+            if ($role === 'user' && $content !== $prompt && count($userTurns) < $maxUserTurns) {
+                $userTurns[] = $content;
+            } elseif ($role === 'assistant' && $lastAssistantSnippet === null) {
+                $lastAssistantSnippet = Str::limit(strip_tags(str_replace('<br/>', ' ', $content)), $maxAssistantSnippetChars, '');
+            }
+
+            if (count($userTurns) >= $maxUserTurns && $lastAssistantSnippet !== null) {
+                break;
+            }
+        }
+
+        if (empty($userTurns) && $lastAssistantSnippet === null) {
+            return $prompt;
+        }
+
+        $contextParts = array_reverse($userTurns);
+        if ($lastAssistantSnippet) {
+            $contextParts[] = $lastAssistantSnippet;
+        }
+
+        $context = trim(implode(' | ', array_filter($contextParts)));
+        $query = $context !== '' ? $context . ' | ' . $prompt : $prompt;
+
+        if (mb_strlen($query) > $maxQueryChars) {
+            $query = Str::limit($prompt . ' ' . $context, $maxQueryChars, '');
+        }
+
+        return $query;
     }
 
     /**
@@ -897,7 +1021,7 @@ class GeneratorController extends Controller
      *
      * @throws GuzzleException
      */
-    private function streamPerplexityRealtime(array $chatParams, UserOpenaiChatMessage $message, array $history, bool $tempChatActive): StreamedResponse
+    private function streamPerplexityRealtime(array $chatParams, UserOpenaiChatMessage $message, array $history): StreamedResponse
     {
         $driver = EntityFacade::driver(EntityEnum::PERPLEXITY);
         $token = setting('perplexity_key') ?? ($this->settings_two->perplexity_api_key ?? null);
@@ -906,7 +1030,6 @@ class GeneratorController extends Controller
             return $this->streamErrorResponse($message->id, __('Perplexity API is not configured.'));
         }
 
-        $this->streamService->tempChatActive = $tempChatActive;
         $this->streamService->prepareStreamEnvironment();
 
         $model = 'sonar-pro';
@@ -1023,12 +1146,14 @@ class GeneratorController extends Controller
                 }
             }
 
-            echo "event: stop\n";
-            echo 'data: [DONE]';
-            echo "\n\n";
-            $this->streamService->safeFlush();
-
-            $this->streamService->saveStreamResponseForMessage($message, $responsedText, $output, $total_used_tokens, $driver);
+            $this->streamService->saveStreamResponse(
+                $message,
+                $chat,
+                $responsedText,
+                $output,
+                $total_used_tokens,
+                $driver
+            );
         }, 200, [
             'Cache-Control'     => 'no-cache',
             'X-Accel-Buffering' => 'no',
@@ -1201,7 +1326,7 @@ class GeneratorController extends Controller
         } elseif ($default_ai_engine === EngineEnum::DEEP_SEEK->value) {
             $chatBot = setting('deepseek_default_model', EntityEnum::DEEPSEEK_CHAT->value);
         } elseif ($default_ai_engine === EngineEnum::X_AI->value) {
-            $chatBot = setting('xai_default_model', EntityEnum::GROK_2_1212->value);
+            $chatBot = setting('xai_default_model', EntityEnum::GROK_4_3->value);
         } else {
             $chatBot = ! $this->settings?->openai_default_model ? EntityEnum::GPT_3_5_TURBO->value : $this->settings?->openai_default_model;
         }
@@ -1255,7 +1380,7 @@ class GeneratorController extends Controller
      * @throws GuzzleException
      * @throws JsonException
      */
-    private function getRealtimePrompt($realtimePrompt): ?string
+    private function getRealtimePrompt($realtimePrompt, ?string $searchQuery = null): ?string
     {
         $driver = EntityFacade::driver(EntityEnum::SERPER);
 
@@ -1265,13 +1390,17 @@ class GeneratorController extends Controller
             return $realtimePrompt;
         }
 
+        $effectiveQuery = $searchQuery !== null && trim($searchQuery) !== ''
+            ? $searchQuery
+            : $realtimePrompt;
+
         $client = new Client;
         $headers = [
             'X-API-KEY'    => $this->settings_two->serper_api_key,
             'Content-Type' => 'application/json',
         ];
         $body = [
-            'q' => $realtimePrompt,
+            'q' => $effectiveQuery,
         ];
         $response = $client->post('https://google.serper.dev/search', [
             'headers' => $headers,
@@ -1284,27 +1413,64 @@ class GeneratorController extends Controller
         } catch (Throwable $th) {
         }
 
-        $driver->input($realtimePrompt)->calculateCredit()->decreaseCredit();
+        $driver->input($effectiveQuery)->calculateCredit()->decreaseCredit();
         Usage::getSingle()->updateWordCounts($driver->calculate());
 
         return 'Prompt: ' . $realtimePrompt .
             '\n\nWeb search json results: '
             . json_encode($toGPT, JSON_THROW_ON_ERROR) .
-            '\n\nInstructions: Based on the Prompt generate a proper response with help of Web search results(if the Web search results in the same context). Only if the prompt require links: (make curated list of links and descriptions using only the <a target="_blank">, write links with using <a target="_blank"> with mrgin Top of <a> tag is 5px and start order as number and write link first and then write description). Must not write links if its not necessary. Must not mention anything about the prompt text.';
+            '\n\nInstructions: Based on the Prompt generate a proper response with help of Web search results(if the Web search results in the same context). Use the prior conversation as context when answering follow-up questions (e.g. pronouns like "it"/"that" or comparisons like "what about X" refer to the previous turns). Only if the prompt require links: (make curated list of links and descriptions using only the <a target="_blank">, write links with using <a target="_blank"> with mrgin Top of <a> tag is 5px and start order as number and write link first and then write description). Must not write links if its not necessary. Must not mention anything about the prompt text.';
     }
 
     /**
-     * Build messages for realtime Perplexity stream: limited history + single minimal system prompt.
-     * Uses only a short, neutral instruction so Perplexity does not reject persona/custom instructions.
+     * Build messages for realtime Perplexity stream: limited history + a combined system prompt that
+     * preserves legitimate chat context (file analyzer instructions, category instructions, brand
+     * voice, custom user instructions) and appends the web-search directive.
+     *
+     * The previous version stripped ALL system messages, which dropped PDF/web-page context, brand
+     * voice, and AIChatProMemory instructions on every realtime turn — surfacing as "context missing"
+     * to the user.
      */
     private function buildPerplexityMessagesForRealtimeStream(array $history): array
     {
-        $historyLimit = (int) setting('perplexity_realtime_history_limit', 6);
-        $historyLimit = max(2, min(20, $historyLimit));
-        $messages = $this->buildPerplexityMessagesFromHistory($history, $historyLimit);
-        $systemContent = 'Answer the user\'s latest question using web search. Be accurate and concise.';
+        // Budget by characters, not message count, so we keep walking back when recent
+        // turns are short and stop early when they're long.
+        $charBudget = (int) self::PERPLEXITY_HISTORY_CHAR_BUDGET;
+        // Floor of 2KB keeps a misconfiguration from disabling history entirely.
+        $charBudget = max(2000, $charBudget);
+        $messages = $this->buildPerplexityMessagesFromHistory($history, $charBudget);
+
+        $systemMessages = collect($history)
+            ->filter(fn ($m) => ($m['role'] ?? null) === 'system')
+            ->map(function ($m) {
+                $c = $m['content'] ?? '';
+                if (is_array($c)) {
+                    $c = collect($c)
+                        ->map(static fn ($p) => is_array($p) ? ($p['text'] ?? $p['content'] ?? '') : (string) $p)
+                        ->filter()
+                        ->implode("\n");
+                }
+
+                return trim((string) $c);
+            })
+            ->filter()
+            // Drop the generic placeholder so it doesn't dilute real instructions.
+            ->reject(fn ($c) => $c === 'You are a helpful assistant.')
+            ->unique()
+            ->values()
+            ->all();
+
+        $realtimeDirective = 'Answer the user\'s latest question using web search. Be accurate and concise. '
+            . 'Use the prior conversation as context when interpreting follow-ups (pronouns like "it"/"that" '
+            . 'or comparisons like "what about X" refer to earlier turns).';
+
+        $combinedSystem = empty($systemMessages)
+            ? $realtimeDirective
+            : implode("\n\n", $systemMessages) . "\n\n" . $realtimeDirective;
+
         $withoutSystem = array_values(array_filter($messages, fn ($m) => ($m['role'] ?? '') !== 'system'));
-        array_unshift($withoutSystem, ['role' => 'system', 'content' => $systemContent]);
+        array_unshift($withoutSystem, ['role' => 'system', 'content' => $combinedSystem]);
+
         return $withoutSystem;
     }
 
@@ -1376,161 +1542,83 @@ class GeneratorController extends Controller
     }
 
     /**
-     * Build messages for Perplexity from chat history.
-     * Perplexity requires: optional system first, then user and assistant messages must alternate.
-     * Capped to PERPLEXITY_MAX_MESSAGES - 1 (one slot reserved for current user message) and per-message length.
+     * Build user/assistant message list for Perplexity, budgeted by CHARACTERS.
      *
-     * @param  int|null  $maxMessages  Max messages to include (default: PERPLEXITY_MAX_MESSAGES - 1)
+     * Walks history newest-first and keeps adding turns until the char budget is reached.
+     * This avoids the prior "tail of N short messages eats the whole window" failure mode:
+     * if the last 30 turns are all "ok"/"thanks" (~120 chars total) we still keep walking
+     * backwards into substantive earlier turns until we've used the budget. Symmetrically,
+     * when recent turns are long, we stop early and don't blow the context window.
+     *
+     * Returns ONLY user/assistant turns — system messages are merged separately by the
+     * caller (see buildPerplexityMessagesForRealtimeStream) so we don't duplicate them.
+     * Alternation is enforced later in enforcePerplexityAlternation; this function just
+     * focuses on selecting which turns survive the budget.
+     *
+     * @param  array     $history   Full chat history (system + user + assistant turns).
+     * @param  int|null  $maxChars  Total char budget for user+assistant content. Defaults
+     *                              to PERPLEXITY_HISTORY_CHAR_BUDGET.
      */
-    private function buildPerplexityMessagesFromHistory(array $history, ?int $maxMessages = null): array
+    private function buildPerplexityMessagesFromHistory(array $history, ?int $maxChars = null): array
     {
-        $maxFromHistory = $maxMessages ?? self::PERPLEXITY_MAX_MESSAGES - 1;
-        $raw = [];
-        foreach (array_slice($history, -$maxFromHistory * 2) as $msg) {
-            $role = $msg['role'] ?? 'user';
-            if (! in_array($role, ['user', 'assistant', 'system'], true)) {
+        $charBudget = max(0, $maxChars ?? self::PERPLEXITY_HISTORY_CHAR_BUDGET);
+        if ($charBudget === 0) {
+            return [];
+        }
+
+        $userAssistant = [];
+        foreach ($history as $msg) {
+            $role = $msg['role'] ?? null;
+            if (! in_array($role, ['user', 'assistant'], true)) {
                 continue;
             }
+
             $content = $msg['content'] ?? '';
             if (is_array($content)) {
-                $text = collect($content)->map(function ($part) {
-                    if (is_array($part) && isset($part['text'])) {
-                        return $part['text'];
-                    }
-                    return is_string($part) ? $part : '';
-                })->filter()->implode("\n");
-                $content = $text ?: json_encode($content);
+                $content = collect($content)
+                    ->map(static function ($part) {
+                        if (is_array($part)) {
+                            return $part['text'] ?? $part['content'] ?? '';
+                        }
+
+                        return is_string($part) ? $part : '';
+                    })
+                    ->filter()
+                    ->implode("\n");
             }
-            $content = (string) $content;
+
+            $content = trim((string) $content);
             if ($content === '') {
                 continue;
             }
+
+            // Per-message hard cap so one giant turn cannot consume the whole budget alone.
             if (mb_strlen($content) > self::PERPLEXITY_MAX_MESSAGE_CHARS) {
                 $content = mb_substr($content, 0, self::PERPLEXITY_MAX_MESSAGE_CHARS) . '…';
             }
-            $raw[] = ['role' => $role, 'content' => $content];
+
+            $userAssistant[] = ['role' => $role, 'content' => $content];
         }
 
-        $messages = [];
-        $lastRole = null;
-        foreach ($raw as $msg) {
-            $role = $msg['role'];
-            $content = $msg['content'];
-            if ($role === 'system') {
-                if ($lastRole === null) {
-                    $messages[] = $msg;
-                    $lastRole = 'system';
-                }
-                continue;
+        if (empty($userAssistant)) {
+            return [];
+        }
+
+        // Newest-first walk; stop when adding the next turn would exceed the budget.
+        // We always keep at least the most recent turn even if it's larger than the budget
+        // (it was already truncated to PERPLEXITY_MAX_MESSAGE_CHARS above).
+        $kept = [];
+        $usedChars = 0;
+        foreach (array_reverse($userAssistant) as $msg) {
+            $msgChars = mb_strlen($msg['content']);
+            if (! empty($kept) && ($usedChars + $msgChars) > $charBudget) {
+                break;
             }
-            if ($role === $lastRole) {
-                $lastIdx = array_key_last($messages);
-                $combined = $messages[$lastIdx]['content'] . "\n\n" . $content;
-                $messages[$lastIdx]['content'] = mb_strlen($combined) > self::PERPLEXITY_MAX_MESSAGE_CHARS
-                    ? mb_substr($combined, 0, self::PERPLEXITY_MAX_MESSAGE_CHARS) . '…'
-                    : $combined;
-                continue;
-            }
-            if ($role === 'assistant' && ($lastRole === null || $lastRole === 'system')) {
-                continue;
-            }
-            $messages[] = $msg;
-            $lastRole = $role;
+            $kept[] = $msg;
+            $usedChars += $msgChars;
         }
 
-        return array_slice($messages, -$maxFromHistory);
-    }
-
-    public function realtimePromptPerplexity($realtimePrompt, array $history = []): ?string
-    {
-        // adjust enum if you use a different driver name for Perplexity
-        $driver = EntityFacade::driver(EntityEnum::PERPLEXITY);
-
-        if (! $driver->hasCreditBalance()) {
-            echo PHP_EOL;
-            echo "event: data\n";
-            echo 'data: ' . __('You have no realtime search credits left. Please buy more credits to continue.');
-            echo "\n\n";
-            flush();
-            echo "event: stop\n";
-            echo 'data: [DONE]';
-            echo "\n\n";
-            flush();
-
-            return null;
-        }
-
-        // Try to get the token from settings; adapt if your app stores it elsewhere
-        $token = setting('perplexity_key') ?? ($this->settings_two->perplexity_api_key ?? null);
-        if (empty($token)) {
-            Log::error('Perplexity API key missing (setting: perplexity_key or settings_two->perplexity_api_key)');
-            return null;
-        }
-
-        $client = new \GuzzleHttp\Client();
-        $headers = [
-            'Authorization' => 'Bearer ' . $token,
-            'Content-Type'  => 'application/json',
-            'Accept'        => 'application/json',
-        ];
-
-        $historyMessages = $this->buildPerplexityMessagesFromHistory($history);
-        $last = array_key_last($historyMessages);
-        if ($last !== null && ($historyMessages[$last]['role'] ?? '') === 'user') {
-            $historyMessages[$last]['content'] .= "\n\n" . $realtimePrompt;
-        } else {
-            $historyMessages[] = ['role' => 'user', 'content' => $realtimePrompt];
-        }
-
-        $model = 'sonar-pro';
-        $searchContext = 'high';
-
-        $body = [
-            'model'    => $model,
-            'messages' => $historyMessages,
-        ];
-
-        $body['web_search_options'] = ['search_context_size' => $searchContext];
-
-        try {
-            $response = $client->post('https://api.perplexity.ai/chat/completions', [
-                'headers' => $headers,
-                'json'    => $body,
-                'timeout' => 30,
-            ]);
-
-            $raw = $response->getBody()->getContents();
-
-            // Try decode; if it fails we'll catch and put raw body into the results so caller can debug
-            try {
-                $toGPT = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
-            } catch (\Throwable $th) {
-                Log::warning('Perplexity JSON decode failed, returning raw body as fallback.', ['exception' => $th->getMessage(), 'body' => $raw]);
-                $toGPT = $raw;
-            }
-
-            // Charge credit + update usage (same as your other method)
-            $driver->input($realtimePrompt)->calculateCredit()->decreaseCredit();
-            Usage::getSingle()->updateWordCounts($driver->calculate());
-
-            // Perplexity returns a chat completion (answer + optional search_results), not raw search JSON.
-            // Extract the answer and sources so the main chat model gets a clear, usable format.
-            if (is_string($toGPT)) {
-                $webResults = $toGPT;
-            } elseif (isset($toGPT->choices[0]->message->content)) {
-                $content = $toGPT->choices[0]->message->content;
-                $searchResults = $toGPT->search_results ?? [];
-                $sourcesJson = ! empty($searchResults) ? json_encode($searchResults, JSON_THROW_ON_ERROR) : '[]';
-                $webResults = "Realtime answer from search:\n{$content}\n\nSources (title, url, date):\n{$sourcesJson}";
-            } else {
-                $webResults = json_encode($toGPT, JSON_THROW_ON_ERROR);
-            }
-
-            return "Prompt: {$realtimePrompt}\n\nWeb search json results: {$webResults}\n\nInstructions: Based on the Prompt generate a proper response with help of Web search results(if the Web search results in the same context). Only if the prompt require links: (make curated list of links and descriptions using only the <a target=\"_blank\">, write links with using <a target=\"_blank\"> with mrgin Top of <a> tag is 5px and start order as number and write link first and then write description). Must not write links if its not necessary. Must not mention anything about the prompt text.";
-        } catch (\Throwable $e) {
-            Log::error('Perplexity API request failed', ['message' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
-            return null;
-        }
+        return array_reverse($kept);
     }
 
     private function checkIfHistoryContainsImages($lastThreeMessages): bool

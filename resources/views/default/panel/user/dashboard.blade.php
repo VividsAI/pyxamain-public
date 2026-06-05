@@ -186,12 +186,11 @@
                 </h3>
                 <x-header-search
                     class="mb-5 w-full"
-                    class:input="bg-background border-none h-12 text-heading-foreground shadow-[0_4px_8px_rgba(0,0,0,0.05)] placeholder:text-heading-foreground"
+                    class:input="ps-10 bg-background border-none h-12 text-heading-foreground shadow-[0_4px_8px_rgba(0,0,0,0.05)] placeholder:text-heading-foreground"
                     size="lg"
-                    :show-arrow=false
-                    :show-icon=false
-                    :show-kbd=false
-                    :outline-glow=true
+                    :show-arrow="false"
+                    :show-kbd="false"
+                    :outline-glow="true"
                 />
                 <x-button
                     class="group text-[12px] font-medium text-foreground"

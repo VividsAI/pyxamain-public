@@ -393,6 +393,19 @@
 				@apply flex;
 			}
 		}
+
+		.lqd-chat-bubble-suggestions-charcoal:has(.lqd-btn) {
+
+			.lqd-chat-suggestion-pill {
+				background-color: var(--lqd-gray, #36454f);
+				color: #fff;
+
+				&:hover {
+					background-color: color-mix(in srgb, var(--lqd-gray, #36454f) 88%, #fff);
+					color: #fff;
+				}
+			}
+		}
 	}
 
 	.lqd-chat-user-bubble,
@@ -444,8 +457,24 @@
 		display: none;
 	}
 
+	.lqd-reimagine-images.lqd-image-action-suppressed,
+	.lqd-download-images.lqd-image-action-suppressed {
+		display: none !important;
+	}
+
 	.lqd-chat-bubble-suggestions {
 		@apply hidden;
+	}
+
+	.multi-model-response-wrap {
+
+		.lqd-chat-ai-bubble .lqd-chat-bubble-suggestions {
+			@apply hidden;
+		}
+
+		&:last-child .multi-model-response-suggestions .lqd-chat-bubble-suggestions:has(.lqd-btn) {
+			@apply flex;
+		}
 	}
 
 	#lqd-ext-chatbot-wrap {

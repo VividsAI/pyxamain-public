@@ -103,6 +103,10 @@ class AiChatProImageChatServiceProvider extends ServiceProvider implements Exten
                 ], function (Router $router) {
                     $router->get('generator/check-image-status/{recordId}', [AiChatProImageChatController::class, 'checkImageStatus'])->name('generator.check-image-status');
                     $router->get('generator/get-message-image-data/{messageId}', [AiChatProImageChatController::class, 'getMessageImageData'])->name('generator.get-message-image-data');
+                    $router->get('generator/download-message-image/{messageId}/{index?}', [AiChatProImageChatController::class, 'downloadMessageImage'])
+                        ->whereNumber('messageId')
+                        ->whereNumber('index')
+                        ->name('generator.download-message-image');
                 });
 
                 $router

@@ -132,11 +132,6 @@
                 <div class="hidden w-full lg:grid lg:w-1/2 lg:py-16">
                     <div
                         class="col-start-1 col-end-1 row-start-1 row-end-1 flex w-full items-start justify-center rounded-3xl bg-heading-foreground/5 p-5 transition-all lg:py-10"
-                        {{-- x-show="editingStep !== 3"
-                        x-transition:enter-start="opacity-0 -translate-x-3"
-                        x-transition:enter-end="opacity-100 translate-x-0"
-                        x-transition:leave-start="opacity-100 translate-x-0"
-                        x-transition:leave-end="opacity-0 translate-x-3" --}}
                     >
                         @include('chatbot::home.frontend-ui-preview')
                     </div>

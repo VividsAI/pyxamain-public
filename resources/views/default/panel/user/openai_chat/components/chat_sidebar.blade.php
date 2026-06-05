@@ -1,6 +1,19 @@
 @php
     $disable_actions = $app_is_demo && (isset($category) && ($category->slug == 'ai_vision' || $category->slug == 'ai_pdf' || $category->slug == 'ai_chat_image'));
     $trap_search = isset($trap_search) ? $trap_search : 'false';
+    $supportedDocExtensions = ['pdf', 'doc', 'docx', 'csv', 'xls', 'xlsx'];
+    $configuredDocExtensions = collect(explode(',', (string) setting('media_allowed_types', implode(',', $supportedDocExtensions))))
+        ->map(static fn ($ext) => strtolower(trim($ext)))
+        ->filter(static fn ($ext) => $ext !== '')
+        ->unique()
+        ->intersect($supportedDocExtensions)
+        ->values();
+    $docAcceptAttribute = $configuredDocExtensions
+        ->map(static fn ($ext) => '.' . $ext)
+        ->implode(',');
+    if ($docAcceptAttribute === '') {
+        $docAcceptAttribute = '.pdf,.doc,.docx,.csv,.xls,.xlsx';
+    }
 @endphp
 <x-card
     class="chats-list-container flex h-[inherit] w-full shrink-0 grow-0 flex-col overflow-hidden rounded-e-none border-e-0 max-md:absolute max-md:start-0 max-md:top-0 max-md:z-50 max-md:h-full max-md:overflow-hidden max-md:border-none max-md:bg-background/95 max-md:backdrop-blur-lg max-md:backdrop-saturate-150 max-md:transition-all max-md:duration-300 md:!flex"
@@ -58,7 +71,7 @@
                         id="selectDocInput"
                         type="file"
                         style="display: none;"
-                        accept="file/*, .pdf, .csv, .docx, .xlsx, .xls"
+                        accept="{{ $docAcceptAttribute }}"
                     />
                     <x-button
                         class="lqd-upload-doc-trigger grow text-[0.8rem]"

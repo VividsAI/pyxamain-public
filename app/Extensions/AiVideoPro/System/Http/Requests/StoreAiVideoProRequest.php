@@ -5,6 +5,7 @@ namespace App\Extensions\AiVideoPro\System\Http\Requests;
 use App\Extensions\AiVideoPro\System\Services\ModelConfigurationService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\Validator;
 
 class StoreAiVideoProRequest extends FormRequest
 {
@@ -63,6 +64,54 @@ class StoreAiVideoProRequest extends FormRequest
         ]);
 
         return $rules;
+    }
+
+    private function isLumaLabsAudioEnabledRequest(): bool
+    {
+        $v = $this->input('luma_labs_audio', '0');
+
+        return $v === true || $v === 1 || $v === '1';
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(function (Validator $validator): void {
+            $action = (string) $this->input('action', '');
+            $feature = (string) $this->input('feature', '');
+
+            if ($action === 'luma-labs' && $this->isLumaLabsAudioEnabledRequest()) {
+                $audioPrompt = trim((string) $this->input('luma_labs_audio_prompt', ''));
+                if ($audioPrompt === '' && ! $validator->errors()->has('luma_labs_audio_prompt')) {
+                    $validator->errors()->add(
+                        'luma_labs_audio_prompt',
+                        __('Audio description is required when AI audio is enabled. Include the language you want (e.g. “Urdu dialogue: …”).')
+                    );
+                }
+            }
+
+            if ($action !== 'veo' || ! str_contains($feature, 'image-to-video') || str_contains($feature, 'reference-to-video')) {
+                return;
+            }
+
+            $frameFields = [
+                'first_frame_url' => __('Upload First Frame Image'),
+                'last_frame_url'  => __('Upload Last Frame Image'),
+            ];
+
+            foreach ($frameFields as $field => $label) {
+                $file = $this->file($field);
+                if ($file instanceof UploadedFile) {
+                    continue;
+                }
+                if ($validator->errors()->has($field)) {
+                    continue;
+                }
+                $validator->errors()->add(
+                    $field,
+                    __(':label is required.', ['label' => $label])
+                );
+            }
+        });
     }
 
     public function validationData()
@@ -244,7 +293,16 @@ class StoreAiVideoProRequest extends FormRequest
             'action.required'            => 'Please select an AI model.',
             'sub_model_value.required'   => 'Please select a model version.',
             'feature.required'           => 'Please select a feature.',
-            'prompt.required'            => 'The prompt field is required.',
+            'prompt.required'            => 'Please describe the video you want to generate.',
+            'luma_labs_audio_prompt.required' => 'Audio description is required when AI audio is enabled. Include the language you want.',
+            'first_frame_url.required'   => 'Upload First Frame Image is required.',
+            'last_frame_url.required'    => 'Upload Last Frame Image is required.',
+            'first_frame_url.image'      => 'First frame image must be a valid image (jpg, png, or webp).',
+            'last_frame_url.image'       => 'Last frame image must be a valid image (jpg, png, or webp).',
+            'first_frame_url.mimes'      => 'First frame image must be jpg, png, or webp.',
+            'last_frame_url.mimes'       => 'Last frame image must be jpg, png, or webp.',
+            'first_frame_url.max'        => 'First frame image must not exceed 10MB.',
+            'last_frame_url.max'         => 'Last frame image must not exceed 10MB.',
             'image_url.required'         => 'Reference Image is required.',
             'audio_url.required'         => 'Upload Audio is required.',
             'kling26_video.required'     => 'Reference Video is required.',

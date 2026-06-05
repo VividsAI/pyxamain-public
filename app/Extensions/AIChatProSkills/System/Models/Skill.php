@@ -117,6 +117,9 @@ class Skill extends Model
      */
     public static function parseSkillMd(string $content): array
     {
+        $content = trim(str_replace(["\r\n", "\r"], "\n", $content));
+        $content = (string) preg_replace('/<br\s*\/?>/i', "\n", $content);
+
         $parsed = [
             'name'              => '',
             'description'       => '',
@@ -124,28 +127,85 @@ class Skill extends Model
             'bundled_resources' => null,
         ];
 
-        // Check for YAML frontmatter
-        if (preg_match('/^---\s*\n(.*?)\n---\s*\n(.*)/s', $content, $matches)) {
-            try {
-                $frontmatter = Yaml::parse($matches[1]);
-            } catch (ParseException) {
-                $parsed['instructions'] = trim($content);
+        if (preg_match('/^---\s*\n(.*?)\n---\s*\n?(.*)/s', $content, $matches)) {
+            $frontmatterRaw = $matches[1];
+            $body = trim($matches[2]);
 
-                return $parsed;
+            try {
+                $frontmatter = Yaml::parse($frontmatterRaw);
+
+                if (is_array($frontmatter)) {
+                    $parsed['name'] = trim((string) ($frontmatter['name'] ?? ''));
+                    $parsed['description'] = trim((string) ($frontmatter['description'] ?? ''));
+                    $parsed['instructions'] = $body;
+
+                    if (isset($frontmatter['bundled_resources'])) {
+                        $parsed['bundled_resources'] = $frontmatter['bundled_resources'];
+                    }
+                }
+            } catch (ParseException) {
+                // YAML can fail on model-generated frontmatter; regex fallbacks below.
             }
 
-            $parsed['name'] = $frontmatter['name'] ?? '';
-            $parsed['description'] = $frontmatter['description'] ?? '';
-            $parsed['instructions'] = trim($matches[2]);
+            if ($parsed['name'] === '') {
+                $parsed['name'] = self::extractFrontmatterField($frontmatterRaw, 'name')
+                    ?: self::extractFrontmatterField($content, 'name');
+            }
 
-            if (isset($frontmatter['bundled_resources'])) {
-                $parsed['bundled_resources'] = $frontmatter['bundled_resources'];
+            if ($parsed['description'] === '') {
+                $parsed['description'] = self::extractFrontmatterField($frontmatterRaw, 'description')
+                    ?: self::extractFrontmatterField($content, 'description');
+            }
+
+            if ($parsed['instructions'] === '') {
+                $parsed['instructions'] = $body;
             }
         } else {
-            // No frontmatter, treat entire content as instructions
-            $parsed['instructions'] = trim($content);
+            $parsed['name'] = self::extractFrontmatterField($content, 'name');
+            $parsed['description'] = self::extractFrontmatterField($content, 'description');
+            $stripped = trim((string) preg_replace('/^---\s*\n[\s\S]*?\n---\s*\n?/', '', $content, 1));
+            $parsed['instructions'] = $stripped !== '' ? $stripped : trim($content);
+        }
+
+        return self::finalizeParsedSkill($parsed);
+    }
+
+    /**
+     * @param  array{name: string, description: string, instructions: string, bundled_resources: array|null}  $parsed
+     *
+     * @return array{name: string, description: string, instructions: string, bundled_resources: array|null}
+     */
+    private static function finalizeParsedSkill(array $parsed): array
+    {
+        $parsed['name'] = trim($parsed['name']);
+        $parsed['description'] = trim($parsed['description']);
+        $parsed['instructions'] = trim($parsed['instructions']);
+
+        if ($parsed['instructions'] === '' && $parsed['description'] !== '') {
+            $parsed['instructions'] = $parsed['description'];
+        }
+
+        if ($parsed['instructions'] === '' && $parsed['name'] !== '') {
+            $parsed['instructions'] = '# ' . $parsed['name'] . "\n\nApply the {$parsed['name']} skill instructions.";
+        }
+
+        if ($parsed['description'] === '' && $parsed['name'] !== '') {
+            $parsed['description'] = $parsed['name'];
         }
 
         return $parsed;
+    }
+
+    private static function extractFrontmatterField(string $content, string $field): string
+    {
+        if (preg_match('/^' . preg_quote($field, '/') . ':\s*["\']([^"\']+)["\']/im', $content, $matches)) {
+            return trim($matches[1]);
+        }
+
+        if (preg_match('/^' . preg_quote($field, '/') . ':\s*([^\n#]+)/im', $content, $matches)) {
+            return trim($matches[1], " \t\"'");
+        }
+
+        return '';
     }
 }

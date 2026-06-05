@@ -19,7 +19,7 @@ class ImportGithubSkillRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'url' => ['required', 'url', 'regex:#^https://github\.com/[^/]+/[^/]+#'],
+            'url' => ['required', 'url', 'regex:#^https://github\.com/[^/]+/[^/]+/blob/[^/]+/.+\.md$#i'],
         ];
     }
 
@@ -31,7 +31,7 @@ class ImportGithubSkillRequest extends FormRequest
         return [
             'url.required' => __('A GitHub URL is required.'),
             'url.url'      => __('Please provide a valid URL.'),
-            'url.regex'    => __('Please provide a valid GitHub repository URL (e.g., https://github.com/owner/repo).'),
+            'url.regex'    => __('Please provide a direct GitHub link to a single .md file (e.g., https://github.com/owner/repo/blob/main/path/file.md).'),
         ];
     }
 }

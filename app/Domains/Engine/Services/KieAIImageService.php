@@ -102,6 +102,148 @@ class KieAIImageService
     }
 
     /**
+     * Generate image using Kie.ai API for Nano Banana Edit (google/nano-banana-edit).
+     *
+     * Image editing variant of Nano Banana: requires one or more input image URLs.
+     *
+     * @param string $prompt
+     * @param array $params Required: image_urls (array of image URLs). Optional: output_format, image_size
+     * @return string Task ID
+     * @throws RuntimeException
+     */
+    public static function generateNanoBananaEdit(string $prompt, array $params = []): string
+    {
+        if (empty($prompt)) {
+            throw new RuntimeException(__('Prompt is required'));
+        }
+
+        $imageUrls = $params['image_urls'] ?? null;
+        if (!is_array($imageUrls)) {
+            $imageUrls = [];
+        }
+        $imageUrls = array_values(array_filter(array_map(static function ($url) {
+            return is_string($url) ? trim($url) : '';
+        }, $imageUrls), static fn ($url) => $url !== ''));
+
+        if (empty($imageUrls)) {
+            throw new RuntimeException(__('At least one input image is required for Nano Banana Edit'));
+        }
+
+        $model = 'google/nano-banana-edit';
+
+        $input = [
+            'prompt'     => trim($prompt),
+            'image_urls' => $imageUrls,
+        ];
+
+        // Add output_format (png|jpeg)
+        if (!empty($params['output_format'])) {
+            $input['output_format'] = $params['output_format'];
+        }
+
+        // Add image_size (1:1|9:16|16:9|3:4|4:3|3:2|2:3|5:4|4:5|21:9|auto)
+        if (!empty($params['image_size'])) {
+            $input['image_size'] = $params['image_size'];
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post(self::GENERATE_ENDPOINT, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai Nano Banana Edit API request failed');
+
+            Log::error('Kie.ai Nano Banana Edit API request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => self::GENERATE_ENDPOINT,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+
+            throw new RuntimeException($errorMessage);
+        }
+
+        $taskId = $responseData['data']['taskId'] ?? $responseData['taskId'] ?? null;
+
+        if (!$taskId) {
+            Log::error('Kie.ai Nano Banana Edit task ID not found', [
+                'response' => $responseData,
+            ]);
+            throw new RuntimeException(__('Failed to get task ID'));
+        }
+
+        return $taskId;
+    }
+
+    /**
+     * Whether the entity uses Kie for Nano Banana image-to-image / edit flows.
+     */
+    public static function isNanoBananaKieEditEntity(EntityEnum $entity): bool
+    {
+        return in_array($entity, [
+            EntityEnum::NANO_BANANA_EDIT,
+            EntityEnum::NANO_BANANA_PRO_EDIT,
+            EntityEnum::NANO_BANANA_2_EDIT,
+        ], true);
+    }
+
+    /**
+     * Dispatch Nano Banana edit variants through the correct Kie model.
+     *
+     * @param  array<int, string>  $imageUrls
+     */
+    public static function dispatchNanoBananaKieEdit(EntityEnum $entity, string $prompt, array $imageUrls, array $options = []): string
+    {
+        $imageUrls = array_values(array_filter(array_map(
+            static fn ($url) => is_string($url) ? trim($url) : '',
+            $imageUrls
+        ), static fn ($url) => $url !== ''));
+
+        if ($imageUrls === []) {
+            throw new RuntimeException(__('At least one input image is required for Nano Banana Edit'));
+        }
+
+        return match ($entity) {
+            EntityEnum::NANO_BANANA_EDIT => self::generateNanoBananaEdit($prompt, [
+                'image_urls'    => $imageUrls,
+                'image_size'    => $options['image_size'] ?? $options['aspect_ratio'] ?? 'auto',
+                'output_format' => $options['output_format'] ?? null,
+            ]),
+            EntityEnum::NANO_BANANA_PRO_EDIT => self::generateNanoBananaPro($prompt, [
+                'image_input'   => $imageUrls,
+                'aspect_ratio'  => $options['aspect_ratio'] ?? 'auto',
+                'resolution'    => $options['resolution'] ?? '1K',
+                'output_format' => $options['output_format'] ?? null,
+            ]),
+            EntityEnum::NANO_BANANA_2_EDIT => self::generateNanoBanana2($prompt, [
+                'image_input'   => $imageUrls,
+                'aspect_ratio'  => $options['aspect_ratio'] ?? 'auto',
+                'resolution'    => $options['resolution'] ?? '1K',
+                'output_format' => $options['output_format'] ?? null,
+            ]),
+            default => throw new RuntimeException(__('Unsupported Nano Banana edit model: :model', ['model' => $entity->value])),
+        };
+    }
+
+    /**
      * Generate image using Kie.ai API for Nano Banana Pro (nano-banana-pro)
      * 
      * @param string $prompt

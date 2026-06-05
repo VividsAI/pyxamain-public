@@ -71,6 +71,14 @@ class AIImageClient
 
         if ($entityEnum === EntityEnum::MIDJOURNEY) {
             $result = PiAPIService::check($requestId);
+
+            if (is_array($result) && isset($result['error'])) {
+                return [
+                    'status' => 'FAILED',
+                    'error'  => $result['message'] ?? $result['error'] ?? __('Midjourney generation failed.'),
+                ];
+            }
+
             if (is_array($result) && isset($result['status'])) {
                 $status = $result['status'];
                 if ($status === 'failed' || $status === 400 || $status === 404) {
@@ -81,15 +89,22 @@ class AIImageClient
                 }
             }
 
-            $first = is_array($result) ? ($result[0] ?? null) : null;
-            if (! $first) {
+            if (! is_array($result) || $result === []) {
+                return null;
+            }
+
+            if (! array_is_list($result)) {
+                return null;
+            }
+
+            $urls = array_values(array_filter($result, static fn ($url) => is_string($url) && trim($url) !== ''));
+
+            if ($urls === []) {
                 return null;
             }
 
             return [
-                'images' => [
-                    ['url' => $first],
-                ],
+                'images' => array_map(static fn (string $url) => ['url' => $url], $urls),
             ];
         }
 
@@ -129,6 +144,11 @@ class AIImageClient
         };
     }
 
+    public static function usesLegacyKieBackend(EntityEnum $entityEnum): bool
+    {
+        return self::isLegacyKieModel($entityEnum);
+    }
+
     private static function isLegacyKieModel(EntityEnum $entityEnum): bool
     {
         return in_array($entityEnum, [
@@ -158,6 +178,9 @@ class AIImageClient
             EntityEnum::IMAGEN_4_FAST_4,
             EntityEnum::MJ_API_FAST,
             EntityEnum::NANO_BANANA,
+            EntityEnum::NANO_BANANA_EDIT,
+            EntityEnum::NANO_BANANA_PRO_EDIT,
+            EntityEnum::NANO_BANANA_2_EDIT,
             EntityEnum::NANO_BANANA_PRO_1K,
             EntityEnum::NANO_BANANA_PRO_2K,
             EntityEnum::NANO_BANANA_PRO_4K,

@@ -34,7 +34,7 @@
                     <x-tabler-chevron-right class="ms-1 inline size-4 -translate-x-1 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />
                 </span>
 				<span class="flex font-heading text-[23px]/none font-semibold">
-                    {{ $userPlatforms->count() }}
+                    {{ $lateUnlimited ? 'Unlimited' : $lateProfile * count(\App\Extensions\SocialMedia\System\Enums\PlatformEnum::all()) }}
                 </span>
 			</a>
 

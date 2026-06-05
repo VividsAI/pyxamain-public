@@ -6,98 +6,17 @@
 @endphp
 @section('titlebar_title', $title)
 @section('titlebar_actions')
-    {{-- Edit with AI Editor --}}
     @if ($setting->feature_ai_advanced_editor && $workbook->generator->type !== 'voiceover' && $workbook->generator->type !== \App\Domains\Entity\Enums\EntityEnum::ISOLATOR->value)
-        <x-button
-            variant="ghost-shadows"
-            href="{{ route('dashboard.user.generator.index', $workbook->slug) }}"
-        >
-            @lang('Open with AI Editor')
-        </x-button>
     @endif
 @endsection
 @section('titlebar_actions_after')
     <div class="flex items-center gap-4 max-lg:hidden lg:ms-4">
-        <x-dropdown.dropdown
-            class="doc-share-dropdown"
-            class:dropdown-dropdown="max-lg:end-auto max-lg:start-0"
-            anchor="end"
-            offsetY="20px"
-        >
-            <x-slot:trigger>
-                {{ __('Share') }}
-                <span
-                    class="inline-grid size-6 shrink-0 place-items-center rounded-md bg-foreground/10 transition-all group-hover/dropdown:scale-105 group-hover/dropdown:bg-heading-foreground group-hover/dropdown:text-heading-background"
-                >
-                    <x-tabler-share class="size-4" />
-                </span>
-            </x-slot:trigger>
-            <x-slot:dropdown
-                class="py-1 text-2xs"
-            >
-                <x-button
-                    class="w-full justify-start rounded-none px-3 py-2 text-start hover:bg-heading-foreground/5"
-                    variant="link"
-                    target="_blank"
-                    href="http://twitter.com/share?text={{ $workbook->output }}"
-                >
-                    <x-tabler-brand-x />
-                    @lang('X')
-                </x-button>
-                <x-button
-                    class="w-full justify-start rounded-none px-3 py-2 text-start hover:bg-heading-foreground/5"
-                    variant="link"
-                    target="_blank"
-                    href="https://wa.me/?text={{ htmlspecialchars($workbook->output) }}"
-                >
-                    <x-tabler-brand-whatsapp />
-                    @lang('Whatsapp')
-                </x-button>
-                <x-button
-                    class="w-full justify-start rounded-none px-3 py-2 text-start hover:bg-heading-foreground/5"
-                    variant="link"
-                    target="_blank"
-                    href="https://t.me/share/url?url={{ request()->host() }}&text={{ htmlspecialchars($workbook->output) }}"
-                >
-                    <x-tabler-brand-telegram />
-                    @lang('Telegram')
-                </x-button>
-            </x-slot:dropdown>
-        </x-dropdown.dropdown>
-
-        @if (!empty($integrations) && $checkIntegration && $wordpressExist)
-            <x-dropdown.dropdown
-                class="doc-integrate-publish-dropdown"
-                class:dropdown-dropdown="max-lg:end-auto max-lg:start-0"
-                anchor="end"
-                offsetY="20px"
-            >
-                <x-slot:trigger
-                    variant="success"
-                >
-                    {{ __('Publish') }}
-                </x-slot:trigger>
-                <x-slot:dropdown
-                    class="min-w-48 text-xs"
-                >
-                    <p class="border-b px-3 py-3 text-foreground/70">
-                        @lang('Integrations')
-                    </p>
-                    <div class="pb-2">
-                        @foreach ($integrations as $integration)
-                            <x-button
-                                class="w-full justify-start rounded-none px-3 py-2 text-start hover:bg-heading-foreground/5"
-                                variant="link"
-                                href="{{ route('dashboard.user.integration.share.workbook', [$integration->id, $workbook->id]) }}"
-                            >
-                                {{ $integration?->integration?->app }}
-                            </x-button>
-                        @endforeach
-
-                    </div>
-                </x-slot:dropdown>
-            </x-dropdown.dropdown>
-        @endif
+        @include('panel.user.openai.components.workbook-integrations-publish', [
+            'workbook' => $workbook,
+            'integrations' => $integrations,
+            'checkIntegration' => $checkIntegration,
+            'wordpressExist' => $wordpressExist,
+        ])
     </div>
 @endsection
 

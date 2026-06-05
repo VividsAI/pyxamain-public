@@ -192,39 +192,6 @@
                     <x-credit-list />
                 </x-navbar.item>
 
-                @if ($setting->feature_affilates)
-                    <x-navbar.item class="group-[&.navbar-shrinked]/body:hidden">
-                        <x-navbar.divider />
-                    </x-navbar.item>
-
-                    <x-navbar.item class="group-[&.navbar-shrinked]/body:hidden">
-                        <x-navbar.label>
-                            {{ __('Affiliation') }}
-                        </x-navbar.label>
-                    </x-navbar.item>
-
-                    <x-navbar.item class="pb-navbar-link-pb pe-navbar-link-pe ps-navbar-link-ps pt-navbar-link-pt group-[&.navbar-shrinked]/body:hidden">
-                        <div
-                            class="lqd-navbar-affiliation inline-block w-full rounded-xl border border-navbar-divider px-8 py-4 text-center text-2xs leading-tight transition-border">
-                            <p class="m-0 mb-2 text-[20px] not-italic">🎁</p>
-                            <p class="mb-4">{{ __('Invite your friend and get') }}
-                                {{ $setting->affiliate_commission_percentage }}%
-                                @if ($is_onetime_commission)
-                                    {{ __('on their first purchase.') }}
-                                @else
-                                    {{ __('on all their purchases.') }}
-                                @endif
-                            </p>
-                            <x-button
-                                class="text-3xs"
-                                href="{{ route('dashboard.user.affiliates.index') }}"
-                                variant="ghost-shadow"
-                            >
-                                {{ __('Invite') }}
-                            </x-button>
-                        </div>
-                    </x-navbar.item>
-                @endif
             </ul>
         </nav>
     </div>

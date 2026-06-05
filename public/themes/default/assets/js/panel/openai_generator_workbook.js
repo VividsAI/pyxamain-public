@@ -87,7 +87,21 @@ const generate = async ( message_no, creativity, maximum_length, number_of_resul
 		}
 
 		var receivedMessageId = false;
+		const resetWorkbookStream = (showError = false) => {
+			streaming = false;
+			streamed_message_id = 0;
+			streamed_text = '';
+			if (showError) {
+				toastr.error(
+					magicai_localize?.api_connection_error_admin
+					|| 'Api Connection Error. Please contact the system administrator.'
+				);
+			}
+			endResponse(submitBtn, document.querySelector('#workbook_regenerate'), typingEl);
+		};
+
 		fetchEventSource('/dashboard/user/generator/generate-stream', {
+			openWhenHidden: true,
 			method: 'POST',
 			headers: {
 				'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
@@ -96,33 +110,41 @@ const generate = async ( message_no, creativity, maximum_length, number_of_resul
 			signal: signal,
 			onmessage: e => {
 				if (!receivedMessageId) {
-					var eventData = e.event.split('\n').reduce((acc, line) => {
-						if (line.startsWith('message')) {
-							acc.type = 'message';
-							acc.data = e.data;
-						}
-						return acc;
-					}, {});
-					if (eventData.type === 'message') {
-						var message_id = eventData.data;
-						streamed_message_id = message_id;
+					if (e.event === 'message') {
+						streamed_message_id = e.data;
 						receivedMessageId = true;
 					}
-				} else {
-					if (e.data === '[DONE]') {
-						streaming = false;
-					}
-					let txt = e.data;
-					if (txt !== undefined && e.data != '[DONE]') {
-						chunk.push(txt);
+
+					return;
+				}
+
+				let txt = e.data;
+				if (txt == null) {
+					return;
+				}
+
+				if (typeof txt === 'string') {
+					const normalizedTxt = txt.trim().toLowerCase();
+					if (normalizedTxt === '' || normalizedTxt === 'undefined' || normalizedTxt === 'null') {
+						return;
 					}
 				}
+
+				if (txt.includes('[DONE]') || e.event === 'stop') {
+					streaming = false;
+
+					return;
+				}
+
+				chunk.push(txt);
 			},
 			onclose: () => {
-				streamed_message_id = 0;
-				streamed_text = '';
+				if (streaming) {
+					resetWorkbookStream(false);
+				}
 			},
 			onerror: err => {
+				resetWorkbookStream(true);
 				throw err; // stop retrying
 			}
 		});

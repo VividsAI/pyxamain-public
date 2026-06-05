@@ -35,6 +35,10 @@
 		$generators[] = ['value' => 'gpt-image-1-5', 'label' => __('GPT image 1.5')];
 	}
 
+	if (setting('enabled_gpt_image_2', 0) == '1') {
+		$generators[] = ['value' => 'gpt-image-2', 'label' => __('GPT image 2')];
+	}
+
 	if ($isFalAIEnabled && setting('enabled_flux_pro_kontext', 1) == '1') {
 		$generators[] = ['value' => 'flux-pro-kontext', 'label' => __('Flux Pro Kontext')];
 	}

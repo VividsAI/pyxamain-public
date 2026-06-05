@@ -97,7 +97,7 @@
 										$xAiWordDrivers = \App\Domains\Entity\EntityStats::word()
 											->filterByEngine(\App\Domains\Engine\Enums\EngineEnum::X_AI)
 											->list();
-										$current_xai_model = EntityEnum::fromSlug(setting('xai_default_model', EntityEnum::GROK_2_1212->slug()));
+										$current_xai_model = EntityEnum::fromSlug(setting('xai_default_model', EntityEnum::GROK_4_3->slug()));
 									@endphp
 									<x-model-select-list-with-change-alert :listLabel="'XAI Default Word Model'" :listId="'xai_default_model'" currentModel="{{ $current_xai_model }}" :drivers="$xAiWordDrivers" />
 								</div>

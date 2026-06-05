@@ -127,7 +127,19 @@ class ChatbotTrainingController extends Controller
         }
 
         $request->validate([
-            'file' => 'required|mimes:pdf,xls,xlsx,csv',
+            'file' => [
+                'required',
+                'file',
+                'max:25600',
+                function (string $attribute, $value, \Closure $fail): void {
+                    $allowed = ['pdf', 'xls', 'xlsx', 'csv'];
+                    $extension = strtolower($value->getClientOriginalExtension());
+
+                    if (! in_array($extension, $allowed, true)) {
+                        $fail(__('The file field must be a file of type: pdf, xls, xlsx, csv.'));
+                    }
+                },
+            ],
         ]);
 
         $file = $request->file('file');

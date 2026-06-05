@@ -13,6 +13,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Auth;
 
 class ChatbotController extends Controller
@@ -37,7 +38,7 @@ class ChatbotController extends Controller
                 ->with('channels:id,chatbot_id,channel')
                 ->where('user_id', Auth::id())
                 ->orderBy('created_at', 'desc')
-                ->paginate(perPage: 100),
+                ->paginate(perPage: 20),
             'avatars'                  => $this->service->avatars(),
             'unreadAgentMessagesCount' => $unreadAgentMessagesCount,
             'unreadAiBotMessagesCount' => $unreadAiBotMessagesCount,
@@ -47,6 +48,13 @@ class ChatbotController extends Controller
 
     public function store(ChatbotStoreRequest $request): JsonResponse|ChatbotResource
     {
+        if (Helper::appIsDemo()) {
+            return response()->json([
+                'type'    => 'error',
+                'message' => __('This feature is disabled in Demo version.'),
+            ], 403);
+        }
+
         $user = $request->user();
         $plan = $user?->activePlan();
         $chatbotLimit = $plan?->chatbot_limit;
@@ -72,7 +80,7 @@ class ChatbotController extends Controller
         if (Helper::appIsDemo()) {
             return response()->json([
                 'type'    => 'error',
-                'message' => 'This feature is disabled in Demo version.',
+                'message' => __('This feature is disabled in Demo version.'),
             ], 403);
         }
 
@@ -112,7 +120,7 @@ class ChatbotController extends Controller
         return ChatbotResource::make($chatbot);
     }
 
-    public function conversations(Request $request): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
+    public function conversations(Request $request): AnonymousResourceCollection
     {
         $chatbots = $request->user()->externalChatbots->pluck('id')->toArray();
 
@@ -121,7 +129,7 @@ class ChatbotController extends Controller
         return ChatbotConversationResource::collection($conversations);
     }
 
-    public function conversationsWithPaginate(Request $request): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
+    public function conversationsWithPaginate(Request $request): AnonymousResourceCollection
     {
         $chatbots = $request->user()->externalChatbots->pluck('id')->toArray();
 
@@ -141,11 +149,10 @@ class ChatbotController extends Controller
 
     public function delete(Request $request): JsonResponse
     {
-
         if (Helper::appIsDemo()) {
             return response()->json([
                 'type'    => 'error',
-                'message' => 'This feature is disabled in Demo version.',
+                'message' => __('This feature is disabled in Demo version.'),
             ], 403);
         }
 

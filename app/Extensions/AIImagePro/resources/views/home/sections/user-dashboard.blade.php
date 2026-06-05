@@ -201,6 +201,7 @@
                 totalPages: 1,
                 loading: false,
                 switchingTab: false,
+                creationsPollInterval: null,
 
                 init() {
                     // Load saved grid size from storage
@@ -224,6 +225,61 @@
                             this.loadImages('creations');
                         }
                     });
+
+                    window.addEventListener('ai-image-generation-started', () => {
+                        this.startCreationsPolling();
+                    });
+
+                    window.addEventListener('ai-image-pro:image-deleted', (event) => {
+                        const baseId = String(event?.detail?.baseId || '').trim();
+                        if (!baseId) {
+                            return;
+                        }
+
+                        this.images = this.images.filter((image) => {
+                            const imageId = String(image?.id || '');
+                            return imageId !== baseId && !imageId.startsWith(`${baseId}-`);
+                        });
+
+                        this.selectedImages = this.selectedImages.filter((imageId) => {
+                            const normalizedId = String(imageId || '');
+                            return normalizedId !== baseId && !normalizedId.startsWith(`${baseId}-`);
+                        });
+
+                        this.$nextTick(() => {
+                            this.$refs.masonryGrid?.dispatchEvent(new CustomEvent('masonry:layout'));
+                        });
+                    });
+                },
+
+                startCreationsPolling() {
+                    if (this.creationsPollInterval) {
+                        return;
+                    }
+
+                    this.creationsPollInterval = setInterval(async () => {
+                        try {
+                            const response = await fetch('{{ route('ai-image-pro.stats') }}');
+                            const data = await response.json();
+
+                            if (this.activeTab === 'creations') {
+                                await this.loadImages('creations');
+                            }
+
+                            if ((data.in_progress_count || 0) === 0) {
+                                this.stopCreationsPolling();
+                            }
+                        } catch (error) {
+                            console.error('Creations polling error:', error);
+                        }
+                    }, 5000);
+                },
+
+                stopCreationsPolling() {
+                    if (this.creationsPollInterval) {
+                        clearInterval(this.creationsPollInterval);
+                        this.creationsPollInterval = null;
+                    }
                 },
 
                 getInitialTabFromSlug() {

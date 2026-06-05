@@ -121,6 +121,10 @@
 
 .multi-model-response-wrap {
 
+	.multi-model-response-suggestions {
+		grid-column: 1 / -1;
+	}
+
 	.chat-content-container {
 		@apply w-full border rounded-md py-5 px-7 transition-colors;
 	}

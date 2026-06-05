@@ -1,5 +1,15 @@
 (async function () {
 	const scriptTag = document.currentScript;
+
+	if (!scriptTag) {
+		return;
+	}
+
+	// Dashboard editor uses an inline preview — skip injecting the live iframe widget here.
+	if (/\/dashboard\/chatbot(?:\/|$)/.test(window.location.pathname)) {
+		return;
+	}
+
 	const url = new URL(scriptTag.getAttribute('src'));
 	const iframeWidth = scriptTag.getAttribute('data-iframe-width');
 	const iframeHeight = scriptTag.getAttribute('data-iframe-height');
@@ -61,22 +71,32 @@
 		return null;
 	}
 
-	const config = await getChatbotDetails();
-
-	if (!config) {
-		console.error('Failed to load chatbot configuration');
-		return;
-	}
-
 	if (!iFrameUrl) {
 		console.error('Iframe source is not set');
 		return;
 	}
 
-	if (!isTrustedDomain){
-		console.log(`🚫 Chatbot blocked: "${currentDomain}" is not in the list of trusted domains.`);
-		return;
-	}
+	const configPromise = getChatbotDetails();
+	let config = {
+		...defaultConfig,
+	};
+
+	configPromise.then((apiConfig) => {
+		if (!apiConfig) {
+			console.error('Failed to load chatbot configuration');
+			document.querySelector('#lqd-ext-chatbot-wrap')?.remove();
+			return;
+		}
+
+		if (!isTrustedDomain) {
+			console.log(`🚫 Chatbot blocked: "${currentDomain}" is not in the list of trusted domains.`);
+			document.querySelector('#lqd-ext-chatbot-wrap')?.remove();
+			return;
+		}
+
+		Object.assign(config, apiConfig);
+		updateTriggerFromConfig();
+	});
 
 	function getBubbleCloseButton() {
 
@@ -87,13 +107,48 @@
 		</button>`;
 	}
 
+	function getAvatarSrc() {
+		if (!config.avatar) {
+			return '';
+		}
+
+		return config.avatar.startsWith('http')
+			? config.avatar
+			: `${chatbotHostOrigin}${config.avatar.startsWith('/') ? config.avatar : `/${config.avatar}`}`;
+	}
+
+	function updateTriggerFromConfig() {
+		const chatbotWrap = document.querySelector('#lqd-ext-chatbot-wrap');
+		const avatarSrc = getAvatarSrc();
+		const triggerBtn = document.querySelector('.lqd-ext-chatbot-trigger:not(.lqd-ext-chatbot-trigger-mobile)');
+
+		if (!chatbotWrap) {
+			return;
+		}
+
+		if (avatarSrc && triggerBtn) {
+			let img = document.getElementById('lqd-ext-chatbot-trigger-img');
+
+			if (!img) {
+				triggerBtn.insertAdjacentHTML('afterbegin', `<img id="lqd-ext-chatbot-trigger-img" src="${avatarSrc}" alt="${config.title || ''}" />`);
+			} else {
+				img.src = avatarSrc;
+				img.alt = config.title || '';
+			}
+		}
+
+		applyConfigStyling(chatbotWrap);
+	}
+
 	function getTriggerButton() {
+		const avatarSrc = getAvatarSrc();
+
 		return `<button class="lqd-ext-chatbot-trigger" type="button">
-			<img
+			${avatarSrc ? `<img
 				id="lqd-ext-chatbot-trigger-img"
-				src="${config.avatar.startsWith('http') ? config.avatar : `${chatbotHostOrigin}${config.avatar.startsWith('/') ? config.avatar : `/${config.avatar}`}`}"
+				src="${avatarSrc}"
 				alt="${config.title}"
-			/>
+			/>` : ''}
 			<span id="lqd-ext-chatbot-trigger-icon">
 				<svg width="16" height="10" viewBox="0 0 16 10" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
 					<path d="M8 9.07814L0.75 1.82814L2.44167 0.136475L8 5.69481L13.5583 0.136475L15.25 1.82814L8 9.07814Z"/>
@@ -158,7 +213,7 @@
 			const promo = config.promo_banner || {};
 			const promoImage = promo.image
 				? `<div class="lqd-ext-chatbot-promo-image">
-					<img src="${promo.image}" alt="" />
+					<img src="${promo.image.startsWith('http') ? promo.image : `${chatbotHostOrigin}${promo.image.startsWith('/') ? promo.image : `/${promo.image}`}`}" alt="" />
 				</div>`
 				: '';
 			const promoTitle = promo.title
@@ -686,7 +741,6 @@
     <div id="lqd-ext-chatbot-iframe-wrap">
         ${iFrameUrl ? `
             <iframe
-                src="${iFrameUrl}"
                 title="${config.title}"
                 frameborder="0"
                 allowfullscreen
@@ -695,29 +749,6 @@
                 id="lqd-ext-chatbot-iframe"
                 name="lqd-ext-chatbot-iframe"
                 crossOrigin="anonymous"
-                onload="
-                    const wrapper = document.querySelector('#lqd-ext-chatbot-wrap');
-                    window.addEventListener('message', event => {
-                        if ( event.origin !== '${chatbotHostOrigin}' || event.data.type !== 'lqd-ext-chatbot-response-styling' || !wrapper ) return;
-                        const { styles, attrs } = event.data.data;
-                        Object.entries(styles).forEach(([key, value]) => {
-                            if ( key === '--lqd-ext-chat-window-w' && ${iframeWidth ? true : false} ) {
-                                return wrapper.style.setProperty(key, '${parseInt(iframeWidth, 10)}px');
-                            } else if ( key === '--lqd-ext-chat-window-h' && ${iframeHeight ? true : false} ) {
-                                return wrapper.style.setProperty(key, '${parseInt(iframeHeight, 10)}px');
-                            }
-                            wrapper.style.setProperty(key, value);
-                        });
-                        Object.entries(attrs).forEach(([key, value]) => {
-                            wrapper.setAttribute(key, value);
-                        });
-                        wrapper.setAttribute('data-ready', 'true');
-                    });
-
-                    this.contentWindow.postMessage({
-                        type: 'lqd-ext-chatbot-request-styling',
-                    }, '${chatbotHostOrigin}');
-                "
             ></iframe>` : `
         <p class="lqd-ext-chatbot-not-loaded">Could not setup the chatbot</p>
         `}
@@ -738,20 +769,120 @@
 	const triggers = document.querySelectorAll('.lqd-ext-chatbot-trigger');
 	const iframe = document.querySelector('#lqd-ext-chatbot-iframe');
 	let open = false;
+	let iframeLoaded = false;
 
-	// Trigger button click handler
+	const applyIframeStyling = (wrapper, { styles, attrs }) => {
+		Object.entries(styles).forEach(([key, value]) => {
+			if (key === '--lqd-ext-chat-window-w' && iframeWidth) {
+				return wrapper.style.setProperty(key, `${parseInt(iframeWidth, 10)}px`);
+			}
+
+			if (key === '--lqd-ext-chat-window-h' && iframeHeight) {
+				return wrapper.style.setProperty(key, `${parseInt(iframeHeight, 10)}px`);
+			}
+
+			if (value) {
+				wrapper.style.setProperty(key, value);
+			}
+		});
+
+		Object.entries(attrs).forEach(([key, value]) => {
+			if (value) {
+				wrapper.setAttribute(key, value);
+			}
+		});
+
+		wrapper.setAttribute('data-ready', 'true');
+	};
+
+	const applyConfigStyling = (wrapper) => {
+		const styles = {};
+
+		if (config.color) {
+			styles['--lqd-ext-chat-primary'] = config.color;
+		}
+
+		if (config.trigger_avatar_size) {
+			styles['--lqd-ext-chat-trigger-w'] = config.trigger_avatar_size;
+			styles['--lqd-ext-chat-trigger-h'] = config.trigger_avatar_size;
+		}
+
+		applyIframeStyling(wrapper, {
+			styles,
+			attrs: {
+				'data-pos-x': config.position || 'right',
+				'data-pos-y': config.position_y || 'bottom',
+			},
+		});
+
+		if (iframeWidth) {
+			wrapper.style.setProperty('--lqd-ext-chat-window-w', `${parseInt(iframeWidth, 10)}px`);
+		}
+
+		if (iframeHeight) {
+			wrapper.style.setProperty('--lqd-ext-chat-window-h', `${parseInt(iframeHeight, 10)}px`);
+		}
+	};
+
+	const loadIframe = () => {
+		if (!iframe || iframeLoaded || !iFrameUrl) {
+			return;
+		}
+
+		iframeLoaded = true;
+		iframe.src = iFrameUrl;
+
+		iframe.addEventListener('load', () => {
+			try {
+				iframe.contentWindow.postMessage({
+					type: 'lqd-ext-chatbot-request-styling',
+				}, chatbotHostOrigin);
+			} catch (error) {
+				console.error('Chatbot iframe styling request failed:', error);
+			}
+		}, { once: true });
+	};
+
+	const preloadIframe = () => {
+		const run = () => loadIframe();
+
+		if ('requestIdleCallback' in window) {
+			requestIdleCallback(run, { timeout: 1500 });
+		} else {
+			setTimeout(run, 200);
+		}
+	};
+
+	applyConfigStyling(chatbotWrap);
+	preloadIframe();
+
+	window.addEventListener('message', event => {
+		if (event.origin !== chatbotHostOrigin || event.data.type !== 'lqd-ext-chatbot-response-styling' || !chatbotWrap) {
+			return;
+		}
+
+		applyIframeStyling(chatbotWrap, event.data.data);
+	});
+
+	const setWindowOpen = (nextOpen) => {
+		open = nextOpen;
+		chatbotWrap.setAttribute('data-window-state', open ? 'open' : 'close');
+
+		loadIframe();
+
+		if (iframe?.contentWindow) {
+			iframe.contentWindow.postMessage({
+				type: 'lqd-ext-chatbot-window-state',
+				state: open ? 'open' : 'close',
+			}, chatbotHostOrigin);
+		}
+	};
+
+	// Trigger button click handler (down arrow / avatar — toggles open ↔ close)
 	triggers.forEach(trigger => {
 		trigger.addEventListener('click', ev => {
 			ev.preventDefault();
-			open = !open;
-			chatbotWrap.setAttribute('data-window-state', open ? 'open' : 'close');
-
-			if (iframe && iframe.contentWindow) {
-				iframe.contentWindow.postMessage({
-					type: 'lqd-ext-chatbot-window-state',
-					state: open ? 'open' : 'close',
-				}, chatbotHostOrigin);
-			}
+			setWindowOpen(!open);
 		});
 	});
 
@@ -773,8 +904,7 @@
 
 			// Open the chatbot
 			if (!open) {
-				open = true;
-				chatbotWrap.setAttribute('data-window-state', 'open');
+				setWindowOpen(true);
 			}
 
 			// Send prompt to iframe after it opens

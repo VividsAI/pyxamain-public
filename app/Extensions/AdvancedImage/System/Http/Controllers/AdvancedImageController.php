@@ -85,6 +85,10 @@ class AdvancedImageController extends Controller
             return EntityEnum::GPT_IMAGE_1_5;
         }
 
+        if (request('ai_model') === 'gpt-image-2') {
+            return EntityEnum::GPT_IMAGE_2;
+        }
+
         if ($requestedModel === 'flux-pro/kontext') {
 
             $tools = ['cleanup', 'image_relight', 'style_transfer'];
@@ -119,57 +123,72 @@ class AdvancedImageController extends Controller
         try {
             $model = $this->getModel();
         } catch (\RuntimeException $e) {
+            Cache::lock($lockKey)->release();
+
             return $this->errorResponse(__('Invalid or missing AI model.'), 422);
         }
 
         $driver = Entity::driver($model)->inputImageCount(1)->calculateCredit();
+        $creditPrep = $this->prepareImageCredits($model);
+
+        if ($creditPrep['error'] !== null) {
+            Cache::lock($lockKey)->release();
+
+            return $this->errorResponse($creditPrep['error'], 403);
+        }
 
         try {
-            $driver->redirectIfNoCreditBalance();
+            $photoData = $this->handleGeneration($request);
+
+            if ($photoData['error']) {
+                throw new Exception($photoData['message']);
+            }
+
+            if (isset($photoData['photo']['status']) && ! $photoData['photo']['status']) {
+                throw new Exception($photoData['photo']['message'] ?? __('An error occurred during image generation.'));
+            }
+
+            $data = $this->prepareUserOpenai(
+                $photoData['photo'],
+                $photoData['task_id'],
+                $photoData['task_status'],
+                $photoData['link'],
+                $creditPrep,
+            );
+
+            $aiModel = $request->get('ai_model');
+            $entityEnum = is_string($aiModel) && $aiModel !== '' ? EntityEnum::fromSlug($aiModel) : null;
+            $data['model'] = $entityEnum?->value;
+            $data['engine'] = $entityEnum?->engine()?->value;
+
+            $userOpenai = UserOpenai::query()->create($data);
+
+            Usage::getSingle()->updateImageCounts($driver->calculate());
+
+            Cache::lock($lockKey)->release();
+
+            $response = [
+                'message' => __('Generated Successfully'),
+                'status'  => 'success',
+                'type'    => 'success',
+                'data'    => array_merge($data, [
+                    'id'      => $userOpenai->getKey(),
+                    'output'  => $userOpenai->output_url,
+                    'lockKey' => $lockKey,
+                ]),
+            ];
+
+            if (Auth::check()) {
+                $response['image_credits'] = (int) (Auth::user()->refresh()->image_credits ?? 0);
+            }
+
+            return response()->json($response);
         } catch (Exception $e) {
-            return $this->errorResponse(__('You have no credits left. Please consider upgrading your plan.'));
+            Cache::lock($lockKey)->release();
+            $this->refundImageCredits($creditPrep);
+
+            return $this->errorResponse($e->getMessage());
         }
-
-        $photoData = $this->handleGeneration($request);
-
-        if ($photoData['error']) {
-            return $this->errorResponse($photoData['message']);
-        }
-
-        if (isset($photoData['photo']['status']) && ! $photoData['photo']['status']) {
-            return $this->errorResponse($photoData['photo']['message'] ?? __('An error occurred during image generation.'));
-        }
-
-        $data = $this->prepareUserOpenai(
-            $photoData['photo'],
-            $photoData['task_id'],
-            $photoData['task_status'],
-            $photoData['link']
-        );
-
-        $aiModel = $request->get('ai_model');
-        $entityEnum = is_string($aiModel) && $aiModel !== '' ? EntityEnum::fromSlug($aiModel) : null;
-        $data['model'] = $entityEnum?->value;
-        $data['engine'] = $entityEnum?->engine()?->value;
-
-        $userOpenai = UserOpenai::query()->create($data);
-
-        Usage::getSingle()->updateImageCounts($driver->calculate());
-
-        $driver->decreaseCredit();
-
-        Cache::lock($lockKey)->release();
-
-        return response()->json([
-            'message' => __('Generated Successfully'),
-            'status'  => 'success',
-            'type'    => 'success',
-            'data'    => array_merge($data, [
-                'id'      => $userOpenai->getKey(),
-                'output'  => $userOpenai->output_url,
-                'lockKey' => $lockKey,
-            ]),
-        ]);
     }
 
     private function validateRequest(Request $request): void
@@ -184,7 +203,7 @@ class AdvancedImageController extends Controller
         $model = $request->get('ai_model');
 
         return match ($model) {
-            'openai', 'gpt-image-1', 'gpt-image-1.5' => $this->handleOpenAI($request, $model),
+            'openai', 'gpt-image-1', 'gpt-image-1.5', 'gpt-image-2' => $this->handleOpenAI($request, $model),
             'freepik'                 => $this->handleFreepik($request),
             'clipdrop'                => $this->handleClipDrop($request),
             'novita'                  => $this->handleNovita($request),
@@ -318,11 +337,68 @@ class AdvancedImageController extends Controller
         ], $status);
     }
 
+    /**
+     * @return array{cost: int, is_unlimited: bool, error: string|null}
+     */
+    private function prepareImageCredits(EntityEnum $entity): array
+    {
+        if (! Auth::check()) {
+            return ['cost' => 0, 'is_unlimited' => false, 'error' => null];
+        }
+
+        $driver = Entity::driver($entity)->forUser(Auth::user());
+        $isUnlimited = $driver->isUnlimitedCredit();
+        $costPerImage = (int) ($driver->getCredit()['credit'] ?? 0);
+
+        if ($isUnlimited) {
+            return ['cost' => $costPerImage, 'is_unlimited' => true, 'error' => null];
+        }
+
+        if ($costPerImage <= 0) {
+            return [
+                'cost'         => 0,
+                'is_unlimited' => false,
+                'error'        => __('You have no credits left. Please consider upgrading your plan.'),
+            ];
+        }
+
+        if ((int) Auth::user()->image_credits < $costPerImage) {
+            return [
+                'cost'         => $costPerImage,
+                'is_unlimited' => false,
+                'error'        => __('You do not have enough image credits for the selected model.'),
+            ];
+        }
+
+        Auth::user()->decrement('image_credits', $costPerImage);
+
+        return ['cost' => $costPerImage, 'is_unlimited' => false, 'error' => null];
+    }
+
+    /**
+     * @param  array{cost: int, is_unlimited: bool, error: string|null}  $creditPrep
+     */
+    private function refundImageCredits(array $creditPrep): void
+    {
+        if (! Auth::check() || ($creditPrep['is_unlimited'] ?? false)) {
+            return;
+        }
+
+        $amount = max(0, (int) ($creditPrep['cost'] ?? 0));
+        if ($amount > 0) {
+            Auth::user()->increment('image_credits', $amount);
+        }
+    }
+
+    /**
+     * @param  array{cost: int, is_unlimited: bool, error: string|null}  $creditPrep
+     */
     private function prepareUserOpenai(
         string $photo,
         string $request_id = '',
         string $status = 'COMPLETED',
         string $link = '',
+        array $creditPrep = [],
     ): array {
         $openai = OpenAIGenerator::query()->where('slug', 'ai_image_generator')->firstOrFail();
         $aiModel = request('ai_model');
@@ -350,7 +426,9 @@ class AdvancedImageController extends Controller
                 'model'  => $aiModel,
                 'image_generator' => $responseLabel,
             ],
-            'status'     => $status,
+            'status'             => $status,
+            'model_credit_cost'  => (int) ($creditPrep['cost'] ?? 0),
+            'is_unlimited_model' => (bool) ($creditPrep['is_unlimited'] ?? false),
         ];
     }
 
@@ -367,7 +445,7 @@ class AdvancedImageController extends Controller
             'clipdrop' => 'CD',
             'novita' => 'Novita',
             'freepik' => 'Freepik',
-            'openai', 'gpt-image-1', 'gpt-image-1.5' => 'OpenAI',
+            'openai', 'gpt-image-1', 'gpt-image-1.5', 'gpt-image-2' => 'OpenAI',
             default => $model ?? 'CD',
         };
     }

@@ -12,6 +12,10 @@
             'slug' => $workbook->slug,
             'output' => $workbook->output,
             'is_generated_doc' => true,
+            'workbook' => $workbook,
+            'integrations' => $integrations ?? null,
+            'checkIntegration' => $checkIntegration ?? null,
+            'wordpressExist' => $wordpressExist ?? null,
         ])
     </div>
 
@@ -122,32 +126,51 @@
         @elseif(in_array($workbook->generator->type, ['text', 'youtube', 'rss', 'audio']))
             <form
                 class="workbook-form group/form flex flex-col gap-6"
-                onsubmit="editWorkbook('{{ $workbook->slug }}'); return false;"
+                action="{{ route('dashboard.user.openai.documents.workbook-save') }}"
                 method="POST"
+                onsubmit="event.preventDefault(); editWorkbook('{{ $workbook->slug }}'); return false;"
             >
+                <input
+                    type="hidden"
+                    name="workbook_slug"
+                    value="{{ $workbook->slug }}"
+                />
                 <x-forms.input
                     class="border-transparent font-serif text-2xl"
                     id="workbook_title"
+                    name="workbook_title"
                     placeholder="{{ __('Untitled Document...') }}"
                     value="{{ $workbook->title }}"
                 />
                 <x-forms.input
                     class="tinymce border-0 font-body"
                     id="workbook_text"
+                    name="workbook_text"
                     type="textarea"
                     rows="25"
                 >{!! $workbook->output !!}</x-forms.input>
-                <x-button
-                    class="w-full"
-                    id="workbook_button"
-                    tag="button"
-                    type="submit"
-                    variant="primary"
-                    size="lg"
-                >
-                    <span class="group-[&.loading]/form:hidden">{{ __('Save') }}</span>
-                    <span class="hidden group-[&.loading]/form:inline-block">{{ __('Please wait...') }}</span>
-                </x-button>
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <x-button
+                        class="w-full sm:flex-1"
+                        id="workbook_button"
+                        tag="button"
+                        type="button"
+                        variant="primary"
+                        size="lg"
+                        onclick="editWorkbook('{{ $workbook->slug }}')"
+                    >
+                        <span class="group-[&.loading]/form:hidden">{{ __('Save') }}</span>
+                        <span class="hidden group-[&.loading]/form:inline-block">{{ __('Please wait...') }}</span>
+                    </x-button>
+                    @include('panel.user.openai.components.workbook-integrations-publish', [
+                        'workbook' => $workbook,
+                        'integrations' => $integrations ?? null,
+                        'checkIntegration' => $checkIntegration ?? null,
+                        'wordpressExist' => $wordpressExist ?? null,
+                        'class' => 'w-full sm:w-auto',
+                        'triggerVariant' => 'ghost-shadow',
+                    ])
+                </div>
                 @csrf
             </form>
         @endif

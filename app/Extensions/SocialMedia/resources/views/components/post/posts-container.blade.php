@@ -176,7 +176,7 @@
 
                 {{-- Header --}}
                 <div class="flex items-start justify-between gap-4 mb-5">
-                    <h2 class="text-xl font-semibold">@lang('Failed Share Logs')</h2>
+                    <h2 class="text-xl font-semibold">@lang('Publishing Issue')</h2>
                     <button
                         type="button"
                         class="inline-flex items-center justify-center size-9 rounded-full border bg-background

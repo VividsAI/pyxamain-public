@@ -104,7 +104,7 @@ class AssignViewCredits extends Component
 
     public function updateEntities($key, $value): void
     {
-        $this->validate();
+        $this->validateOnly($key);
         $this->dispatch('updateEntities', $key, $value);
 
         $keys = explode('.', $key);

@@ -5,12 +5,9 @@
     </h2>
 
     <div class="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-        {{-- Newly added items --}}
-        <template
-            x-for="chatbot in chatbots.data.filter(c => c.id !== 'new_chatbot')"
-            :key="chatbot.id"
-        >
-            <x-card size="md">
+        <template x-for="chatbot in chatbots.data.filter(c => c.id !== 'new_chatbot')" :key="chatbot.id">
+            <div>
+                <x-card size="md">
                 <x-slot:head
                     class="flex items-center justify-between gap-4 border-none px-5 py-[18px]"
                 >
@@ -50,62 +47,47 @@
                         <x-slot:dropdown
                             class="min-w-[170px]"
                         >
-                            @php
-                                $dropdown_items = [
-                                    [
-                                        'label' => __('Edit'),
-                                        'link' => '#',
-                                        'attrs' => [
-                                            '@click.prevent' => 'setActiveChatbot(chatbot.id, 1, true); toggle("collapse")',
-                                        ],
-                                    ],
-                                    [
-                                        'label' => __('Customize'),
-                                        'link' => '#',
-                                        'attrs' => [
-                                            '@click.prevent' => 'setActiveChatbot(chatbot.id, 2, true); toggle("collapse")',
-                                        ],
-                                    ],
-                                    [
-                                        'label' => __('Train'),
-                                        'link' => '#',
-                                        'attrs' => [
-                                            '@click.prevent' => 'setActiveChatbot(chatbot.id, 3); toggle("collapse")',
-                                        ],
-                                    ],
-                                    [
-                                        'label' => __('Test & Embed'),
-                                        'link' => '#',
-                                        'attrs' => [
-                                            '@click.prevent' => 'setActiveChatbot(chatbot.id, 4, true); toggle("collapse")',
-                                        ],
-                                    ],
-                                ];
-
-                                if (\App\Extensions\Chatbot\System\Helpers\ChatbotHelper::existChannels()) {
-                                    $dropdown_items[] = [
-                                        'label' => __('Channel'),
-                                        'link' => '#',
-                                        'attrs' => [
-                                            '@click.prevent' => 'setActiveChatbot(chatbot.id, 5, true); toggle("collapse")',
-                                        ],
-                                    ];
-                                }
-
-                            @endphp
                             <ul class="py-1 text-xs font-medium">
-                                @foreach ($dropdown_items as $dropdown_item)
-                                    <li>
-                                        <a
-                                            class="flex px-5 py-2 text-heading-foreground transition-colors hover:bg-heading-foreground/[3%]"
-                                            href="{{ $dropdown_item['link'] }}"
-                                            @foreach ($dropdown_item['attrs'] as $attr => $value)
-                                            {{ $attr }}="{{ $value }}" @endforeach
-                                        >
-                                            @lang($dropdown_item['label'])
-                                        </a>
-                                    </li>
-                                @endforeach
+                                <li>
+                                    <a href="#"
+                                       class="flex px-5 py-2 text-heading-foreground transition-colors hover:bg-heading-foreground/[3%]"
+                                       @click.prevent="setActiveChatbot(chatbot.id, 1, true); toggle('collapse')">
+                                        @lang('Edit')
+                                    </a>
+                                </li>
+
+                                <li>
+                                    <a href="#"
+                                       class="flex px-5 py-2 text-heading-foreground transition-colors hover:bg-heading-foreground/[3%]"
+                                       @click.prevent="setActiveChatbot(chatbot.id, 2, true); toggle('collapse')">
+                                        @lang('Customize')
+                                    </a>
+                                </li>
+
+                                <li>
+                                    <a href="#"
+                                       class="flex px-5 py-2 text-heading-foreground transition-colors hover:bg-heading-foreground/[3%]"
+                                       @click.prevent="setActiveChatbot(chatbot.id, 3); toggle('collapse')">
+                                        @lang('Train')
+                                    </a>
+                                </li>
+
+                                <li>
+                                    <a href="#"
+                                       class="flex px-5 py-2 text-heading-foreground transition-colors hover:bg-heading-foreground/[3%]"
+                                       @click.prevent="setActiveChatbot(chatbot.id, 4, true); toggle('collapse')">
+                                        @lang('Test & Embed')
+                                    </a>
+                                </li>
+
+                                <li>
+                                    <a href="#"
+                                       class="flex px-5 py-2 text-heading-foreground transition-colors hover:bg-heading-foreground/[3%]"
+                                       @click.prevent="setActiveChatbot(chatbot.id, 5, true); toggle('collapse')">
+                                        @lang('Channel')
+                                    </a>
+                                </li>
+
                                 <li :class="{ 'opacity-50': submittingData, 'pointer-events-none': submittingData }">
                                     <x-forms.input
                                         class="h-[18px] w-[34px] [background-size:0.625rem]"
@@ -113,17 +95,15 @@
                                         label="{{ __('Activate') }}"
                                         type="checkbox"
                                         switcher
-                                        ::id="`active-chatbot-${chatbot.id}`"
-                                        ::checked="chatbot.active"
-                                        @change="toggleChatbotActivation(chatbot.id);"
                                         x-model="chatbot.active"
-                                        x-init="$el.closest('label').setAttribute('for', `active-chatbot-${chatbot.id}`)"
+                                        @change="toggleChatbotActivation(chatbot.id)"
+                                        x-init="$el.closest('label')?.setAttribute('for', `active-chatbot-${chatbot.id}`)"
                                     />
                                 </li>
                                 <li :class="{ 'opacity-50': submittingData, 'pointer-events-none': submittingData }">
                                     <form
                                         action="{{ route('dashboard.chatbot.delete') }}"
-                                        @submit.prevent="deleteChatbot"
+                                        @submit.prevent="deleteChatbot($event)"
                                     >
                                         <input
                                             type="hidden"
@@ -172,25 +152,16 @@
                 <div class="flex justify-between">
                     <div
                         class="inline-flex items-center gap-1.5 rounded-full border px-1.5 py-1 text-[12px] font-medium leading-none transition-all [&.lqd-active]:text-green-500 [&.lqd-passive]:bg-heading-foreground/5 [&.lqd-passive]:text-heading-foreground"
-                        :class="{
-                            'lqd-active': chatbot.active,
-                            'lqd-passive': !chatbot.active
-                        }"
+                        x-bind:class="{ 'lqd-active': chatbot.active, 'lqd-passive': !chatbot.active }"
                     >
-                        <x-tabler-check
-                            class="size-4"
-                            ::class="{ hidden: !chatbot.active }"
-                        />
-                        <span
-                            class="inline-flex min-h-4 items-center"
-                            :class="{ hidden: !chatbot.active }"
-                        >
+                        <span x-show="chatbot.active" class="inline-flex items-center">
+                            <x-tabler-check class="size-4" />
+                        </span>
+
+                        <span class="inline-flex min-h-4 items-center" x-show="chatbot.active">
                             @lang('Active')
                         </span>
-                        <span
-                            class="inline-flex min-h-4 items-center"
-                            :class="{ hidden: chatbot.active }"
-                        >
+                        <span class="inline-flex min-h-4 items-center" x-show="!chatbot.active">
                             @lang('Passive')
                         </span>
                     </div>
@@ -204,13 +175,11 @@
                         <template x-if="chatbot?.channels?.some(c => c.channel === 'telegram')">
                             <x-tabler-brand-telegram class="size-5" />
                         </template>
-                        <template x-if="chatbot?.channels?.some(c => c.channel === 'instagram')">
-                            <x-tabler-brand-instagram class="size-5" />
-                        </template>
                         <x-tabler-world-upload class="size-5" />
                     </div>
                 </div>
             </x-card>
+            </div>
         </template>
     </div>
 </div>

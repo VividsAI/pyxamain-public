@@ -3,10 +3,12 @@
 namespace App\Extensions\AiChatProImageChat\System\Http\Controllers;
 
 use App\Domains\Entity\Models\Entity;
+use App\Extensions\AIImagePro\System\Services\AIImageProService;
 use App\Extensions\AiChatProImageChat\System\Services\AIChatImageService;
 use App\Extensions\AiChatProImageChat\System\Services\AIChatImageToolsService;
 use App\Helpers\Classes\ApiHelper;
 use App\Helpers\Classes\Helper;
+use App\Helpers\Classes\MarketplaceHelper;
 use App\Http\Controllers\Controller;
 use App\Models\Chatbot\Chatbot;
 use App\Models\ChatCategory;
@@ -23,8 +25,11 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
+use Throwable;
 
 class AiChatProImageChatController extends Controller
 {
@@ -148,9 +153,15 @@ class AiChatProImageChatController extends Controller
                 })
                 ->get();
         }
-        $tempChat = false;
 
-        $activeImageModels = AIChatImageService::getActiveImageModels();
+        $activeImageModels = AIChatImageService::getChatModelsWithImageUpload();
+
+        $creditMaps = MarketplaceHelper::isRegistered('ai-image-pro')
+            ? AIImageProService::getImageCreditMapsForUser(auth()->user())
+            : ['imageModelCreditsMap' => [], 'imageModelUnlimitedMap' => []];
+        $imageModelCreditsMap = $creditMaps['imageModelCreditsMap'] ?? [];
+        $imageModelUnlimitedMap = $creditMaps['imageModelUnlimitedMap'] ?? [];
+        $userImageCredits = (int) (auth()->user()?->image_credits ?? 0);
 
         return view('ai-chat-pro-image-chat::index', compact(
             'generators',
@@ -164,12 +175,14 @@ class AiChatProImageChatController extends Controller
             'apikeyPart1',
             'apikeyPart2',
             'apikeyPart3',
-            'tempChat',
             'apiUrl',
             'lastThreeMessage',
             'chat_completions',
             'models',
-            'activeImageModels'
+            'activeImageModels',
+            'imageModelCreditsMap',
+            'imageModelUnlimitedMap',
+            'userImageCredits',
         ));
     }
 
@@ -318,16 +331,8 @@ class AiChatProImageChatController extends Controller
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
-        // Get the associated image record (the one that was successfully completed)
-        $imageRecord = $message->aiChatProImages()
-            ->where('status', \App\Enums\AiImageStatusEnum::COMPLETED)
-            ->latest()
-            ->first();
-
-        if (! $imageRecord) {
-            // Fallback: try to get any image record for this message
-            $imageRecord = $message->aiChatProImages()->latest()->first();
-        }
+        // Use the latest record so in-flight pending/processing jobs are returned for UI polling.
+        $imageRecord = $message->aiChatProImages()->latest()->first();
 
         if (! $imageRecord) {
             return response()->json(['error' => 'No image data found for this message'], 404);
@@ -345,18 +350,117 @@ class AiChatProImageChatController extends Controller
         }
 
         return response()->json([
-            'prompt'           => $imageRecord->prompt,
-            'model'            => $imageRecord->model,
-            'engine'           => $imageRecord->engine,
-            'style'            => $params['style'] ?? null,
-            'aspect_ratio'     => $params['aspect_ratio'] ?? null,
-            'image_count'      => $params['image_count'] ?? 1,
-            'image_reference'  => $params['image_reference'] ?? null,
-            'generated_images' => $generatedImages,
-            'generated_image'  => $firstGeneratedImage,
-            'message_input'    => $message->input,
-            'message_images'   => $message->images,
+            'prompt'               => $imageRecord->prompt,
+            'model'                => $imageRecord->model,
+            'engine'               => $imageRecord->engine,
+            'style'                => $params['style'] ?? null,
+            'aspect_ratio'         => $params['aspect_ratio'] ?? null,
+            'image_count'          => $params['image_count'] ?? 1,
+            'image_reference'      => $params['image_reference'] ?? null,
+            'generated_images'     => $generatedImages,
+            'generated_image'      => $firstGeneratedImage,
+            'paths'                => $generatedImages,
+            'status'               => $imageRecord->status->value,
+            'record_id'            => $imageRecord->id,
+            'suggestions_response' => $imageRecord->suggestions_response ?? [],
+            'message_input'        => $message->input,
+            'message_images'       => $message->images,
         ]);
+    }
+
+    public function downloadMessageImage(Request $request, int $messageId, int $index = 0): Response
+    {
+        $message = UserOpenaiChatMessage::findOrFail($messageId);
+
+        if (Auth::check() && $message->user_id !== Auth::id()) {
+            abort(403, __('You can only download your own images.'));
+        }
+
+        $generatedImages = [];
+        $imageRecord = null;
+
+        $completedRecords = $message->aiChatProImages()
+            ->where('status', \App\Enums\AiImageStatusEnum::COMPLETED)
+            ->orderBy('id')
+            ->get();
+
+        foreach ($completedRecords as $record) {
+            foreach ((array) ($record->generated_images ?? []) as $imagePath) {
+                if ($imagePath) {
+                    $generatedImages[] = (string) $imagePath;
+                }
+            }
+
+            if ($imageRecord === null) {
+                $imageRecord = $record;
+            }
+        }
+
+        if (! $imageRecord || ! array_key_exists($index, $generatedImages)) {
+            abort(404, __('Image not found.'));
+        }
+
+        $imageUrl = (string) $generatedImages[$index];
+        $payload = $this->resolveImagePayload($imageUrl);
+
+        if (! $payload || empty($payload['binary'])) {
+            abort(404, __('Unable to download image.'));
+        }
+
+        $mimeType = (string) ($payload['mime'] ?: 'image/png');
+        $extension = mimeToExtension($mimeType) ?: (pathinfo(parse_url($imageUrl, PHP_URL_PATH) ?: '', PATHINFO_EXTENSION) ?: 'png');
+        $baseName = Str::slug((string) ($imageRecord->prompt ?: 'ai-image'));
+        $baseName = $baseName !== '' ? $baseName : 'ai-image';
+        $filename = "{$baseName}-{$imageRecord->id}-{$index}.{$extension}";
+
+        return response($payload['binary'], 200, [
+            'Content-Type'           => $mimeType,
+            'Content-Disposition'    => 'attachment; filename="' . $filename . '"',
+            'Content-Length'         => (string) strlen($payload['binary']),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-store, no-cache, must-revalidate',
+            'Pragma'                 => 'no-cache',
+        ]);
+    }
+
+    private function resolveImagePayload(string $imageUrl): ?array
+    {
+        if (str_starts_with($imageUrl, 'data:image')) {
+            if (! preg_match('/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/', $imageUrl, $matches)) {
+                return null;
+            }
+
+            $binary = base64_decode(str_replace(' ', '+', $matches[2]), true);
+            if ($binary === false) {
+                return null;
+            }
+
+            return [
+                'binary' => $binary,
+                'mime'   => $matches[1],
+            ];
+        }
+
+        try {
+            $response = Http::timeout(120)->get($imageUrl);
+            if (! $response->successful()) {
+                return null;
+            }
+
+            $mimeType = $response->header('Content-Type');
+            if (is_string($mimeType)) {
+                $mimeType = trim(strtok($mimeType, ';'));
+            } else {
+                $mimeType = '';
+            }
+
+            return [
+                'binary' => $response->body(),
+                'mime'   => $mimeType ?: 'image/png',
+            ];
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     public function edit(): View

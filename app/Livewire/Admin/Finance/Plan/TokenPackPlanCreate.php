@@ -34,6 +34,7 @@ class TokenPackPlanCreate extends Component
             'plan.price'              => 'required_if:step,1|numeric|min:0',
             'plan.video_credits'      => 'required_if:step,1|integer|min:0',
             'plan.image_credits'      => 'required_if:step,1|integer|min:0',
+            'plan.skills_limit'       => 'required_if:step,1|integer|min:0',
             'plan.price_tax_included' => 'nullable|boolean',
             'plan.features'           => 'required_if:step,1|string|max:15000',
             'plan.type'               => 'nullable',

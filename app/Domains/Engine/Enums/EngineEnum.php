@@ -155,6 +155,35 @@ enum EngineEnum: string implements Contracts\WithStringBackedEnum
         };
     }
 
+    /**
+     * Default brand logo path (relative to public/) for entities of this engine.
+     */
+    public function defaultLogoPath(): ?string
+    {
+        $path = match ($this) {
+            self::OPEN_AI          => 'upload/enginelogo/openai.svg',
+            self::DEEP_SEEK        => 'upload/enginelogo/deepseek_logo.svg',
+            self::ANTHROPIC        => 'upload/enginelogo/claude_logo.svg',
+            self::GEMINI           => 'upload/enginelogo/gemini_logo.svg',
+            self::PERPLEXITY       => 'upload/enginelogo/Perplexity_logo.svg',
+            self::SERPER           => 'upload/enginelogo/serper_logo.png',
+            self::X_AI             => 'upload/enginelogo/Grok_logo.png',
+            self::STABLE_DIFFUSION => 'upload/enginelogo/stability.svg',
+            self::OPEN_ROUTER      => 'upload/enginelogo/openrouter.svg',
+            self::FAL_AI           => 'upload/enginelogo/fal_ai_logo_1772685463.png',
+            self::GOOGLE           => 'upload/enginelogo/google-ai-studio-icon.svg',
+            self::TOGETHER         => 'upload/enginelogo/meta-color.svg',
+            self::PI_API           => 'upload/enginelogo/fal-ai-icon-seeklogo.png',
+            default                => null,
+        };
+
+        if ($path === null || is_file(public_path($path))) {
+            return $path;
+        }
+
+        return null;
+    }
+
     public function driverClass(): string
     {
         return match ($this) {
@@ -247,6 +276,7 @@ enum EngineEnum: string implements Contracts\WithStringBackedEnum
                 EntityEnum::GPT_4_O_MINI_SEARCH_PREVIEW,
                 EntityEnum::GPT_IMAGE_1,
                 EntityEnum::GPT_IMAGE_1_5,
+                EntityEnum::GPT_IMAGE_2,
                 EntityEnum::SORA_2,
                 EntityEnum::SORA_2_PRO,
                 EntityEnum::SORA_2_PRO_STORYBOARD,
@@ -501,7 +531,7 @@ enum EngineEnum: string implements Contracts\WithStringBackedEnum
             self::TOPVIEW  => [EntityEnum::AD_MARKETING_VIDEO_TOPVIEW],
             self::VIZARD   => [EntityEnum::AI_CLIP_VIZARD],
             self::KLAP     => [EntityEnum::AI_CLIP_KLAP],
-            self::X_AI     => [EntityEnum::fromSlug(setting('xai_default_model', EntityEnum::GROK_2_1212->slug()))],
+            self::X_AI     => [EntityEnum::fromSlug(setting('xai_default_model', EntityEnum::GROK_4_3->slug()))],
 
             self::AI_ML_MINIMAX     => [EntityEnum::MUSIC_01],
             self::UNSPLASH          => [EntityEnum::UNSPLASH],
@@ -535,7 +565,7 @@ enum EngineEnum: string implements Contracts\WithStringBackedEnum
             self::ANTHROPIC        => EntityEnum::fromSlug(setting('anthropic_default_model', EntityEnum::CLAUDE_3_OPUS->slug())),
             self::GEMINI           => EntityEnum::fromSlug(setting('gemini_default_model', EntityEnum::GEMINI_3_FLASH->slug())),
             self::DEEP_SEEK        => EntityEnum::fromSlug(setting('deepseek_default_model', EntityEnum::DEEPSEEK_CHAT->slug())),
-            self::X_AI             => EntityEnum::fromSlug(setting('xai_default_model', EntityEnum::GROK_2_1212->slug())),
+            self::X_AI             => EntityEnum::fromSlug(setting('xai_default_model', EntityEnum::GROK_4_3->slug())),
             default                => throw new Exception('No default model found for engine ' . $this->value),
         };
     }

@@ -580,44 +580,10 @@
                             </div>
 
                             <div x-show="!isImageOnlyPlatform()">
-                                <div class="mb-2 flex items-center justify-between">
+                                <div class="mb-2">
                                     <label class="flex items-center gap-1.5 text-2xs font-medium text-heading-foreground">
                                         @lang('Select Custom Video')
                                     </label>
-                                    <x-modal
-                                        class:modal-head="border-b-0"
-                                        class:modal-body="pt-3"
-                                        class:modal-container="max-w-[720px]"
-                                    >
-                                        <x-slot:trigger
-                                            class="text-2xs"
-                                            type="button"
-                                            variant="link"
-                                            size="sm"
-                                        >
-                                            @lang('Generate with AI')
-                                        </x-slot:trigger>
-                                        <x-slot:modal>
-                                            <h3 class="mb-3.5">@lang('Generate Video')</h3>
-                                            <div class="space-y-4">
-                                                <x-forms.input
-                                                    class:label="text-heading-foreground"
-                                                    type="textarea"
-                                                    size="lg"
-                                                    label="{{ __('Video Prompt') }}"
-                                                    x-model="videoPrompt"
-                                                    rows="6"
-                                                />
-                                                <div class="text-2xs opacity-60">
-                                                    <span x-text="(videoPrompt || '').length"></span>/<span>{{ $limit ?? 2000 }}</span>
-                                                </div>
-                                                <div class="flex gap-3">
-                                                    <x-button class="w-full text-2xs font-semibold" variant="secondary" type="button" @click.prevent="generateVideoFromModal(() => modalOpen = false)">@lang('Generate')</x-button>
-                                                    <x-button class="w-full text-2xs font-semibold" variant="outline" type="button" @click.prevent="modalOpen = false">@lang('Cancel')</x-button>
-                                                </div>
-                                            </div>
-                                        </x-slot:modal>
-                                    </x-modal>
                                 </div>
                                 <div class="rounded-[10px] border border-dashed border-foreground/10 transition"
                                      @dragover.prevent="$el.classList.add('border-primary', 'bg-primary/10')"

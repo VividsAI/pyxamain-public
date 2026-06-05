@@ -1,5 +1,26 @@
 @use '../../../../../../resources/views/default/scss/components/progressive-blur';
 
+@config '../../../../../../tailwind.external-chatbot.config.js';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+	.lqd-ext-chatbot {
+		--primary: var(--lqd-ext-chat-primary);
+		--primary-foreground: var(--lqd-ext-chat-primary-foreground);
+		--background: hsl(from var(--lqd-ext-chat-window-bg) h s l);
+		--foreground: 0 0% 13%;
+	}
+}
+
+@layer components {
+	[x-cloak] {
+		display: none !important;
+	}
+}
+
 @keyframes lqd-ext-chat-spin {
 	0% {
 		transform: rotate(0deg);
@@ -195,7 +216,15 @@ body:has(> .lqd-ext-chatbot:only-child) {
 		// height: var(--lqd-ext-chat-window-h);
 		width: 100vw;
 		height: 100vh;
+		min-height: 100%;
 		background-color: var(--lqd-ext-chat-window-bg);
+
+		&-contents-wrap {
+			flex: 1 1 auto;
+			min-height: 0;
+			width: 100%;
+			position: relative;
+		}
 		// box-shadow: 0 5px 40px hsl(0 0% 0% / 16%);
 		border-radius: 12px;
 		overflow: hidden;
@@ -336,10 +365,36 @@ body:has(> .lqd-ext-chatbot:only-child) {
 		}
 
 		&-loader {
+			z-index: 20;
 
 			svg {
 				animation: lqd-ext-chat-spin 0.75s linear infinite;
 			}
+		}
+
+		&-form {
+
+			button {
+				appearance: none;
+				-webkit-appearance: none;
+				border: none;
+				background: transparent;
+				outline: none;
+				box-shadow: none;
+				cursor: pointer;
+				color: inherit;
+				padding: 0;
+			}
+		}
+	}
+
+	&[data-fetching=true] {
+
+		.lqd-ext-chatbot-floating-bar,
+		.lqd-ext-chatbot-window-foot {
+			opacity: 0;
+			visibility: hidden;
+			pointer-events: none;
 		}
 	}
 
@@ -423,10 +478,47 @@ body:has(> .lqd-ext-chatbot:only-child) {
 
 	&[data-fetching=false] {
 
+		.lqd-ext-chatbot-floating-bar,
+		.lqd-ext-chatbot-window-foot {
+			opacity: 1;
+			visibility: visible;
+		}
+
 		.lqd-ext-chatbot-window-loader {
 			opacity: 0;
 			visibility: hidden;
+			pointer-events: none;
 			transition-delay: 100ms;
+		}
+	}
+
+	&-floating-bar {
+
+		> div > button {
+			appearance: none;
+			-webkit-appearance: none;
+			border: none;
+			background: transparent;
+			outline: none;
+			box-shadow: none;
+			cursor: pointer;
+			color: rgb(0 0 0 / 55%);
+			font-family: inherit;
+			text-decoration: none;
+
+			svg {
+				color: currentColor;
+			}
+
+			&:hover {
+				color: rgb(0 0 0 / 85%);
+			}
+
+			&.active {
+				color: var(--lqd-ext-chat-primary);
+				font-weight: 600;
+				text-decoration: none;
+			}
 		}
 	}
 }

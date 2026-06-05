@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Helpers\Classes\Helper;
 use App\Models\Concerns\HasCacheFirst;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -12,6 +13,15 @@ class Setting extends Model
     use HasFactory;
 
     protected $guarded = [];
+
+    public function getOpenaiDefaultModelAttribute(?string $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return $value;
+        }
+
+        return Helper::resolveEntityModel($value)->value;
+    }
 
     protected $casts = [
         'free_open_ai_items' => 'array',

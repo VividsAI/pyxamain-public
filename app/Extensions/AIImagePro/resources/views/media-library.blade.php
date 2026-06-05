@@ -344,15 +344,6 @@
                                                             class="w-full justify-start !rounded-md text-start text-2xs font-medium hover:transform-none hover:shadow-none"
                                                             variant="ghost"
                                                             href="#"
-                                                            @click.prevent="editWithEditor(image)"
-                                                        >
-                                                            <x-tabler-scissors class="size-4 shrink-0" />
-                                                            {{ __('Open with Editor') }}
-                                                        </x-button>
-                                                        <x-button
-                                                            class="w-full justify-start !rounded-md text-start text-2xs font-medium hover:transform-none hover:shadow-none"
-                                                            variant="ghost"
-                                                            href="#"
                                                             @click.prevent="openWithCreativeSuite(image)"
                                                             x-show="isCreativeSuiteInstalled"
                                                         >

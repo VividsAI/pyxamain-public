@@ -24,10 +24,9 @@
                             <x-form.checkbox
                                 class:input="lg:!h-[18px] lg:!w-[34px] lg:![background-position:10%_50%] lg:![background-size:8px] lg:checked:![background-position:90%_50%]"
                                 position="left"
-                                wire:model="entities.{{ $defaultModel->engine()->slug() }}.{{ $defaultModel->slug() }}.isUnlimited"
+                                wire:model.live="entities.{{ $defaultModel->engine()->slug() }}.{{ $defaultModel->slug() }}.isUnlimited"
                                 wire:change="updateEntities('entities.{{ $defaultModel->engine()->slug() }}.{{ $defaultModel->slug() }}.isUnlimited', $event.target.checked)"
                                 name="entities[{{ $defaultModel->engine()->slug() }}][{{ $defaultModel->slug() }}][isUnlimited]"
-                                :checked="$entities[$defaultModel->engine()->slug()][$defaultModel->slug()]['isUnlimited'] ?? false"
                                 label="{{ __('Unlimited') }}"
                                 size="sm"
                             />
@@ -105,10 +104,9 @@
                                             <x-form.checkbox
                                                 class:input="lg:!h-[18px] lg:!w-[34px] lg:![background-position:10%_50%] lg:![background-size:8px] lg:checked:![background-position:90%_50%]"
                                                 position="left"
-                                                wire:model="entities.{{ $entity->engine->slug() }}.{{ $entity->key->slug() }}.isUnlimited"
+                                                wire:model.live="entities.{{ $entity->engine->slug() }}.{{ $entity->key->slug() }}.isUnlimited"
                                                 wire:change="updateEntities('entities.{{ $entity->engine->slug() }}.{{ $entity->key->slug() }}.isUnlimited', $event.target.checked)"
                                                 name="entities[{{ $entity->engine->slug() }}][{{ $entity->key->slug() }}][isUnlimited]"
-                                                :checked="$entities[$entity->engine->slug()][$entity->key->slug()]['isUnlimited'] ?? false"
                                                 label="{{ __('Unlimited') }}"
                                             />
                                         </div>

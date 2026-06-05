@@ -7,8 +7,11 @@ use App\Extensions\AdvancedImage\System\Services\AdvancedNovitaService;
 use App\Extensions\AdvancedImage\System\Services\FalAIService;
 use App\Extensions\AdvancedImage\System\Services\NanoBananaService;
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Models\UserOpenai;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Auth;
+use Throwable;
 
 class AdvancedImageStatusController extends Controller
 {
@@ -37,25 +40,66 @@ class AdvancedImageStatusController extends Controller
 
         // Preserve existing failure handling for async providers.
         if ($task->status === 'FAILED') {
+            $this->restoreImageCreditsIfNeeded($task);
             $errorMessage = $this->extractErrorMessage($task);
 
-            return response()->json([
+            $response = [
                 'message' => $errorMessage ?: __('Image generation failed. Please try again.'),
                 'status'  => 'error',
                 'type'    => 'error',
                 'data'    => $task,
-            ], 400);
+            ];
+
+            if (Auth::check()) {
+                $response['image_credits'] = (int) (Auth::user()->refresh()->image_credits ?? 0);
+            }
+
+            return response()->json($response, 400);
         }
 
         if ($task->output) {
             $task->output = $task->output_url;
         }
 
-        return response()->json([
+        $response = [
             'message' => __('Generated Successfully'),
             'status'  => 'success',
             'data'    => $task,
-        ]);
+        ];
+
+        if (Auth::check()) {
+            $response['image_credits'] = (int) (Auth::user()->image_credits ?? 0);
+        }
+
+        return response()->json($response);
+    }
+
+    private function restoreImageCreditsIfNeeded(UserOpenai $task): void
+    {
+        if (! $task->user_id || $task->video_credits_restored_at !== null) {
+            return;
+        }
+
+        if ($task->is_unlimited_model) {
+            $task->forceFill(['video_credits_restored_at' => now()])->saveQuietly();
+
+            return;
+        }
+
+        $amount = max(0, (int) ($task->model_credit_cost ?? 0));
+        if ($amount <= 0) {
+            return;
+        }
+
+        try {
+            $user = User::find($task->user_id);
+            if ($user) {
+                $user->increment('image_credits', $amount);
+                $task->forceFill(['video_credits_restored_at' => now()])->saveQuietly();
+            }
+        } catch (Throwable) {
+            // Do not break status polling if refund fails.
+        }
     }
 
     private function shouldCheckStatus(UserOpenai $task): bool

@@ -10,12 +10,18 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Exception;
 
 class KieAIService
 {
     public const BASE_URL = 'https://api.kie.ai';
+
+    public const FILE_UPLOAD_BASE_URL = 'https://kieai.redpandaai.co';
+
+    /** Wan V2V source video limit per KIE docs (10MB). */
+    private const WAN_V2V_MAX_VIDEO_BYTES = 10 * 1024 * 1024;
 
     /**
      * Generate video using Kie.ai API for Sora models
@@ -262,7 +268,11 @@ class KieAIService
         if (isset($params['image_url']) && $params['image_url']) {
             $imageUrl = self::handleImageUpload($params['image_url']);
             if ($imageUrl) {
-                $imageUrls[] = $imageUrl;
+                $imageUrls[] = self::resolveWanMediaUrl(
+                    $imageUrl,
+                    'images/wan-2-6-image-to-video',
+                    __('Your image file is unavailable, please replace it.')
+                );
             }
         }
 
@@ -358,9 +368,21 @@ class KieAIService
         }
         $videoUrls = array_slice(array_filter(array_values($videoUrls)), 0, 3);
 
+        $kieVideoUrls = [];
+        foreach ($videoUrls as $url) {
+            if (! is_string($url) || ! self::isHttpUrl($url)) {
+                continue;
+            }
+            $kieVideoUrls[] = self::resolveWanMediaUrl(
+                $url,
+                'videos/wan-2-6-video-to-video',
+                __('Your video file is unavailable, please replace it.')
+            );
+        }
+
         return [
             'prompt'     => $prompt,
-            'video_urls' => $videoUrls,
+            'video_urls' => $kieVideoUrls,
             'duration'   => (string) $seconds,
             'resolution' => $resolution,
         ];
@@ -1553,12 +1575,141 @@ class KieAIService
     }
 
     /**
+     * Upload a local file directly to KIE temporary storage (file-stream-upload).
+     */
+    public static function uploadFileStream(UploadedFile $file, string $uploadPath, ?int $maxBytes = null): string
+    {
+        $fileSize = $file->getSize();
+        if ($maxBytes !== null && $fileSize > $maxBytes) {
+            throw new RuntimeException(sprintf(
+                __('File is too large. Maximum size is %s MB.'),
+                (string) round($maxBytes / 1024 / 1024, 1)
+            ));
+        }
+
+        $endpoint = self::FILE_UPLOAD_BASE_URL . '/api/file-stream-upload';
+        $originalName = $file->getClientOriginalName() ?: 'upload.bin';
+        $extension = $file->guessExtension() ?: pathinfo($originalName, PATHINFO_EXTENSION) ?: 'bin';
+        // Safe name — KIE echoes fileName in downloadUrl; spaces/special chars break URL validation.
+        $fileName = Str::random(16) . '.' . $extension;
+
+        try {
+            $response = Http::withHeaders([
+                'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            ])->timeout(300)
+                ->attach(
+                    'file',
+                    file_get_contents($file->getRealPath()),
+                    $fileName
+                )
+                ->post($endpoint, [
+                    'uploadPath' => $uploadPath,
+                    'fileName'   => $fileName,
+                ]);
+
+            $data = $response->json() ?? [];
+            $fileUrl = self::extractKieUploadedFileUrl($data);
+
+            if ($response->successful() && is_string($fileUrl) && self::isKieHostedUrl($fileUrl)) {
+                return $fileUrl;
+            }
+
+            $errorMessage = $data['msg'] ?? $data['message'] ?? __('File upload to KIE failed');
+            Log::error('Kie file-stream-upload failed', [
+                'endpoint'    => $endpoint,
+                'upload_path' => $uploadPath,
+                'file_name'   => $fileName,
+                'file_size'   => $fileSize,
+                'status'      => $response->status(),
+                'response'    => $data,
+            ]);
+
+            throw new RuntimeException($errorMessage);
+        } catch (RuntimeException $e) {
+            throw $e;
+        } catch (Exception $e) {
+            Log::error('Kie file-stream-upload exception', [
+                'upload_path' => $uploadPath,
+                'error'       => $e->getMessage(),
+            ]);
+
+            throw new RuntimeException(__('File upload to KIE failed: ') . $e->getMessage());
+        }
+    }
+
+    /**
+     * Upload Wan V2V source video directly to KIE (10MB limit).
+     */
+    public static function uploadWanV2VVideo(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'videos/wan-2-6-video-to-video', self::WAN_V2V_MAX_VIDEO_BYTES);
+    }
+
+    /**
+     * Upload Wan I2V source image directly to KIE.
+     */
+    public static function uploadWanI2VImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/wan-2-6-image-to-video', 10 * 1024 * 1024);
+    }
+
+    private static function extractKieUploadedFileUrl(array $data): ?string
+    {
+        $candidates = [
+            $data['data']['fileUrl'] ?? null,
+            $data['data']['downloadUrl'] ?? null,
+            $data['fileUrl'] ?? null,
+            $data['downloadUrl'] ?? null,
+        ];
+
+        foreach ($candidates as $url) {
+            if (is_string($url) && self::isHttpUrl($url)) {
+                return $url;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Loose HTTP(S) check — KIE downloadUrl may contain unencoded spaces in the path.
+     */
+    private static function isHttpUrl(string $url): bool
+    {
+        $url = trim($url);
+        if ($url === '' || ! preg_match('#^https?://#i', $url)) {
+            return false;
+        }
+
+        $host = parse_url($url, PHP_URL_HOST);
+
+        return is_string($host) && $host !== '';
+    }
+
+    /**
+     * Ensure a Wan media URL is on KIE storage (already uploaded or URL-mirror fallback).
+     */
+    private static function resolveWanMediaUrl(string $url, string $uploadPath, string $unavailableMessage): string
+    {
+        if (self::isKieHostedUrl($url)) {
+            return $url;
+        }
+
+        $kieUrl = self::ensureKieHostedUrl($url, $uploadPath);
+        if ($kieUrl !== null && self::isKieHostedUrl($kieUrl)) {
+            return $kieUrl;
+        }
+
+        throw new RuntimeException($unavailableMessage);
+    }
+
+    /**
      * Ensure media URL is hosted on Kie's temporary file service.
      * Falls back to original URL if mirroring fails.
      */
     private static function ensureKieHostedUrl(?string $sourceUrl, string $uploadPath): ?string
     {
-        if (! is_string($sourceUrl) || ! filter_var($sourceUrl, FILTER_VALIDATE_URL)) {
+        if (! is_string($sourceUrl) || ! self::isHttpUrl($sourceUrl)) {
             return null;
         }
 
@@ -1567,7 +1718,7 @@ class KieAIService
         }
 
         try {
-            $endpoint = 'https://kieai.redpandaai.co/api/file-url-upload';
+            $endpoint = self::FILE_UPLOAD_BASE_URL . '/api/file-url-upload';
             $payload = [
                 'fileUrl'    => $sourceUrl,
                 'uploadPath' => $uploadPath,
@@ -1585,7 +1736,7 @@ class KieAIService
                 ?? $data['downloadUrl']
                 ?? null;
 
-            if ($response->successful() && is_string($mirroredUrl) && filter_var($mirroredUrl, FILTER_VALIDATE_URL)) {
+            if ($response->successful() && is_string($mirroredUrl) && self::isHttpUrl($mirroredUrl)) {
                 return $mirroredUrl;
             }
 
@@ -2058,38 +2209,10 @@ class KieAIService
             $payload['generationType'] = $generationType;
         }
 
-        // Handle image URLs - camelCase: imageUrls
-        $imageUrls = [];
-        if (isset($params['image_url']) && $params['image_url']) {
-            $imageUrl = self::handleImageUpload($params['image_url']);
-            if ($imageUrl) {
-                $imageUrls[] = $imageUrl;
-            }
-        }
-        if (isset($params['image_urls']) && is_array($params['image_urls'])) {
-            foreach ($params['image_urls'] as $file) {
-                $imageUrl = self::handleImageUpload($file);
-                if ($imageUrl) {
-                    $imageUrls[] = $imageUrl;
-                }
-            }
-        }
-        if (!empty($imageUrls)) {
+        // Kie Veo API: imageUrls — 1 image = single reference frame; 2 images = first + last frame
+        $imageUrls = self::collectVeoImageUrls($params);
+        if (! empty($imageUrls)) {
             $payload['imageUrls'] = $imageUrls;
-        }
-
-        // Handle first and last frame URLs - camelCase
-        if (isset($params['first_frame_url']) && $params['first_frame_url']) {
-            $firstFrameUrl = self::handleImageUpload($params['first_frame_url']);
-            if ($firstFrameUrl) {
-                $payload['firstFrameUrl'] = $firstFrameUrl;
-            }
-        }
-        if (isset($params['last_frame_url']) && $params['last_frame_url']) {
-            $lastFrameUrl = self::handleImageUpload($params['last_frame_url']);
-            if ($lastFrameUrl) {
-                $payload['lastFrameUrl'] = $lastFrameUrl;
-            }
         }
 
         // aspectRatio - camelCase
@@ -2116,45 +2239,105 @@ class KieAIService
             $payload['enableTranslation'] = filter_var($params['enable_translation'], FILTER_VALIDATE_BOOLEAN);
         }
 
+        if (self::veoRequiresImages($originalModel)) {
+            $imageCount = count($payload['imageUrls'] ?? []);
+            if ($imageCount === 0) {
+                throw new RuntimeException(__('First frame image and last frame image are required.'));
+            }
+            if (str_contains($originalModel, 'image-to-video') && ! str_contains($originalModel, 'reference-to-video') && $imageCount < 2) {
+                throw new RuntimeException(__('Both first frame image and last frame image are required.'));
+            }
+        }
+
         return $payload;
     }
 
     /**
+     * Collect publicly accessible image URLs for Veo generate (first/last frame or reference images).
+     *
+     * @return list<string>
+     */
+    private static function collectVeoImageUrls(array $params): array
+    {
+        $imageUrls = [];
+
+        foreach (['first_frame_url', 'last_frame_url'] as $frameKey) {
+            if (empty($params[$frameKey])) {
+                continue;
+            }
+            $url = self::handleImageUpload($params[$frameKey]);
+            if ($url) {
+                $hosted = self::ensureKieHostedUrl($url, 'images/veo');
+                if ($hosted) {
+                    $imageUrls[] = $hosted;
+                }
+            }
+        }
+
+        if (! empty($imageUrls)) {
+            return $imageUrls;
+        }
+
+        if (! empty($params['image_url'])) {
+            $url = self::handleImageUpload($params['image_url']);
+            if ($url) {
+                $hosted = self::ensureKieHostedUrl($url, 'images/veo');
+                if ($hosted) {
+                    $imageUrls[] = $hosted;
+                }
+            }
+        }
+
+        if (isset($params['image_urls']) && is_array($params['image_urls'])) {
+            foreach ($params['image_urls'] as $file) {
+                $url = self::handleImageUpload($file);
+                if ($url) {
+                    $hosted = self::ensureKieHostedUrl($url, 'images/veo');
+                    if ($hosted) {
+                        $imageUrls[] = $hosted;
+                    }
+                }
+            }
+        }
+
+        return $imageUrls;
+    }
+
+    private static function veoRequiresImages(string $originalModel): bool
+    {
+        return str_contains($originalModel, 'image-to-video')
+            || str_contains($originalModel, 'first-last-frame')
+            || str_contains($originalModel, 'reference-to-video');
+    }
+
+    /**
      * Determine generationType based on input parameters
-     * Based on Kie.ai API: TEXT_2_VIDEO, IMAGE_2_VIDEO, REFERENCE_2_VIDEO, FIRST_AND_LAST_FRAMES_2_VIDEO
+     * Based on Kie.ai API: TEXT_2_VIDEO, FIRST_AND_LAST_FRAMES_2_VIDEO, REFERENCE_2_VIDEO
      */
     private static function determineGenerationType(array $params, string $originalModel): ?string
     {
-        // Check for first and last frame
-        if (isset($params['first_frame_url']) && isset($params['last_frame_url'])) {
+        $hasFirstFrame = ! empty($params['first_frame_url']);
+        $hasLastFrame = ! empty($params['last_frame_url']);
+
+        if ($hasFirstFrame || $hasLastFrame) {
             return 'FIRST_AND_LAST_FRAMES_2_VIDEO';
         }
 
-        // Check for reference images (multiple images)
         if (isset($params['image_urls']) && is_array($params['image_urls']) && count($params['image_urls']) > 0) {
             return 'REFERENCE_2_VIDEO';
         }
 
-        // Check for single image (image-to-video)
-        if (isset($params['image_url']) && $params['image_url']) {
-            return 'IMAGE_2_VIDEO';
-        }
-
-        // Check model name for hints
-        if (str_contains($originalModel, 'reference-to-video')) {
-            return 'REFERENCE_2_VIDEO';
-        }
-        if (str_contains($originalModel, 'reference-to-video')) {
-            return 'REFERENCE_2_VIDEO';
-        }
-        if (str_contains($originalModel, 'first-last-frame')) {
+        if (! empty($params['image_url'])) {
             return 'FIRST_AND_LAST_FRAMES_2_VIDEO';
         }
-        if (str_contains($originalModel, 'image-to-video')) {
-            return 'IMAGE_2_VIDEO';
+
+        if (str_contains($originalModel, 'reference-to-video')) {
+            return 'REFERENCE_2_VIDEO';
+        }
+        if (str_contains($originalModel, 'first-last-frame') || str_contains($originalModel, 'image-to-video')) {
+            return 'FIRST_AND_LAST_FRAMES_2_VIDEO';
         }
 
-        // Default: text to video
         return 'TEXT_2_VIDEO';
     }
 
@@ -2164,17 +2347,19 @@ class KieAIService
      */
     private static function handleImageUpload($file): ?string
     {
-        // Controller now uploads files and passes URLs, so we just validate and return
-        if (is_string($file) && filter_var($file, FILTER_VALIDATE_URL)) {
-            return $file;
+        if (is_string($file) && $file !== '') {
+            if (filter_var($file, FILTER_VALIDATE_URL)) {
+                return $file;
+            }
+            if (str_starts_with($file, 'http://') || str_starts_with($file, 'https://')) {
+                return $file;
+            }
         }
 
-        // Fallback: if somehow an UploadedFile is still passed, log warning
         if ($file instanceof UploadedFile) {
             Log::warning('KieAIService received UploadedFile instead of URL - file should be uploaded in controller', [
                 'file_name' => $file->getClientOriginalName(),
             ]);
-            return null;
         }
 
         return null;

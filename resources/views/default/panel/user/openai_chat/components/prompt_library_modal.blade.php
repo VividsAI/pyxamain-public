@@ -2,7 +2,8 @@
     $promptParentCategories = collect();
     $promptChildCategories = collect();
     $isSingleColumnPromptLibraryRoute = request()->is('dashboard/user/openai/chat/pro/chat')
-        || request()->is('dashboard/user/ai-video-pro');
+        || request()->is('dashboard/user/ai-video-pro')
+        || request()->is('dashboard/user/openai/generator/ai_image_generator');
     $promptListContainerClass = $isSingleColumnPromptLibraryRoute
         ? 'grid grid-cols-1 gap-4'
         : 'grid grid-cols-1 gap-4 md:grid-cols-2';

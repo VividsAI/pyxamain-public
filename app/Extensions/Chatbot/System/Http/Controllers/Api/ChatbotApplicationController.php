@@ -2,6 +2,8 @@
 
 namespace App\Extensions\Chatbot\System\Http\Controllers\Api;
 
+use App\Domains\Engine\Enums\EngineEnum;
+use App\Domains\Entity\Enums\EntityEnum;
 use App\Extensions\Chatbot\System\Enums\InteractionType;
 use App\Extensions\Chatbot\System\Http\Requests\ChatbotHistoryStoreRequest;
 use App\Extensions\Chatbot\System\Http\Resources\Api\ChatbotConversationResource;
@@ -15,6 +17,9 @@ use App\Extensions\Chatbot\System\Models\ChatbotKnowledgeBaseArticle;
 use App\Extensions\Chatbot\System\Services\ConversationExportService;
 use App\Extensions\Chatbot\System\Services\GeneratorService;
 use App\Extensions\ChatbotAgent\System\Services\ChatbotForPanelEventAbly;
+use App\Extensions\ChatbotEcommerce\System\Http\Resources\Api\ChatbotCartResource;
+use App\Extensions\ChatbotEcommerce\System\Models\ChatbotCart;
+use App\Extensions\ChatbotReview\System\Services\ChatbotReviewService;
 use App\Helpers\Classes\Helper;
 use App\Helpers\Classes\MarketplaceHelper;
 use App\Helpers\Classes\RateLimiter\RateLimiter;
@@ -220,7 +225,7 @@ class ChatbotApplicationController extends Controller
         $cart = [];
 
         if (MarketplaceHelper::isRegistered('chatbot-ecommerce')) {
-            $cart = \App\Extensions\ChatbotEcommerce\System\Models\ChatbotCart::query()
+            $cart = ChatbotCart::query()
                 ->where('chatbot_id', $chatbot->getAttribute('id'))
                 ->where('session_id', $sessionId)
                 ->get();
@@ -229,7 +234,7 @@ class ChatbotApplicationController extends Controller
         return ChatbotResource::make($chatbot)->additional([
             'conversations' => ChatbotConversationResource::collection($conversations),
             'cart'          => MarketplaceHelper::isRegistered('chatbot-ecommerce')
-                ? \App\Extensions\ChatbotEcommerce\System\Http\Resources\Api\ChatbotCartResource::collection($cart)
+                ? ChatbotCartResource::collection($cart)
                 : [],
         ]);
     }
@@ -341,7 +346,7 @@ class ChatbotApplicationController extends Controller
             'selected_response' => ['sometimes', 'nullable', 'string'],
         ]);
 
-        $reviewService = app(\App\Extensions\ChatbotReview\System\Services\ChatbotReviewService::class);
+        $reviewService = app(ChatbotReviewService::class);
 
         $action = $request->string('action')->toString();
 
@@ -586,17 +591,17 @@ class ChatbotApplicationController extends Controller
     ) {
         $chatbot = $conversation->getAttribute('chatbot');
 
-        $defaultEngine = \App\Domains\Engine\Enums\EngineEnum::fromSlug(
-            setting('default_external_chatbot_engine', \App\Domains\Engine\Enums\EngineEnum::OPEN_AI->slug())
+        $defaultEngine = EngineEnum::fromSlug(
+            setting('default_external_chatbot_engine', EngineEnum::OPEN_AI->slug())
         );
 
         $chatModel = match ($defaultEngine) {
-            \App\Domains\Engine\Enums\EngineEnum::OPEN_AI   => $this->setting->openai_default_model ?: \App\Domains\Entity\Enums\EntityEnum::GPT_4_O->slug(),
-            \App\Domains\Engine\Enums\EngineEnum::ANTHROPIC => setting('anthropic_default_model', \App\Domains\Entity\Enums\EntityEnum::CLAUDE_3_OPUS->slug()),
-            \App\Domains\Engine\Enums\EngineEnum::GEMINI    => setting('gemini_default_model', \App\Domains\Entity\Enums\EntityEnum::GEMINI_3_FLASH->slug()),
-            \App\Domains\Engine\Enums\EngineEnum::DEEP_SEEK => setting('deepseek_default_model', \App\Domains\Entity\Enums\EntityEnum::DEEPSEEK_CHAT->slug()),
-            \App\Domains\Engine\Enums\EngineEnum::X_AI      => setting('xai_default_model', \App\Domains\Entity\Enums\EntityEnum::GROK_2_1212->slug()),
-            default                                         => $this->setting->openai_default_model ?: \App\Domains\Entity\Enums\EntityEnum::GPT_4_O->slug(),
+            EngineEnum::OPEN_AI                             => $this->setting->openai_default_model ?: EntityEnum::GPT_4_O->slug(),
+            EngineEnum::ANTHROPIC                           => setting('anthropic_default_model', EntityEnum::CLAUDE_3_OPUS->slug()),
+            EngineEnum::GEMINI                              => setting('gemini_default_model', EntityEnum::GEMINI_3_FLASH->slug()),
+            EngineEnum::DEEP_SEEK                           => setting('deepseek_default_model', EntityEnum::DEEPSEEK_CHAT->slug()),
+            EngineEnum::X_AI                                => setting('xai_default_model', EntityEnum::GROK_2_1212->slug()),
+            default                                         => $this->setting->openai_default_model ?: EntityEnum::GPT_4_O->slug(),
         };
 
         $chatbotHistory = ChatbotHistory::query()->create([

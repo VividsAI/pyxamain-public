@@ -24,21 +24,22 @@
 
     // Get AI-generated images from linked AiChatProImage records (only if extension is installed)
     $aiGeneratedImages = [];
+    $pendingImageRecords = [];
+    $primaryPendingImageRecord = null;
     if ($is_chat_pro_image) {
-        if ($message->relationLoaded('aiChatProImages')) {
-            foreach ($message->aiChatProImages as $imageRecord) {
-                if ($imageRecord->isCompleted() && !empty($imageRecord->generated_images)) {
-                    $aiGeneratedImages = array_merge($aiGeneratedImages, $imageRecord->generated_images);
-                }
-            }
-        } else {
-            $imageRecords = $message->aiChatProImages()->where('status', \App\Enums\AiImageStatusEnum::COMPLETED)->get();
-            foreach ($imageRecords as $imageRecord) {
-                if (!empty($imageRecord->generated_images)) {
-                    $aiGeneratedImages = array_merge($aiGeneratedImages, $imageRecord->generated_images);
-                }
+        $imageRecords = $message->relationLoaded('aiChatProImages')
+            ? $message->aiChatProImages
+            : $message->aiChatProImages()->get();
+
+        foreach ($imageRecords as $imageRecord) {
+            if ($imageRecord->isCompleted() && ! empty($imageRecord->generated_images)) {
+                $aiGeneratedImages = array_merge($aiGeneratedImages, $imageRecord->generated_images);
+            } elseif (in_array($imageRecord->status, [\App\Enums\AiImageStatusEnum::PENDING, \App\Enums\AiImageStatusEnum::PROCESSING], true)) {
+                $pendingImageRecords[] = $imageRecord;
             }
         }
+
+        $primaryPendingImageRecord = $pendingImageRecords[0] ?? null;
     }
 
     $isCouncilMessage = (bool) ($message->is_council ?? false) && \App\Helpers\Classes\MarketplaceHelper::isRegistered('model-council');
@@ -78,24 +79,75 @@
         data-message-id="{{ $message->id }}"
         data-title="{{ $message->tiptapContent?->title ?? 'Document' }}"
         data-model="{{ $message->model_slug ?? '' }}"
+        @if ($primaryPendingImageRecord)
+            data-pending-image-record-id="{{ $primaryPendingImageRecord->id }}"
+            data-pending-aspect-ratio="{{ $primaryPendingImageRecord->params['aspect_ratio'] ?? '1:1' }}"
+            data-pending-image-count="{{ $primaryPendingImageRecord->params['image_count'] ?? 1 }}"
+        @endif
         @if ($is_chat_pro && !empty($entityHighlights)) data-entity-highlights="{{ json_encode($entityHighlights) }}" @endif
         @class([
-            'lqd-chat-ai-bubble mb-2.5 flex max-w-full content-start items-start gap-2 animating-words-done',
+            'lqd-chat-ai-bubble group mb-2.5 flex max-w-full content-start items-start gap-2 animating-words-done',
             'w-full' => $is_multi_model_message,
             'w-auto' => !$is_multi_model_message,
+            'generating-image showing-status' => $is_chat_pro_image && $primaryPendingImageRecord,
         ])
     >
-        @if ($hasRenderableTextOutput || $hasRenderableCanvasOutput || count($aiGeneratedImages) > 0)
+        @if ($hasRenderableTextOutput || $hasRenderableCanvasOutput || count($aiGeneratedImages) > 0 || $primaryPendingImageRecord)
             <div class="lqd-chat-sender flex items-center gap-2.5">
                 <span
                     class="lqd-chat-avatar mt-0.5 inline-block size-6 shrink-0 rounded-full bg-cover bg-center"
                     style="background-image: url('{{ !empty($chat->category?->image) ? custom_theme_url($chat->category?->image, true) : url(custom_theme_url('/assets/img/auth/default-avatar.png')) }}')"
                 ></span>
-                <span class="lqd-chat-sender-name sr-only">
-                    {{ __($chat?->category?->name ?? 'AI Assistant') }}
+                <span @class([
+                    'lqd-chat-sender-name',
+                    'sr-only' => ! $primaryPendingImageRecord,
+                    'inline-grid grid-cols-1 items-center text-2xs font-medium text-heading-foreground' => $primaryPendingImageRecord,
+                ])>
+                    <span @class([
+                        'col-start-1 col-end-1 row-start-1 row-end-1 inline-block transition',
+                        'invisible opacity-0' => $primaryPendingImageRecord,
+                    ])>
+                        {{ __($chat?->category?->name ?? 'AI Assistant') }}
+                    </span>
+                    @if ($primaryPendingImageRecord)
+                        <x-shimmer-text class="col-start-1 col-end-1 row-start-1 row-end-1 inline-block">
+                            @lang('Generating Image...')
+                        </x-shimmer-text>
+                    @endif
                 </span>
             </div>
-            <div class="chat-content-container group relative max-w-[calc(100%-64px)] rounded-[2em] bg-clay text-heading-foreground dark:bg-white/[2%]">
+            <div @class([
+                'chat-content-container group relative max-w-[calc(100%-64px)] rounded-[2em] bg-clay text-heading-foreground dark:bg-white/[2%]',
+                'w-full max-w-full' => $is_chat_pro_image && $primaryPendingImageRecord,
+            ])>
+                @if ($is_chat_pro_image && $primaryPendingImageRecord)
+                    @php
+                        $pendingAspectRatio = (string) ($primaryPendingImageRecord->params['aspect_ratio'] ?? '1:1');
+                        $pendingImageCount = max(1, (int) ($primaryPendingImageRecord->params['image_count'] ?? 1));
+                        $pendingRatioSplitter = str_contains($pendingAspectRatio, 'x') ? 'x' : ':';
+                        $pendingRatioParts = explode($pendingRatioSplitter, $pendingAspectRatio);
+                        $pendingRatioWidth = is_numeric($pendingRatioParts[0] ?? null) ? $pendingRatioParts[0] : 1;
+                        $pendingRatioHeight = is_numeric($pendingRatioParts[1] ?? null) ? $pendingRatioParts[1] : 1;
+                    @endphp
+                    <div class="lqd-image-generation-pending mb-3 w-full">
+                        <p class="mb-2 text-2xs font-medium text-foreground/60">
+                            <x-shimmer-text>@lang('Generating image...')</x-shimmer-text>
+                        </p>
+                        <div @class([
+                            'lqd-image-placeholders-wrapper grid w-full gap-1',
+                            'grid-cols-2' => $pendingImageCount > 1,
+                            'grid-cols-1' => $pendingImageCount <= 1,
+                        ])>
+                            @for ($placeholderIndex = 0; $placeholderIndex < $pendingImageCount; $placeholderIndex++)
+                                <figure
+                                    class="lqd-image-placeholder lqd-shimmer-effect relative min-h-[180px] w-full overflow-hidden rounded-lg border border-foreground/10 bg-foreground/[0.04]"
+                                    style="aspect-ratio: {{ $pendingRatioWidth }} / {{ $pendingRatioHeight }}"
+                                    data-index="{{ $placeholderIndex }}"
+                                ></figure>
+                            @endfor
+                        </div>
+                    </div>
+                @endif
                 @if ($is_chat_pro && !empty($message->used_skills))
                     <div class="lqd-skills-used mb-3 flex flex-wrap items-center gap-1.5 text-xs text-foreground/50">
                         @foreach ($message->used_skills as $skill)
@@ -158,18 +210,6 @@
                         <span class="multi-model-response-name inline-block max-w-full truncate text-[12px] font-medium underline underline-offset-4">
                             {{ $model_label }}
                         </span>
-
-                        {{-- <div class="multi-model-response-actions contents shrink-0">
-							<x-button
-								class="multi-model-response-regenerate size-8 shrink-0 rounded-full p-0"
-								data-message-id="{{ $message->id }}"
-								data-model="{{ $message->model_slug ?? '' }}"
-								size="none"
-								variant="outline"
-							>
-								<x-tabler-rotate class="size-4" />
-							</x-button>
-						</div> --}}
                     </div>
                 @endif
 
@@ -211,28 +251,6 @@
                             <x-tabler-rotate class="size-4" />
                         </button>
 
-                        <button
-                            class="lqd-download-images group/btn relative inline-flex size-10 items-center justify-center rounded-full border-none bg-white p-0 text-[12px] text-black shadow-lg transition-all hover:-translate-y-[2px] hover:scale-110"
-                            title="{{ __('Download images') }}"
-                            x-data="{ downloading: false }"
-                            @click.prevent="$store.chatsV2.downloadBubbleImages($event, $el)"
-                            :disabled="downloading"
-                        >
-                            <span
-                                class="pointer-events-none absolute end-full top-1/2 me-1 inline-block -translate-y-1/2 translate-x-1 whitespace-nowrap rounded-full bg-white px-3 py-1 font-medium leading-5 opacity-0 shadow-lg transition-all group-hover/btn:translate-x-0 group-hover/btn:opacity-100"
-                            >
-                                {{ __('Download images') }}
-                            </span>
-                            <x-tabler-download
-                                class="size-4"
-                                x-show="!downloading"
-                            />
-                            <x-tabler-loader-2
-                                class="size-4 animate-spin"
-                                x-show="downloading"
-                                x-cloak
-                            />
-                        </button>
                     @endif
 
                     <div class="lqd-clipboard-copy-wrap group/copy-wrap flex flex-col gap-2 transition-all">
@@ -267,6 +285,26 @@
                             <x-tabler-edit class="size-4" />
                         </button>
                     @endif
+
+                    @if ($is_chat_pro || $is_chat_pro_image)
+                        <button
+                            class="lqd-download-images lqd-chat-bubble-image-download lqd-image-action-suppressed group/btn inline-flex size-10 items-center justify-center rounded-full border-none bg-white p-0 text-[12px] text-black shadow-lg transition-all hover:-translate-y-[2px] hover:scale-110"
+                            type="button"
+                            title="{{ __('Download images') }}"
+                            @if ($is_chat_pro_image)
+                                @click.prevent="$store.chatsV2?.downloadBubbleImages($event, $el)"
+                            @else
+                                onclick="window.downloadChatBubbleImages(event, this)"
+                            @endif
+                        >
+                            <span
+                                class="pointer-events-none absolute end-full top-1/2 me-1 inline-block -translate-y-1/2 translate-x-1 whitespace-nowrap rounded-full bg-white px-3 py-1 font-medium leading-5 opacity-0 shadow-lg transition-all group-hover/btn:translate-x-0 group-hover/btn:opacity-100 lg:hidden"
+                            >
+                                {{ __('Download images') }}
+                            </span>
+                            <x-tabler-download class="size-4" />
+                        </button>
+                    @endif
                 </div>
 
                 @if ($is_multi_model_message && $is_chat_pro)
@@ -286,88 +324,86 @@
             </div>
         @endif
         @php
-            $showSuggestions = ($is_chat_pro || $is_chat_pro_image) && ($isLastMessage ?? false);
-            $suggestionsResponse = $showSuggestions && $message ? $message->suggestions_response : null;
+            $showSuggestions = ($is_chat_pro || $is_chat_pro_image) && ($isLastMessage ?? false) && ! $primaryPendingImageRecord && ! $is_multi_model_message;
+            $suggestionsResponse = null;
+            if ($showSuggestions && $message) {
+                if ($is_chat_pro_image) {
+                    $latestImageRecord = $message->relationLoaded('aiChatProImages')
+                        ? $message->aiChatProImages->sortByDesc('id')->first()
+                        : $message->aiChatProImages()->latest('id')->first();
+                    $suggestionsResponse = $latestImageRecord?->suggestions_response;
+                } else {
+                    $suggestionsResponse = $message->suggestions_response;
+                }
+            }
             $suggestionsData = is_array($suggestionsResponse) && isset($suggestionsResponse['suggestions']) ? $suggestionsResponse['suggestions'] : [];
         @endphp
-        @if (!empty($suggestionsData) && is_array($suggestionsData) && $showSuggestions)
-            <div @class(['lqd-chat-bubble-foot', 'mt-5' => $is_chat_pro])>
-                <div
-                    @class([
-                        'lqd-chat-bubble-suggestions',
-                        'flex flex-wrap gap-2' =>
-                            $is_chat_pro_image || $suggestion_style === 'pill',
-                        'flex flex-col gap-1 items-start' =>
-                            $is_chat_pro && $suggestion_style === 'inline',
-                    ])
-                    x-data='{ suggestions: @json($suggestionsData) }'
-                >
-                    <template
-                        x-for="(suggestion, index) in suggestions"
-                        x-key="index"
-                    >
-                        <x-button
-                            @class([
-                                'text-3xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground' =>
-                                    $is_chat_pro_image || $suggestion_style === 'pill',
-                                'bg-primary/5' => $is_chat_pro_image || $suggestion_style === 'pill',
-                                'border bg-transparent hover:border-primary' =>
-                                    $is_chat_pro && $suggestion_style === 'pill',
-                                'dark:text-accent dark:hover:text-primary-foreground' =>
-                                    $theme === 'social-media-dashboard' && $suggestion_style === 'pill',
-                                'px-0 py-1.5 text-start justify-start [font-weight:inherit]' =>
-                                    $is_chat_pro && $suggestion_style === 'inline',
-                                'hover:text-primary' => $suggestion_style === 'inline',
-                            ])
-                            variant="none"
-                            type="button"
-                            ::data-prompt="suggestion"
-                            @click.prevent="$store.chatsV2.onSuggestionClick($event)"
-                        >
-                            @if ($is_chat_pro && $suggestion_style === 'inline')
-                                <span class="-scale-x-100">↵</span>
-                            @endif
-                            <span x-text="suggestion"></span>
-                        </x-button>
-                    </template>
-                </div>
-            </div>
+        @if ($showSuggestions)
+            @include('panel.user.openai_chat.components.chat_suggestions', [
+                'suggestionsData' => $suggestionsData,
+                'suggestion_style' => $suggestion_style,
+                'theme' => $theme,
+                'is_chat_pro' => $is_chat_pro,
+                'is_chat_pro_image' => $is_chat_pro_image,
+            ])
         @endif
     </div>
 
     @if (count($referenceImages) > 0)
         <div class="lqd-chat-image-bubble mb-2 flex !w-fit max-w-[50%] !flex-row content-end gap-2 !px-3 !py-2.5 last:mb-0 lg:ms-auto lg:justify-self-end">
             @foreach ($referenceImages as $refImage)
-                <a
-                    class="inline-flex shrink-0 items-center gap-1.5"
-                    data-fslightbox="gallery"
-                    data-type="image"
-                    href="{{ $refImage }}"
-                >
-                    <img
-                        class="img-content max-w-40 rounded-xl"
-                        loading="lazy"
-                        src="{{ $refImage }}"
-                    />
-                </a>
+                <div class="group/image relative inline-flex shrink-0 items-center gap-1.5">
+                    <a
+                        class="inline-flex shrink-0 items-center gap-1.5"
+                        data-fslightbox="gallery"
+                        data-type="image"
+                        href="{{ $refImage }}"
+                    >
+                        <img
+                            class="img-content max-w-40 rounded-xl"
+                            loading="lazy"
+                            src="{{ $refImage }}"
+                        />
+                    </a>
+                    <a
+                        class="chat-image-download absolute end-2 top-2 inline-flex size-8 items-center justify-center rounded-full bg-black/55 text-white opacity-80 transition-all hover:scale-105 hover:opacity-100"
+                        data-message-id="{{ $message->id }}"
+                        href="{{ $refImage }}"
+                        title="{{ __('Download image') }}"
+                        onclick="window.downloadSingleImage(event, this)"
+                    >
+                        <x-tabler-download class="size-4" />
+                    </a>
+                </div>
             @endforeach
         </div>
     @endif
 
     @if ($message->outputImage != null && $message->outputImage != '')
         <div class="lqd-chat-image-bubble mb-2 flex !w-fit max-w-[50%] !flex-row content-end gap-2 !px-3 !py-2.5 last:mb-0 lg:ms-auto lg:justify-self-end">
-            <a
-                class="inline-flex shrink-0 items-center gap-1.5"
-                data-fslightbox="gallery"
-                data-type="image"
-                href="{{ $message->outputImage }}"
-            >
-                <img
-                    class="img-content max-w-40 rounded-xl"
-                    loading="lazy"
-                    src="{{ $message->outputImage }}"
-                />
-            </a>
+            <div class="group/image relative inline-flex shrink-0 items-center gap-1.5">
+                <a
+                    class="inline-flex shrink-0 items-center gap-1.5"
+                    data-fslightbox="gallery"
+                    data-type="image"
+                    href="{{ $message->outputImage }}"
+                >
+                    <img
+                        class="img-content max-w-40 rounded-xl"
+                        loading="lazy"
+                        src="{{ $message->outputImage }}"
+                    />
+                </a>
+                <a
+                    class="chat-image-download absolute end-2 top-2 inline-flex size-8 items-center justify-center rounded-full bg-black/55 text-white opacity-80 transition-all hover:scale-105 hover:opacity-100"
+                    data-message-id="{{ $message->id }}"
+                    href="{{ $message->outputImage }}"
+                    title="{{ __('Download image') }}"
+                    onclick="window.downloadSingleImage(event, this)"
+                >
+                    <x-tabler-download class="size-4" />
+                </a>
+            </div>
         </div>
     @endif
 @endif

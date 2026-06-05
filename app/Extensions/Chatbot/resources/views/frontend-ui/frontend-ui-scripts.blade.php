@@ -1,11 +1,22 @@
 @includeIf('chatbot-voice-call::particles.voice-call-scripts')
 
+@php
+    use App\Extensions\Chatbot\System\Http\Resources\Api\ChatbotConversationResource;
+
+    $initialConversations = [];
+
+    if (! empty($is_iframe) && isset($conversations)) {
+        $conversations->loadMissing(['lastMessage', 'chatbot']);
+        $initialConversations = ChatbotConversationResource::collection($conversations)->resolve();
+    }
+@endphp
+
 <script>
     (() => {
         document.addEventListener('alpine:init', () => {
             Alpine.data('externalChatbot', (isEditor = false) => ({
                 isEditorMode: isEditor,
-                conversations: [],
+                conversations: @json($initialConversations),
                 activeConversationData: null,
                 activeChatbot: @json(isset($chatbot) ? (is_array($chatbot) ? $chatbot : $chatbot->toArray()) : []),
                 trustedDomains: @json(isset($chatbot) ? (is_array($chatbot) ? $chatbot['trusted_domains'] ?? [] : $chatbot->trusted_domains ?? []) : []),
@@ -101,7 +112,15 @@
                             });
                         @endif
                     @else
-                        this.getSession();
+                        @if (!empty($is_iframe))
+                            if (this.conversations.length) {
+                                @if (\App\Helpers\Classes\MarketplaceHelper::isRegistered('chatbot-agent') && isset($chatbot) && isset($session))
+                                    this.initAbly();
+                                @endif
+                            }
+                        @else
+                            this.getSession();
+                        @endif
                         if (window.self !== window.top) {
                             window.addEventListener("message", this.handleWindowMessages);
                             document.documentElement.classList.add('lqd-ext-chatbot-embedded');
@@ -655,6 +674,7 @@
                             break;
                         case 'lqd-ext-chatbot-window-state':
                             this.windowState = event.data.state;
+                            this.$el.setAttribute('data-window-state', this.windowState);
 
                             if (event.data.state === 'open' && this.activeConversation) {
                                 fetch(`{{ isset($routes) ? $routes['conversations'] : '' }}/${this.activeConversation}/messages?per_page=1`, {
@@ -734,6 +754,15 @@
 
                     this.windowState = state ? state : (this.windowState === 'open' ? 'close' : 'open');
                     this.$el.setAttribute('data-window-state', this.windowState);
+
+                    @if (!$is_editor && ($is_iframe ?? false))
+                        if (this.parentOrigin) {
+                            window.parent.postMessage({
+                                type: 'lqd-ext-chatbot-window-state',
+                                state: this.windowState,
+                            }, this.parentOrigin);
+                        }
+                    @endif
                 },
                 toggleView(view) {
                     if (view === this.currentView) return;

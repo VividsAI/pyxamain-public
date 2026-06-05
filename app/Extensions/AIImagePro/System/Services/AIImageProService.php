@@ -140,6 +140,51 @@ class AIImageProService
     }
 
     /**
+     * Default entity credit key for grouped UI model tabs (dropdown cost labels).
+     */
+    public static function resolveDefaultCreditKeyForUiModel(string $modelSlug): string
+    {
+        return match ($modelSlug) {
+            'nano-banana-pro'     => EntityEnum::NANO_BANANA_PRO_1K->value,
+            'nano-banana-2'       => EntityEnum::NANO_BANANA_2_1K->value,
+            'gpt-image'           => EntityEnum::GPT_IMAGE_15_I2I_MEDIUM->value,
+            'gpt-image-t2i'       => EntityEnum::GPT_IMAGE_15_T2I_MEDIUM->value,
+            'ideogram-v3'         => EntityEnum::IDEOGRAM_V3_T2I_BALANCED->value,
+            'ideogram-character'  => EntityEnum::IDEOGRAM_CHARACTER_BALANCED_1->value,
+            'imagen-4-fast'       => EntityEnum::IMAGEN_4_FAST_1->value,
+            default               => $modelSlug,
+        };
+    }
+
+    /**
+     * @return array{cost: int, is_unlimited: bool}
+     */
+    public static function resolveDisplayCreditForUiModel(
+        string $modelSlug,
+        array $imageModelCreditsMap = [],
+        array $imageModelUnlimitedMap = []
+    ): array {
+        $creditKey = self::resolveDefaultCreditKeyForUiModel($modelSlug);
+
+        $isUnlimited = (bool) (
+            $imageModelUnlimitedMap[$creditKey]
+            ?? $imageModelUnlimitedMap[$modelSlug]
+            ?? false
+        );
+
+        $cost = (int) (
+            $imageModelCreditsMap[$creditKey]
+            ?? $imageModelCreditsMap[$modelSlug]
+            ?? 0
+        );
+
+        return [
+            'cost'          => $cost,
+            'is_unlimited'  => $isUnlimited,
+        ];
+    }
+
+    /**
      * Get all available AI image models with their configuration.
      */
     public static function getAllAvailableModels(): array
@@ -552,11 +597,20 @@ class AIImageProService
                 ], 'png', false),
             ],
 
-            EntityEnum::NANO_BANANA_PRO_1K, EntityEnum::NANO_BANANA_PRO_2K, EntityEnum::NANO_BANANA_PRO_4K,
+            EntityEnum::NANO_BANANA_PRO_1K, EntityEnum::NANO_BANANA_PRO_2K, EntityEnum::NANO_BANANA_PRO_4K => [
+                self::promptInput(),
+                self::referenceImageInput(true),
+                // Mirrors Kie nano-banana-pro API: (1:1|2:3|3:2|3:4|4:3|4:5|5:4|9:16|16:9|21:9|auto)
+                self::aspectRatioSelect(['auto', '1:1', '21:9', '16:9', '3:2', '4:3', '5:4', '4:5', '3:4', '2:3', '9:16']),
+                self::negativePromptInput(),
+                self::seedInput(),
+            ],
+
             EntityEnum::NANO_BANANA_2_1K, EntityEnum::NANO_BANANA_2_2K, EntityEnum::NANO_BANANA_2_4K => [
                 self::promptInput(),
                 self::referenceImageInput(true),
-                self::aspectRatioSelect(['1:1', '21:9', '16:9', '3:2', '4:3', '5:4', '4:5', '3:4', '2:3', '9:16']),
+                // Mirrors Kie nano-banana-2 API: (1:1|1:4|1:8|2:3|3:2|3:4|4:1|4:3|4:5|5:4|8:1|9:16|16:9|21:9|auto)
+                self::aspectRatioSelect(['auto', '1:1', '21:9', '16:9', '3:2', '4:3', '5:4', '4:5', '3:4', '2:3', '9:16', '1:4', '1:8', '4:1', '8:1']),
                 self::negativePromptInput(),
                 self::seedInput(),
             ],

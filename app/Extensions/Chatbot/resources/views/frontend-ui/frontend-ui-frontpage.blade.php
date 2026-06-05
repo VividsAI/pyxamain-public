@@ -1,5 +1,4 @@
-@vite('app/Extensions/Chatbot/resources/assets/scss/external-chatbot.scss')
-@vite('app/Extensions/Chatbot/resources/assets/scss/external-chatbot-tw.scss')
+@include('chatbot::frontend-ui.partials.styles')
 
 @php
     $style = '';
@@ -15,7 +14,7 @@
     data-pos-y="{{ $chatbot['position_y'] ?? 'bottom' }}"
     data-window-state="{{ $is_iframe ? 'open' : 'close' }}"
     data-embedded="true"
-    data-fetching="true"
+    data-fetching="{{ ($is_iframe ?? false) ? 'false' : 'true' }}"
     x-data="externalChatbot"
     :data-fetching="fetching ? 'true' : 'false'"
     @if ($style) style="{{ $style }}" @endif
@@ -32,8 +31,6 @@
 
         @include('chatbot::frontend-ui.components.footer')
     </div>
-
-    @include('chatbot::frontend-ui.components.trigger-button')
 </div>
 
 <link
@@ -44,11 +41,11 @@
     rel="stylesheet"
     href="{{ custom_theme_url('/assets/libs/picmo/picmo.min.css') }}"
 />
-<script src="{{ custom_theme_url('/assets/libs/prism/prism.js') }}"></script>
-<script src="{{ custom_theme_url('/assets/libs/beautify-html.min.js') }}"></script>
-<script src="{{ custom_theme_url('/assets/libs/markdownit/markdown-it.min.js') }}"></script>
-<script src="{{ custom_theme_url('/assets/libs/turndown.js') }}"></script>
-<script src="{{ custom_theme_url('/assets/libs/picmo/picmo.min.js') }}"></script>
+<script defer src="{{ custom_theme_url('/assets/libs/prism/prism.js') }}"></script>
+<script defer src="{{ custom_theme_url('/assets/libs/beautify-html.min.js') }}"></script>
+<script defer src="{{ custom_theme_url('/assets/libs/markdownit/markdown-it.min.js') }}"></script>
+<script defer src="{{ custom_theme_url('/assets/libs/turndown.js') }}"></script>
+<script defer src="{{ custom_theme_url('/assets/libs/picmo/picmo.min.js') }}"></script>
 <script
     defer
     src="{{ asset('vendor/chatbot/js/alpine.min.js') }}"
@@ -61,4 +58,8 @@
     ></script>
 @endif
 
-@include('chatbot::frontend-ui.frontend-ui-scripts', ['is_editor' => false])
+@include('chatbot::frontend-ui.frontend-ui-scripts', [
+    'is_editor' => false,
+    'is_iframe' => $is_iframe ?? false,
+    'conversations' => $conversations ?? null,
+])

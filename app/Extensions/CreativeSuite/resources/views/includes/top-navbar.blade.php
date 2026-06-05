@@ -212,17 +212,6 @@
             </x-button>
 
             <x-button
-                class="shrink-0 text-2xs max-lg:flex-row-reverse"
-                variant="link"
-                @click.prevent="handleImport"
-            >
-                @lang('Import')
-                <span class="inline-grid size-[34px] place-content-center rounded-full border">
-                    <x-tabler-download class="size-4" />
-                </span>
-            </x-button>
-
-            <x-button
                 class="pointer-events-none shrink-0 text-2xs opacity-50 max-lg:flex-row-reverse"
                 variant="link"
                 ::class="{ 'opacity-50 pointer-events-none': busy || showWelcomeScreen }"

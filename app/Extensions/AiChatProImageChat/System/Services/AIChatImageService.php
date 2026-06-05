@@ -8,6 +8,7 @@ use App\Extensions\AiChatProImageChat\System\Models\AiChatProImageModel;
 use App\Helpers\Classes\ApiHelper;
 use App\Helpers\Classes\Helper;
 use App\Helpers\Classes\MarketplaceHelper;
+use App\Helpers\Classes\OpenAiParamHelper;
 use App\Models\UserOpenaiChat;
 use App\Services\Stream\StreamService;
 use Exception;
@@ -130,25 +131,58 @@ class AIChatImageService
 
     public static function getActiveImageModels(): array
     {
-        $allModels = self::getAllAvailableModels();
-        $selectedSlugs = self::getSelectedModelSlugs();
+        return self::getAllAvailableModels();
+    }
 
-        if (empty($selectedSlugs)) {
-            return $allModels;
-        }
+    /**
+     * Return only models that allow uploading image input.
+     */
+    public static function getChatModelsWithImageUpload(): array
+    {
+        $models = array_filter(
+            self::getAllAvailableModels(),
+            static fn (array $model): bool => self::modelHasImageUploadInput($model)
+        );
 
-        $orderedModels = [];
-        foreach ($selectedSlugs as $slug) {
-            foreach ($allModels as $key => $model) {
-                if ($model['slug'] === $slug) {
-                    $orderedModels[$key] = $model;
+        return array_map(static function (array $model): array {
+            if (($model['slug'] ?? '') !== 'ideogram-character') {
+                return $model;
+            }
 
-                    break;
-                }
+            $model['inputs'] = array_values(array_filter(
+                $model['inputs'] ?? [],
+                static fn (array $input): bool => ($input['name'] ?? '') !== 'num_images'
+            ));
+
+            return $model;
+        }, $models);
+    }
+
+    private static function modelHasImageUploadInput(array $model): bool
+    {
+        foreach (($model['inputs'] ?? []) as $input) {
+            if (! is_array($input)) {
+                continue;
+            }
+
+            $type = (string) ($input['type'] ?? '');
+            if ($type === 'image') {
+                return true;
+            }
+
+            if ($type !== 'file') {
+                continue;
+            }
+
+            $accept = strtolower((string) ($input['accept'] ?? ''));
+            $name = strtolower((string) ($input['name'] ?? ''));
+
+            if ($accept === '' || str_contains($accept, 'image') || str_contains($name, 'image')) {
+                return true;
             }
         }
 
-        return $orderedModels;
+        return false;
     }
 
     public static function getDefaultSelectedModels(): array
@@ -539,9 +573,8 @@ class AIChatImageService
         }
     }
 
-    public static function chatImageStream($chat_bot, $history, $main_message, $chatParams): ?StreamedResponse
+    public static function chatImageStream($chat_bot, $history, $main_message, $chatParams, StreamService $mainStreamService): ?StreamedResponse
     {
-        $mainStreamService = app(StreamService::class);
         ApiHelper::setOpenAiKey();
         $tools = AIChatImageToolsService::tools();
         $mainStreamService->prepareStreamEnvironment();
@@ -640,69 +673,29 @@ class AIChatImageService
                 'input'  => $currentHistory,
             ];
 
-            if ($model->isReasoningModel()) {
-                $options['reasoning']['effort'] = $model === EntityEnum::GPT_5_PRO
-                    ? 'high'
-                    : setting('openai_reasoning_models_effort', 'low');
-            } else {
+            $options = array_merge($options, OpenAiParamHelper::reasoningEffortOptions($model));
+            if (! isset($options['reasoning'])) {
                 $options['temperature'] = 1.0;
             }
 
             try {
-                $stream = OpenAI::responses()->createStreamed($options);
+                $stream = OpenAiParamHelper::createResponsesStream($options);
             } catch (Exception $e) {
-                $errorMessage = $e->getMessage();
-                $retried = false;
+                $msg = str_starts_with($e->getMessage(), 'Incorrect API key provided')
+                    ? __('The AI service API key is invalid. Please contact the administrator.')
+                    : $e->getMessage();
 
-                // Some OpenAI-compatible models/endpoints reject reasoning controls.
-                if (str_contains($errorMessage, "Unsupported parameter: 'reasoning.effort'")) {
-                    unset($options['reasoning']);
-                    $retried = true;
-                }
+                echo PHP_EOL;
+                echo "event: data\n";
+                echo 'data: ' . __('An error occurred while processing your request: ') . $msg;
+                echo "\n\n";
+                $mainStreamService->safeFlush();
+                echo "event: stop\n";
+                echo 'data: [DONE]';
+                echo "\n\n";
+                $mainStreamService->safeFlush();
 
-                // Some models also reject temperature in responses API.
-                if (str_contains($errorMessage, "Unsupported parameter: 'temperature'")) {
-                    unset($options['temperature']);
-                    $retried = true;
-                }
-
-                if ($retried) {
-                    try {
-                        $stream = OpenAI::responses()->createStreamed($options);
-                    } catch (Exception $retryException) {
-                        $msg = str_starts_with($retryException->getMessage(), 'Incorrect API key provided')
-                            ? __('The AI service API key is invalid. Please contact the administrator.')
-                            : $retryException->getMessage();
-
-                        echo PHP_EOL;
-                        echo "event: data\n";
-                        echo 'data: ' . __('An error occurred while processing your request: ') . $msg;
-                        echo "\n\n";
-                        $mainStreamService->safeFlush();
-                        echo "event: stop\n";
-                        echo 'data: [DONE]';
-                        echo "\n\n";
-                        $mainStreamService->safeFlush();
-
-                        return null;
-                    }
-                } else {
-                    $msg = str_starts_with($errorMessage, 'Incorrect API key provided')
-                        ? __('The AI service API key is invalid. Please contact the administrator.')
-                        : $errorMessage;
-
-                    echo PHP_EOL;
-                    echo "event: data\n";
-                    echo 'data: ' . __('An error occurred while processing your request: ') . $msg;
-                    echo "\n\n";
-                    $mainStreamService->safeFlush();
-                    echo "event: stop\n";
-                    echo 'data: [DONE]';
-                    echo "\n\n";
-                    $mainStreamService->safeFlush();
-
-                    return null;
-                }
+                return null;
             }
 
             foreach ($stream as $response) {
@@ -776,19 +769,10 @@ class AIChatImageService
                     $output .= $messageFix;
                     $responsedText .= $text;
                     $total_used_tokens += countWords($text);
-                    echo PHP_EOL;
-                    echo "event: data\n";
-                    echo 'data: ' . $messageFix;
-                    echo "\n\n";
-                    $mainStreamService->safeFlush();
+                    $mainStreamService->emitStreamDataChunk($messageFix);
                 }
             }
 
-            echo "event: stop\n";
-            echo 'data: [DONE]';
-            echo "\n\n";
-
-            $mainStreamService->safeFlush();
             $mainStreamService->saveStreamResponse($main_message, $chat, $responsedText, $output, $total_used_tokens, $driver);
         }, 200, [
             'Cache-Control'     => 'no-cache',

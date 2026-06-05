@@ -1471,7 +1471,8 @@
                         }
 
                         let attempts = 0;
-                        const maxAttempts = 60;
+                        const pollIntervalMs = 8000;
+                        const maxAttempts = 90; // ~12 minutes (90 × 8s)
 
                         const checkStatus = async () => {
                             attempts++;
@@ -1497,6 +1498,12 @@
                                 if (!response.ok) return;
 
                                 const data = await response.json();
+
+                                if (typeof data.user_image_credits === 'number') {
+                                    window.dispatchEvent(new CustomEvent('ai-image-credits-updated', {
+                                        detail: { credits: data.user_image_credits },
+                                    }));
+                                }
 
                                 if (data.status === 'completed' && data.paths?.length > 0) {
                                     clearInterval(pollInterval);
@@ -1540,7 +1547,7 @@
                         };
 
                         checkStatus();
-                        const pollInterval = setInterval(checkStatus, 5000);
+                        const pollInterval = setInterval(checkStatus, pollIntervalMs);
                         this._activePolls.set(recordId, pollInterval);
                     },
                 }));

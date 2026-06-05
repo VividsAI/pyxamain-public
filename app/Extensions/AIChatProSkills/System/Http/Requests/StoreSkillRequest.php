@@ -25,11 +25,17 @@ class StoreSkillRequest extends FormRequest
                     $origExt = strtolower($value->getClientOriginalExtension());
                     $mime = $value->getMimeType();
 
-                    $allowedExts = ['zip', 'md', 'txt', 'markdown', 'skill'];
-                    $allowedMimes = ['application/zip', 'application/octet-stream', 'text/plain', 'text/markdown', 'text/x-markdown'];
+                    // Block archive/container uploads regardless of mime quirks.
+                    if (in_array($origExt, ['zip', 'skill'], true) || $mime === 'application/zip') {
+                        $fail(__('Zip and .skill uploads are not allowed. Please upload a single markdown file.'));
+                        return;
+                    }
 
-                    if (! in_array($origExt, $allowedExts) && ! in_array($mime, $allowedMimes)) {
-                        $fail(__('Only .zip, .skill, and .md files are accepted.'));
+                    $allowedExts = ['md', 'markdown'];
+                    $allowedMimes = ['text/plain', 'text/markdown', 'text/x-markdown', 'application/octet-stream'];
+
+                    if (! in_array($origExt, $allowedExts, true) && ! in_array((string) $mime, $allowedMimes, true)) {
+                        $fail(__('Please upload a markdown file (.md).'));
                     }
                 }],
             ];

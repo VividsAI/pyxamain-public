@@ -417,6 +417,10 @@ public function registerUser(Request $request)
         // 'video_credits' => $plan->video_credits ?? 0,  // Assign video credits from plan
         // 'image_credits' => $plan->image_credits ?? 0,  // Assign image credits from plan
     ]);
+
+    // Persist plan-based skills limit on the user.
+    $user->skills_limit = (int) ($plan->skills_limit ?? 0);
+    $user->save();
     
 
         $total = $plan->price;
@@ -572,6 +576,35 @@ public function addTokensToUser(Request $request)
         'message' => 'Tokens added successfully!',
         'updated_remaining_words' => $user->remaining_words,
         'updated_remaining_images' => $user->remaining_images,
+    ], 200);
+}
+
+public function addSkillsToUser(Request $request)
+{
+    $request->validate([
+        'email' => 'required|exists:users,email',
+        'count' => 'required|integer|min:1',
+    ]);
+
+    $user = User::where('email', $request->email)->firstOrFail();
+
+    if (! $user) {
+        return response()->json([
+            'success' => false,
+            'message' => 'User not found for given email.',
+        ], 404);
+    }
+
+    $incrementBy = (int) $request->count;
+    $currentLimit = (int) ($user->skills_limit ?? 0);
+    $user->skills_limit = $currentLimit + $incrementBy;
+    $user->save();
+
+    return response()->json([
+        'message' => 'Skills limit updated successfully!',
+        'email' => $user->email,
+        'added_count' => $incrementBy,
+        'skills_limit' => (int) $user->skills_limit,
     ], 200);
 }
 
@@ -1087,7 +1120,7 @@ public function updateTextModelsToUnlimited(Request $request)
         'perplexity/llama-3__1-sonar-large-128k-chat',
         'perplexity/llama-3__1-sonar-small-128k-online',
         'perplexity/llama-3__1-sonar-small-128k-chat',
-        'grok-4-1-fast-reasoning',
+        'grok-4.3',
         'gemini-3-pro-preview',
         'claude-sonnet-4-5-20250929',
         'gpt-5__1'
@@ -1876,17 +1909,17 @@ public function updateTextModelsToUnlimited(Request $request)
                 'gpt-4o',
                 'whisper-1',
                 'text-embedding-3-small',
-                'gpt-4o-mini',
-                'gpt-5__1',
+                'gpt-5__4-mini',
+                'gpt-5__4',
             ],
             'deep_seek' => [
                 'deepseek-reasoner',
             ],
             'anthropic' => [
-                'claude-sonnet-4-5-20250929',
+                'claude-sonnet-4-6',
             ],
             'gemini' => [
-                'gemini-3-pro-preview',
+                'gemini-3__1-pro-preview',
             ],
             'serper' => [
                 'serper',
@@ -1898,7 +1931,7 @@ public function updateTextModelsToUnlimited(Request $request)
                 'plagiarismcheck',
             ],
             'x_ai' => [
-                'grok-4-1-fast-reasoning',
+                'grok-4__3',
             ],
         ];
 

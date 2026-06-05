@@ -383,7 +383,7 @@ function handleFileSelect(id) {
 		contentType: false,
 		processData: false,
 		success: function (data) {
-			$('#' + id).prev().find('.file-name').text('Upload a PDF File (Max: 25Mb)');
+			$('#' + id).prev().find('.file-name').text('Upload a File (Max: 25Mb)');
 			$('.pdf-list').html(data.content);
 			input.closest('label').removeClass('lqd-is-busy');
 			$('.pdf-list').removeClass('hidden');

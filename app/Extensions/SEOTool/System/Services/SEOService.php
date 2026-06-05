@@ -7,6 +7,8 @@ use App\Domains\Entity\Facades\Entity;
 use App\Extensions\SEOTool\System\Services\Search\SerperDevSearch;
 use App\Helpers\Classes\ApiHelper;
 use App\Helpers\Classes\Helper;
+use App\Helpers\Classes\OpenAiParamHelper;
+use RuntimeException;
 use App\Models\OpenAIGenerator;
 use App\Models\Usage;
 use App\Models\UserOpenai;
@@ -50,17 +52,17 @@ class SEOService
         $serperDev = new SerperDevSearch;
 
         ApiHelper::setOpenAiKey();
-        $default_model = Helper::setting('openai_default_model');
-        $driver = Entity::driver(EntityEnum::fromSlug($default_model));
+        $modelEnum = EntityEnum::fromSlug(Helper::setting('openai_default_model'));
+        $driver = Entity::driver($modelEnum);
         if (! $driver->hasCreditBalance()) {
-            return [__('You have no credits left. Please consider upgrading your plan.')];
+            return self::analysisErrorResponse(__('You have no credits left. Please consider upgrading your plan.'));
         }
         $content = $request->resultText ?? '';
         $contentType = $request->type ?? 'article';
 
         $serperDriver = Entity::driver(EntityEnum::SERPER);
         if (! $serperDriver->hasCreditBalance()) {
-            return [__('You have no credits left. Please consider upgrading your plan.')];
+            return self::analysisErrorResponse(__('You have no credits left. Please consider upgrading your plan.'));
         }
         $googleResult = json_encode($serperDev->search($keyword), JSON_THROW_ON_ERROR);
         $serperDriver->input($googleResult)->calculateCredit()->decreaseCredit();
@@ -79,10 +81,10 @@ class SEOService
             'role'    => 'user',
             'content' => self::analyzeContentPrompt($content, $imagesCount, $headersCount, $linksCount, $googleResult, $competitorKeywords, $longTailKeywords, $contentType),
         ];
-        $result = OpenAI::chat()->create([
-            'model'    => $default_model,
+        $result = OpenAI::chat()->create(OpenAiParamHelper::sanitizeChatParams([
+            'model'    => $modelEnum->value,
             'messages' => $history,
-        ]);
+        ]));
         $secondResult = $result->choices[0]->message->content;
         $driver->input($firsResult . $secondResult)->calculateCredit()->decreaseCredit();
         Usage::getSingle()->updateWordCounts($driver->calculate());
@@ -99,8 +101,8 @@ class SEOService
         $keyword = $request->topicKeyword;
         $serperDev = new SerperDevSearch;
         ApiHelper::setOpenAiKey();
-        $default_model = Helper::setting('openai_default_model');
-        $driver = Entity::driver(EntityEnum::fromSlug($default_model));
+        $modelEnum = EntityEnum::fromSlug(Helper::setting('openai_default_model'));
+        $driver = Entity::driver($modelEnum);
         $driver->redirectIfNoCreditBalance();
         $content = $request->resultText ?? '';
         $contentType = $request->type ?? 'article';
@@ -113,8 +115,8 @@ class SEOService
         session_start();
         header('Content-type: text/event-stream');
         header('Cache-Control: no-cache');
-        $result = OpenAI::chat()->createStreamed([
-            'model'    => $default_model,
+        $result = OpenAI::chat()->createStreamed(OpenAiParamHelper::sanitizeChatParams([
+            'model'    => $modelEnum->value,
             'messages' => [
                 [
                     'role'    => 'user',
@@ -122,7 +124,7 @@ class SEOService
                 ],
             ],
             'stream' => true,
-        ]);
+        ]));
 
         $total_used_tokens = 0;
         $output = '';
@@ -213,8 +215,8 @@ class SEOService
         $prompt .= $google_resault;
         $prompt .= '. The output should be text with comma separated values.';
 
-        $default_model = Helper::setting('openai_default_model');
-        $driverOpenai = Entity::driver(EntityEnum::fromSlug($default_model));
+        $modelEnum = EntityEnum::fromSlug(Helper::setting('openai_default_model'));
+        $driverOpenai = Entity::driver($modelEnum);
         $driverOpenai->redirectIfNoCreditBalance();
 
         $result = app(\App\Services\Ai\AiCompletionService::class)->completeUserOnly($prompt);
@@ -267,8 +269,12 @@ class SEOService
             'longTailList'   => '/longTailList:\s*\[([^\]]+)\]/',
         ];
 
-        // Extract percentage
+        // Extract percentage ([72%], percentage: [72%], or a trailing score line)
         if (preg_match($patterns['percentage'], $text, $matches)) {
+            $data['percentage'] = $matches[1];
+        } elseif (preg_match('/percentage:\s*\[(\d+(?:\.\d+)?)%\]/i', $text, $matches)) {
+            $data['percentage'] = $matches[1];
+        } elseif (preg_match('/(?:Final Compatibility Score|Compatibility Score)[:\s]*\[?(\d+(?:\.\d+)?)%\]?/i', $text, $matches)) {
             $data['percentage'] = $matches[1];
         }
 
@@ -716,6 +722,16 @@ class SEOService
         ];
 
         return $history;
+    }
+
+    private static function analysisErrorResponse(string $message): array
+    {
+        return [
+            'error'          => $message,
+            'percentage'     => 0,
+            'competitorList' => [],
+            'longTailList'   => [],
+        ];
     }
 
     private static function getCompetitorAndLongTailKeywordsPrompt($googleSearchResult, $type, $keyword)

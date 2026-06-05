@@ -83,6 +83,12 @@
                         </div>
 
                         <div class="flex items-center gap-3 max-md:w-full max-md:flex-wrap">
+                            <p
+                                class="m-0 text-2xs text-foreground/60 max-md:order-last"
+                                x-show="!isGuest"
+                                x-text="selectionStatusLabel"
+                            ></p>
+
                             <x-button
                                 class="bg-transparent text-xs font-medium"
                                 type="button"
@@ -92,18 +98,6 @@
                             >
                                 {{ __('Upload Skill') }}
                             </x-button>
-
-                            @if ($skillCreator)
-                                <x-button
-                                    class="bg-transparent text-xs font-medium"
-                                    variant="ghost-shadow"
-                                    type="button"
-                                    x-show="!isGuest"
-                                    @click="useSkillCreator()"
-                                >
-                                    {{ __('Add Skill') }}
-                                </x-button>
-                            @endif
 
                             <div class="relative grow max-md:w-full">
                                 <x-tabler-search class="pointer-events-none absolute start-4 top-1/2 size-4 -translate-y-1/2 text-foreground" />
@@ -164,65 +158,66 @@
                                                 class="relative"
                                                 @click.outside="menuOpen = false"
                                             >
-                                                <button
-                                                    class="group/actions-toggle inline-flex items-center rounded-full border border-foreground/5 text-3xs font-semibold leading-tight transition [&.is-added]:text-heading-foreground"
-                                                    type="button"
-                                                    :class="{ 'is-added': skill.is_added }"
-                                                    @click.prevent="!skill.is_added && addSkill(skill)"
+                                                <div
+                                                    class="inline-flex items-center gap-2"
+                                                    x-show="skill.is_added"
                                                 >
-                                                    <template x-if="!skill.is_added">
-                                                        <span class="px-3 py-2">
-                                                            {{ __('+ Add') }}
-                                                        </span>
-                                                    </template>
-                                                    <template x-if="skill.is_added">
-                                                        <span class="inline-flex">
-                                                            <span class="inline-flex items-center py-2 pe-1.5 ps-3 group-hover/actions-toggle:hidden">
-                                                                {{ __('Added') }}
-                                                            </span>
+                                                    <button
+                                                        class="inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 text-3xs font-semibold leading-tight shadow-sm shadow-black/5 transition-all duration-200 hover:-translate-y-px hover:shadow-md outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
+                                                        type="button"
+                                                        :class="isSkillSelected(skill) ? '!border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'border-foreground/10 bg-foreground/[0.02] text-foreground/70'"
+                                                        @click.prevent="toggleSkillSelection(skill)"
+                                                    >
+                                                        <span
+                                                            class="rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none tracking-wide"
+                                                            :class="isSkillSelected(skill) ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : 'bg-foreground/10 text-foreground/70'"
+                                                            x-text="isSkillSelected(skill) ? '{{ __('Active') }}' : '{{ __('Disabled') }}'"
+                                                        ></span>
+                                                        <span
+                                                            class="relative flex h-6 w-10 items-center rounded-full px-0.5 shadow-inner transition-all duration-200 ease-out"
+                                                            :class="isSkillSelected(skill) ? 'bg-emerald-500/35' : 'bg-foreground/20'"
+                                                        >
                                                             <span
-                                                                class="hidden items-center gap-1 rounded-s-full py-2 pe-1.5 ps-3 text-red-500 transition hover:bg-red-500 hover:text-white group-hover/actions-toggle:inline-flex"
-                                                                @click.prevent="removeSkill(skill); menuOpen = false"
-                                                            >
-                                                                <x-tabler-x class="size-3.5" />
-                                                                {{ __('Remove') }}
-                                                            </span>
+                                                                class="absolute start-1 text-[9px] font-bold leading-none text-white/90"
+                                                                x-show="isSkillSelected(skill)"
+                                                                x-cloak
+                                                            >✓</span>
                                                             <span
-                                                                class="inline-flex items-center rounded-e-full py-2 pe-3 ps-1.5 transition hover:bg-heading-foreground hover:text-background"
-                                                                @click.prevent="menuOpen = !menuOpen"
-                                                            >
-                                                                <x-tabler-dots class="size-4" />
-                                                            </span>
+                                                                class="relative z-[1] size-4 rounded-full bg-white shadow-md shadow-black/20 transition-all duration-200 ease-out"
+                                                                :style="`transform: translateX(${isSkillSelected(skill) ? '18px' : '0px'})`"
+                                                            ></span>
                                                         </span>
-                                                    </template>
+                                                    </button>
+
+                                                    <button
+                                                        class="inline-flex items-center rounded-full border border-foreground/10 px-2 py-1.5 text-foreground/70 transition hover:bg-heading-foreground hover:text-background"
+                                                        x-show="skill.is_owner && !skill.is_public"
+                                                        @click.prevent="menuOpen = !menuOpen"
+                                                        type="button"
+                                                    >
+                                                        <x-tabler-dots class="size-4" />
+                                                    </button>
+                                                </div>
+
+                                                <button
+                                                    class="inline-flex items-center rounded-full border border-foreground/5 px-3 py-2 text-3xs font-semibold leading-tight transition"
+                                                    x-show="!skill.is_added"
+                                                    type="button"
+                                                    @click.prevent="addSkill(skill)"
+                                                >
+                                                    {{ __('+ Add') }}
                                                 </button>
 
-                                                <template x-if="skill.is_added">
+                                                <template x-if="skill.is_added && skill.is_owner && !skill.is_public">
                                                     <div
                                                         class="absolute end-0 top-full z-10 mt-1.5 min-w-[200px] rounded-dropdown bg-dropdown-background px-5 py-1 shadow-xl shadow-black/5"
                                                         x-show="menuOpen"
                                                         x-transition
                                                         x-cloak
                                                     >
-                                                        <button
-                                                            class="flex w-full items-center justify-start gap-2 whitespace-nowrap py-5 text-start text-2xs font-medium"
-                                                            @click="toggleAutoUse(skill);"
-                                                            type="button"
-                                                        >
-                                                            {{ __('Auto Use in Chat') }}
-                                                            <span
-                                                                class="ms-auto flex h-5 w-[37px] shrink-0 items-center rounded-full px-0.5 transition-colors"
-                                                                :class="skill.auto_use ? 'bg-primary' : 'bg-foreground/20'"
-                                                            >
-                                                                <span
-                                                                    class="size-4 rounded-full bg-white shadow transition-transform"
-                                                                    :class="skill.auto_use ? 'translate-x-full' : 'translate-x-0'"
-                                                                ></span>
-                                                            </span>
-                                                        </button>
                                                         <template x-if="skill.is_owner">
                                                             <button
-                                                                class="flex w-full items-center gap-2 whitespace-nowrap border-t border-foreground/5 py-5 text-2xs font-medium text-red-500 hover:underline hover:underline-offset-2"
+                                                                class="flex w-full items-center gap-2 whitespace-nowrap py-5 text-2xs font-medium text-red-500 hover:underline hover:underline-offset-2"
                                                                 @click="deleteSkill(skill); menuOpen = false"
                                                                 type="button"
                                                             >
@@ -294,27 +289,76 @@
                                 x-text="detailSkill?.is_public ? '{{ __('Public Skill') }}' : '{{ __('Personal Skill') }}'"
                             ></span>
                         </div>
-                        <div class="ms-auto flex items-center gap-2 max-md:order-first max-md:w-full max-md:justify-end">
+                        <div
+                            class="ms-auto flex items-center gap-2 max-md:order-first max-md:w-full max-md:justify-end"
+                            x-data="{ detailMenuOpen: false }"
+                            @click.outside="detailMenuOpen = false"
+                        >
                             <template x-if="detailSkill && !detailSkill.is_added">
-                                <x-button
-                                    class="px-3 py-2 text-2xs font-medium leading-tight"
-                                    href="javascript:void(0)"
-                                    variant="outline"
+                                <button
+                                    class="inline-flex items-center rounded-full border border-foreground/10 px-3 py-2 text-2xs font-medium leading-tight transition"
+                                    type="button"
                                     @click="addSkill(detailSkill)"
                                 >
                                     {{ __('+ Add Skill') }}
-                                </x-button>
+                                </button>
                             </template>
                             <template x-if="detailSkill && detailSkill.is_added">
-                                <x-button
-                                    class="px-3 py-2 text-2xs font-medium leading-tight"
-                                    href="javascript:void(0)"
-                                    variant="danger"
-                                    @click="removeSkill(detailSkill)"
-                                >
-                                    <x-tabler-x class="size-4" />
-                                    {{ __('Remove') }}
-                                </x-button>
+                                <div class="relative inline-flex items-center gap-2">
+                                    <button
+                                        class="inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 text-2xs font-semibold leading-tight shadow-sm shadow-black/5 transition-all duration-200 hover:-translate-y-px hover:shadow-md outline-none ring-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0"
+                                        type="button"
+                                        :class="isSkillSelected(detailSkill) ? '!border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'border-foreground/10 bg-foreground/[0.02] text-foreground/70'"
+                                        @click="toggleSkillSelection(detailSkill)"
+                                    >
+                                        <span
+                                            class="rounded-full px-2 py-0.5 text-[10px] font-semibold leading-none tracking-wide"
+                                            :class="isSkillSelected(detailSkill) ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300' : 'bg-foreground/10 text-foreground/70'"
+                                            x-text="isSkillSelected(detailSkill) ? '{{ __('Active') }}' : '{{ __('Disabled') }}'"
+                                        ></span>
+                                        <span
+                                            class="relative flex h-6 w-10 items-center rounded-full px-0.5 shadow-inner transition-all duration-200 ease-out"
+                                            :class="isSkillSelected(detailSkill) ? 'bg-emerald-500/35' : 'bg-foreground/20'"
+                                        >
+                                            <span
+                                                class="absolute start-1 text-[9px] font-bold leading-none text-white/90"
+                                                x-show="isSkillSelected(detailSkill)"
+                                                x-cloak
+                                            >✓</span>
+                                            <span
+                                                class="relative z-[1] size-4 rounded-full bg-white shadow-md shadow-black/20 transition-all duration-200 ease-out"
+                                                :style="`transform: translateX(${isSkillSelected(detailSkill) ? '18px' : '0px'})`"
+                                            ></span>
+                                        </span>
+                                    </button>
+
+                                    <button
+                                        class="inline-flex items-center rounded-full border border-foreground/10 px-2 py-1.5 text-foreground/70 transition hover:bg-heading-foreground hover:text-background"
+                                        x-show="detailSkill?.is_owner && !detailSkill?.is_public"
+                                        @click.prevent="detailMenuOpen = !detailMenuOpen"
+                                        type="button"
+                                    >
+                                        <x-tabler-dots class="size-4" />
+                                    </button>
+
+                                    <div
+                                        class="absolute end-0 top-full z-20 mt-1.5 min-w-[210px] rounded-dropdown bg-dropdown-background px-5 py-1 shadow-xl shadow-black/5"
+                                        x-show="detailSkill?.is_owner && !detailSkill?.is_public && detailMenuOpen"
+                                        x-transition
+                                        x-cloak
+                                    >
+                                        <template x-if="detailSkill?.is_owner">
+                                            <button
+                                                class="flex w-full items-center gap-2 whitespace-nowrap py-5 text-2xs font-medium text-red-500 hover:underline hover:underline-offset-2"
+                                                @click="deleteSkill(detailSkill); detailMenuOpen = false; detailModalOpen = false"
+                                                type="button"
+                                            >
+                                                <x-tabler-trash class="size-4" />
+                                                {{ __('Delete Skill') }}
+                                            </button>
+                                        </template>
+                                    </div>
+                                </div>
                             </template>
                             <button
                                 class="lqd-modal-close inline-flex size-8 items-center justify-center rounded-lg transition-all hover:bg-foreground/10"
@@ -512,7 +556,7 @@
                                     class="mb-5 text-base font-semibold"
                                     x-show="!uploadFileName"
                                 >
-                                    {{ __('Drag and drop .skill, .zip, or .md file here') }}
+                                    {{ __('Drag and drop a .md file here') }}
                                 </p>
                                 <p
                                     class="mb-5 text-base font-semibold"
@@ -540,7 +584,7 @@
 
                                 <ul class="list-inside list-disc space-y-0.5 text-[12px] opacity-60">
                                     <li>
-                                        {{ __('Upload a .skill or .zip file containing a SKILL.md, or upload a .md file directly.') }}
+                                        {{ __('Upload only a single .md file.') }}
                                     </li>
                                     <li>
                                         {{ __('The SKILL.md must include name and description in YAML frontmatter.') }}
@@ -550,7 +594,7 @@
                                 <input
                                     class="hidden"
                                     type="file"
-                                    accept=".skill,.zip,.md"
+                                    accept=".md,text/markdown,text/plain"
                                     x-ref="userFileInput"
                                     @change="uploadFile = $event.target.files?.[0]; uploadFileName = uploadFile?.name || ''"
                                 />
@@ -590,15 +634,27 @@
                             x-cloak
                         >
                             <div x-show="!uploadShowFileList">
+                                <div class="mb-4 flex items-start gap-2 rounded-xl border border-primary/15 bg-primary/5 p-3 text-2xs leading-relaxed text-foreground/80">
+                                    <x-tabler-info-circle class="mt-0.5 size-4 shrink-0 text-primary" />
+                                    <div>
+                                        <p class="mb-1 font-semibold text-heading-foreground">
+                                            {{ __('Why import from GitHub?') }}
+                                        </p>
+                                        <p class="m-0">
+                                            {{ __('Pull a ready-made skill straight from a public GitHub repository — no need to download and re-upload. Paste a direct link to one .md file at a time (blob URL). Version-control your prompts in Git, then import the latest version here whenever you update it.') }}
+                                        </p>
+                                    </div>
+                                </div>
+
                                 <h5 class="relative mb-2.5 text-2xs font-medium">
                                     {{ __('GitHub URL') }}
 
-                                    <x-info-tooltip text="{{ __('Paste a repo URL to scan for all skill files, or a direct link to a specific .md file.') }}" />
+                                    <x-info-tooltip text="{{ __('Paste a direct GitHub link to one .md file (blob URL). Only one file can be imported at a time.') }}" />
                                 </h5>
                                 <input
                                     class="h-12 w-full rounded-xl border border-foreground/5 px-4"
                                     type="text"
-                                    placeholder="https://github.com/owner/repo or .../blob/main/path/SKILL.md"
+                                    placeholder="https://github.com/owner/repo/blob/main/path/file.md"
                                     x-model="uploadGithubUrl"
                                 />
 
@@ -607,17 +663,17 @@
                                         class="w-full p-3"
                                         href="javascript:void(0)"
                                         variant="secondary"
-                                        @click="scanUserGithub()"
+                                        @click="importUserGithubFile()"
                                         ::disabled="!uploadGithubUrl || uploadLoading"
                                     >
                                         <span x-show="!uploadLoading">
-                                            {{ __('Scan Repository') }}
+                                            {{ __('Import File') }}
                                         </span>
                                         <span
                                             x-show="uploadLoading"
                                             x-cloak
                                         >
-                                            {{ __('Scanning...') }}
+                                            {{ __('Importing...') }}
                                         </span>
                                         <span class="inline-grid size-7 place-items-center rounded-full bg-surface-background">
                                             <x-tabler-chevron-right
@@ -766,18 +822,35 @@
                 uploadScannedFiles: [],
                 uploadShowFileList: false,
                 skillIdMap: {},
+                personalSkillsTotal: 0,
+                maxActiveSkills: Number(window.__skillsMaxActive || 2),
+                uploadLimit: Number(window.__skillsUploadLimit || 0),
+                selectedSkillIdsSnapshot: [],
 
                 async init() {
                     await this.fetchSkills();
+                    this.restoreSelectedSkillIds();
+                    this.syncSelectedSkillSnapshot();
 
                     const chatsV2 = Alpine.store('chatsV2');
 
                     window.__registerSkillIdMapping = (name, id) => {
                         this.skillIdMap[name] = String(id);
+                        window.__skillIdToName = window.__skillIdToName || {};
+                        window.__skillIdToName[String(id)] = name;
                     };
 
                     window.addEventListener('open-skills-modal', () => {
+                        this.syncSelectedSkillSnapshot();
                         this.open = true;
+                    });
+
+                    window.addEventListener('skill-selection-updated', () => {
+                        this.syncSelectedSkillSnapshot();
+                    });
+
+                    window.addEventListener('skills-refresh', () => {
+                        this.fetchSkills();
                     });
 
                     window.addEventListener('open-skill-preview', (e) => {
@@ -814,23 +887,166 @@
 
                     if (chatsV2) {
                         chatsV2.$watch('selectedTools', (newVal) => {
-                            const skillIds = newVal
-                                .filter(t => t.startsWith('skill-'))
+                            const skillTools = newVal.filter(t => t.startsWith('skill-'));
+                            const skillIds = skillTools
                                 .map(t => {
-                                    const skillName = t.replace('skill-', '');
-                                    if (this.skillIdMap[skillName]) {
-                                        return this.skillIdMap[skillName];
+                                    const token = t.replace('skill-', '');
+                                    if (/^\d+$/.test(token)) {
+                                        return token;
                                     }
-                                    const skill = this.skills.find(s => s.name === skillName);
-                                    return skill ? String(skill.id) : null;
-                                }).filter(Boolean);
 
-                            const input = document.getElementById('selected_skill_ids');
-                            if (input) {
-                                input.value = skillIds.join(',');
+                                    if (window.__skillNameToId && window.__skillNameToId[token]) {
+                                        return window.__skillNameToId[token];
+                                    }
+
+                                    return null;
+                                })
+                                .filter(Boolean);
+
+                            const input = this.getSelectedSkillInput();
+                            if (!input) {
+                                return;
                             }
+
+                            // Race guard: watcher can run before skillIdMap is filled on reload —
+                            // don't wipe skill_ids while skill pills still show.
+                            if (skillTools.length && !skillIds.length) {
+                                return;
+                            }
+
+                            const clampedSkillIds = this.enforceMaxActiveIds(skillIds);
+                            input.value = clampedSkillIds.join(',');
+                            this.updateSkillBadges(clampedSkillIds);
+                            this.persistSelectedSkillIds();
                         });
                     }
+                },
+
+                skillIdMatches(a, b) {
+                    return Number(a) === Number(b);
+                },
+
+                getSelectedSkillsStorageKey() {
+                    const chatId = document.getElementById('chat_id')?.value || 'default';
+                    return `ai-chat-pro:selected-skills:${chatId}`;
+                },
+
+                get selectedSkillsCount() {
+                    return this.selectedSkillIdsSnapshot.length;
+                },
+
+                get selectionStatusLabel() {
+                    const count = this.selectedSkillsCount;
+                    return `${count}/${this.maxActiveSkills} {{ __('active in chat') }}`;
+                },
+
+                get personalOwnedSkillsCount() {
+                    return Number(this.personalSkillsTotal || 0);
+                },
+
+                get remainingSkillUploads() {
+                    return Math.max(0, this.uploadLimit - this.personalOwnedSkillsCount);
+                },
+
+                isAdmin: {{ auth()->check() && auth()->user()->isAdmin() ? 'true' : 'false' }},
+
+                get canCreateMoreSkills() {
+                    if (this.isAdmin) {
+                        return true;
+                    }
+
+                    return this.remainingSkillUploads > 0;
+                },
+
+                selectedSkillIds() {
+                    return this.selectedSkillIdsSnapshot;
+                },
+
+                isSkillSelected(skill) {
+                    if (!skill?.id) return false;
+                    return this.selectedSkillIds().includes(String(skill.id));
+                },
+
+                getSelectedSkillInput() {
+                    const inputs = Array.from(document.querySelectorAll('#selected_skill_ids'));
+                    if (!inputs.length) {
+                        return null;
+                    }
+
+                    const chatFormInput = document.querySelector('#chat_form #selected_skill_ids');
+                    const nonEmptyInput = inputs.find(el => (el?.value || '').trim() !== '');
+
+                    return chatFormInput || nonEmptyInput || inputs[0];
+                },
+
+                syncSelectedSkillSnapshot() {
+                    const input = this.getSelectedSkillInput();
+                    if (!input || !input.value) {
+                        this.selectedSkillIdsSnapshot = [];
+                        return;
+                    }
+
+                    this.selectedSkillIdsSnapshot = input.value
+                        .split(',')
+                        .map(id => id.trim())
+                        .filter(Boolean);
+                },
+
+                notifyActiveLimitReached() {
+                    toastr.warning(`You can activate up to ${this.maxActiveSkills} skills at a time.`);
+                },
+
+                notifyUploadLimitReached() {
+                    toastr.warning('{{ __('You reached your skill upload limit for this account.') }}');
+                },
+
+                enforceMaxActiveIds(ids) {
+                    if (!Array.isArray(ids)) return [];
+                    return ids.slice(0, this.maxActiveSkills);
+                },
+
+                persistSelectedSkillIds(options = {}) {
+                    const input = this.getSelectedSkillInput();
+                    if (!input) return;
+
+                    this.syncSelectedSkillSnapshot();
+
+                    try {
+                        localStorage.setItem(this.getSelectedSkillsStorageKey(), input.value || '');
+                        if (options.includeComposerSticky && typeof window.persistAiChatProStickyComposerSkills === 'function') {
+                            window.persistAiChatProStickyComposerSkills();
+                        }
+                    } catch (err) {}
+                },
+
+                restoreSelectedSkillIds() {
+                    const input = this.getSelectedSkillInput();
+                    if (!input) return;
+
+                    try {
+                        const stored = localStorage.getItem(this.getSelectedSkillsStorageKey()) || '';
+                        if (!stored) return;
+
+                        // Don't treat an empty fetch as "user has no skills" — avoids wiping stash on transient errors.
+                        if (!Array.isArray(this.skills) || this.skills.length === 0) {
+                            input.value = stored;
+                            return;
+                        }
+
+                        const allowedIds = this.skills
+                            .filter(s => s.is_added)
+                            .map(s => String(s.id));
+                        const restoredIds = stored
+                            .split(',')
+                            .map(id => id.trim())
+                            .filter(Boolean)
+                            .filter(id => allowedIds.includes(id));
+                        const clampedIds = this.enforceMaxActiveIds(restoredIds);
+
+                        input.value = clampedIds.join(',');
+                        this.updateSkillBadges(clampedIds);
+                        this.persistSelectedSkillIds();
+                    } catch (err) {}
                 },
 
                 close() {
@@ -857,27 +1073,37 @@
 
                 useSkillCreator() {
                     if (this.requireAuth()) return;
+                    if (!this.canCreateMoreSkills) {
+                        this.notifyUploadLimitReached();
+                        return;
+                    }
                     if (document.getElementById('chatbot_council_mode')?.value === '1') {
                         toastr.warning('{{ __('Skills are not supported in Council Mode. Please disable Council Mode to use skills.') }}');
                         return;
                     }
                     if (!this.skillCreatorId) return;
 
-                    const creatorSkill = this.skills.find(s => s.id === this.skillCreatorId);
+                    const creatorSkill = this.skills.find(s => this.skillIdMatches(s.id, this.skillCreatorId));
                     if (creatorSkill && !creatorSkill.is_added) {
                         this.addSkill(creatorSkill);
                     }
 
                     // Select the skill creator
-                    const input = document.getElementById('selected_skill_ids');
+                    const input = this.getSelectedSkillInput();
                     if (input) {
                         let ids = input.value ? input.value.split(',').filter(Boolean) : [];
                         const strId = String(this.skillCreatorId);
                         if (!ids.includes(strId)) {
+                            if (ids.length >= this.maxActiveSkills) {
+                                this.notifyActiveLimitReached();
+                                this.close();
+                                return;
+                            }
                             ids.push(strId);
                         }
                         input.value = ids.join(',');
                         this.updateSkillBadges(ids);
+                        this.persistSelectedSkillIds({ includeComposerSticky: true });
                     }
 
                     this.close();
@@ -915,7 +1141,16 @@
                         });
                         const data = await res.json();
                         this.skills = data.skills;
-                        this.skills.forEach(s => this.skillIdMap[s.name] = String(s.id));
+                        this.skills.forEach(s => {
+                            this.skillIdMap[s.name] = String(s.id);
+                            window.__skillNameToId = window.__skillNameToId || {};
+                            window.__skillIdToName = window.__skillIdToName || {};
+                            window.__skillNameToId[s.name] = String(s.id);
+                            window.__skillIdToName[String(s.id)] = s.name;
+                        });
+                        this.personalSkillsTotal = Number(data?.counts?.personal || 0);
+                        window.__skillsPersonalCount = this.personalSkillsTotal;
+                        this.updateSelectedSkills();
                         data.counts && this.tabs.forEach(t => t.count = data.counts[t.key] || 0);
                     } catch (err) {
                         console.error('Failed to fetch skills:', err);
@@ -929,6 +1164,10 @@
 
                     // If skill came from chat preview (no ID yet), create it first
                     if (skill._fromPreview && skill._files?.length) {
+                        if (!this.canCreateMoreSkills) {
+                            this.notifyUploadLimitReached();
+                            return;
+                        }
                         try {
                             const res = await fetch('/dashboard/user/skills/create-from-content', {
                                 method: 'POST',
@@ -946,6 +1185,7 @@
                                 skill.is_added = true;
                                 skill.id = data.skill?.id;
                                 skill._fromPreview = false;
+                                this.selectSkill(skill);
                                 toastr.success(data.message || '{{ __('Skill added.') }}');
                                 this.fetchSkills();
                             } else {
@@ -966,12 +1206,15 @@
                             }
                         });
                         if (res.ok) {
-                            const skillToUpdate = this.skills.find(s => s.id === skill.id);
+                            const skillToUpdate = this.skills.find(s => this.skillIdMatches(s.id, skill.id));
                             if (skillToUpdate) {
                                 skillToUpdate.is_added = true;
+                                this.selectSkill(skillToUpdate);
+                            } else {
+                                this.selectSkill(skill);
                             }
 
-                            if (this.detailSkill && this.detailSkill.id === skill.id) {
+                            if (this.detailSkill && this.skillIdMatches(this.detailSkill.id, skill.id)) {
                                 this.detailSkill.is_added = true;
                             }
 
@@ -995,7 +1238,7 @@
                         const data = await res.json();
                         if (res.ok) {
                             skill.is_added = false;
-                            this.skills = this.skills.filter(s => s.id !== skill.id);
+                            this.skills = this.skills.filter(s => !this.skillIdMatches(s.id, skill.id));
                             this.updateSelectedSkills();
                             toastr.success(data.message || '{{ __('Skill deleted.') }}');
                         } else {
@@ -1016,14 +1259,14 @@
                             }
                         });
                         if (res.ok) {
-                            const skillToUpdate = this.skills.find(s => s.id === skill.id);
+                            const skillToUpdate = this.skills.find(s => this.skillIdMatches(s.id, skill.id));
                             if (skillToUpdate) {
                                 skillToUpdate.is_added = false;
                                 skillToUpdate.auto_use = false;
                                 this.updateSelectedSkills();
                             }
 
-                            if (this.detailSkill && this.detailSkill.id === skill.id) {
+                            if (this.detailSkill && this.skillIdMatches(this.detailSkill.id, skill.id)) {
                                 this.detailSkill.is_added = false;
                                 this.detailSkill.auto_use = false;
                             }
@@ -1046,7 +1289,7 @@
                         });
                         const data = await res.json();
                         if (res.ok) {
-                            const skillToUpdate = this.skills.find(s => s.id === skill.id);
+                            const skillToUpdate = this.skills.find(s => this.skillIdMatches(s.id, skill.id));
                             if (skillToUpdate) {
                                 skillToUpdate.auto_use = data.auto_use;
                             }
@@ -1060,10 +1303,14 @@
 
                 selectSkill(skill) {
                     if (this.requireAuth()) return;
-                    const input = document.getElementById('selected_skill_ids');
+                    const input = this.getSelectedSkillInput();
                     if (!input) return;
 
                     this.skillIdMap[skill.name] = String(skill.id);
+                    window.__skillNameToId = window.__skillNameToId || {};
+                    window.__skillIdToName = window.__skillIdToName || {};
+                    window.__skillNameToId[skill.name] = String(skill.id);
+                    window.__skillIdToName[String(skill.id)] = skill.name;
 
                     let ids = input.value ? input.value.split(',').filter(Boolean) : [];
                     const strId = String(skill.id);
@@ -1071,22 +1318,35 @@
                     if (ids.includes(strId)) {
                         ids = ids.filter(id => id !== strId);
                     } else {
+                        if (ids.length >= this.maxActiveSkills) {
+                            this.notifyActiveLimitReached();
+                            return;
+                        }
                         ids.push(strId);
                     }
 
                     input.value = ids.join(',');
                     this.updateSkillBadges(ids);
+                    this.persistSelectedSkillIds({ includeComposerSticky: true });
+                },
+
+                toggleSkillSelection(skill) {
+                    this.selectSkill(skill);
                 },
 
                 updateSelectedSkills() {
-                    const input = document.getElementById('selected_skill_ids');
+                    const input = this.getSelectedSkillInput();
                     if (!input) return;
 
                     const currentIds = input.value ? input.value.split(',').filter(Boolean) : [];
                     const addedIds = this.skills.filter(s => s.is_added).map(s => String(s.id));
-                    const validIds = currentIds.filter(id => addedIds.includes(id));
+                    const validIds = this.enforceMaxActiveIds(currentIds.filter(id => addedIds.includes(id)));
                     input.value = validIds.join(',');
+
                     this.updateSkillBadges(validIds);
+                    this.syncSelectedSkillSnapshot();
+
+                    this.persistSelectedSkillIds({ includeComposerSticky: true });
                 },
 
                 updateSkillBadges(ids) {
@@ -1094,12 +1354,27 @@
 
                     if (!chatsV2) return;
 
-                    ids.forEach(id => {
-                        const skill = this.skills.find(s => String(s.id) === id);
+                    const idSet = new Set((ids || []).map(String));
 
-                        if (!skill) return;
+                    [...chatsV2.selectedTools]
+                        .filter(t => t.startsWith('skill-'))
+                        .forEach(tool => {
+                            const resolved = String(tool.replace('skill-', ''));
 
-                        chatsV2.toggleToolSelection(`skill-${skill.name}`);
+                            if (!resolved || !idSet.has(resolved)) {
+                                chatsV2.removeToolSelection(tool);
+                            }
+                        });
+
+                    idSet.forEach(idStr => {
+                        const skill = this.skills.find(s => String(s.id) === idStr);
+
+                        if (skill?.name) {
+                            window.__skillIdToName = window.__skillIdToName || {};
+                            window.__skillIdToName[String(idStr)] = skill.name;
+                        }
+
+                        chatsV2.addToolSelection(`skill-${idStr}`);
                     });
                 },
 
@@ -1248,11 +1523,24 @@
                         toastr.info('{{ __('This feature is disabled in Demo version.') }}');
                         return;
                     }
+                    if (!this.canCreateMoreSkills) {
+                        this.notifyUploadLimitReached();
+                        return;
+                    }
                     this.uploadModalOpen = true;
                 },
 
                 async submitUserUpload() {
                     if (!this.uploadFile) return;
+                    if (!this.canCreateMoreSkills) {
+                        this.notifyUploadLimitReached();
+                        return;
+                    }
+                    const fileName = (this.uploadFile?.name || '').toLowerCase();
+                    if (fileName.endsWith('.zip') || fileName.endsWith('.skill')) {
+                        toastr.error('{{ __('Zip and .skill uploads are not allowed. Please upload a single markdown file.') }}');
+                        return;
+                    }
                     this.uploadLoading = true;
                     const formData = new FormData();
                     formData.append('file', this.uploadFile);
@@ -1284,17 +1572,27 @@
                     }
                 },
 
-                async scanUserGithub() {
+                isGithubSingleFileUrl(url) {
+                    return /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[^/]+\/.+\.md$/i.test((url || '').trim());
+                },
+
+                async importUserGithubFile() {
                     if (this.isDemo) {
                         toastr.info('{{ __('This feature is disabled in Demo version.') }}');
                         return;
                     }
+                    if (!this.canCreateMoreSkills) {
+                        this.notifyUploadLimitReached();
+                        return;
+                    }
                     if (!this.uploadGithubUrl) return;
+                    if (!this.isGithubSingleFileUrl(this.uploadGithubUrl)) {
+                        toastr.error('{{ __('Please provide a direct GitHub link to a single .md file (blob URL).') }}');
+                        return;
+                    }
                     this.uploadLoading = true;
-                    this.uploadScannedFiles = [];
-                    this.uploadShowFileList = false;
                     try {
-                        const res = await fetch('/dashboard/user/skills/scan-github', {
+                        const res = await fetch('/dashboard/user/skills/import-github', {
                             method: 'POST',
                             headers: {
                                 'Content-Type': 'application/json',
@@ -1306,14 +1604,16 @@
                             })
                         });
                         const data = await res.json();
-                        if (res.ok && data.files?.length) {
-                            this.uploadScannedFiles = data.files.map(f => ({
-                                ...f,
-                                selected: true
-                            }));
-                            this.uploadShowFileList = true;
+                        if (res.ok) {
+                            toastr.success(data.message);
+                            this.uploadModalOpen = false;
+                            this.uploadGithubUrl = '';
+                            this.uploadScannedFiles = [];
+                            this.uploadShowFileList = false;
+                            this.fetchSkills();
                         } else {
-                            toastr.error(data.message || 'No skill files found.');
+                            const errMsg = data.errors ? Object.values(data.errors).flat().join(' ') : data.message;
+                            toastr.error(errMsg || 'Import failed.');
                         }
                     } catch (err) {
                         toastr.error('An error occurred.');
@@ -1331,8 +1631,16 @@
                 },
 
                 async importUserSelected() {
+                    if (!this.canCreateMoreSkills) {
+                        this.notifyUploadLimitReached();
+                        return;
+                    }
                     const selected = this.uploadScannedFiles.filter(f => f.selected).map(f => f.path);
                     if (!selected.length) return;
+                    if (selected.length > this.remainingSkillUploads) {
+                        toastr.warning('{{ __('Selection exceeds your upload limit.') }}');
+                        return;
+                    }
                     this.uploadLoading = true;
                     try {
                         const res = await fetch('/dashboard/user/skills/import-github-bulk', {

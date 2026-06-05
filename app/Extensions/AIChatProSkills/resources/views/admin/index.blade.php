@@ -184,27 +184,35 @@
                         }
                     },
 
-                    async scanGithub() {
+                    isGithubSingleFileUrl(url) {
+                        return /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[^/]+\/.+\.md$/i.test((url || '').trim());
+                    },
+
+                    async importGithubFile() {
                         if (!this.githubUrl) return;
+                        if (!this.isGithubSingleFileUrl(this.githubUrl)) {
+                            toastr.error('{{ __('Please provide a direct GitHub link to a single .md file (blob URL).') }}');
+                            return;
+                        }
                         this.loading = true;
-                        this.scannedFiles = [];
-                        this.showFileList = false;
                         try {
-                            const res = await fetch('{{ route('dashboard.admin.skills.scan-github') }}', {
+                            const res = await fetch('{{ route('dashboard.admin.skills.import-github') }}', {
                                 method: 'POST',
                                 headers: {
                                     'Content-Type': 'application/json',
                                     'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                                    'Accept': 'application/json',
                                     'X-Requested-With': 'XMLHttpRequest'
                                 },
                                 body: JSON.stringify({ url: this.githubUrl })
                             });
                             const data = await res.json();
-                            if (res.ok && data.files?.length) {
-                                this.scannedFiles = data.files.map(f => ({ ...f, selected: true }));
-                                this.showFileList = true;
+                            if (res.ok) {
+                                toastr.success(data.message);
+                                setTimeout(() => location.reload(), 1000);
                             } else {
-                                toastr.error(data.message || '{{ __('No skill files found.') }}');
+                                const errMsg = data.errors ? Object.values(data.errors).flat().join(' ') : data.message;
+                                toastr.error(errMsg || '{{ __('Import failed.') }}');
                             }
                         } catch (err) {
                             toastr.error('An error occurred.');
@@ -336,12 +344,12 @@
                     <div x-show="!showFileList">
                         <x-forms.input
                             type="text"
-                            label="{{ __('GitHub Repository URL') }}"
-                            placeholder="https://github.com/owner/repo or .../blob/main/path/SKILL.md"
+                            label="{{ __('GitHub File URL') }}"
+                            placeholder="https://github.com/owner/repo/blob/main/path/file.md"
                             x-model="githubUrl"
                         />
                         <p class="mt-1 text-2xs text-foreground/50">
-                            {{ __('Paste a repo URL to scan for all skill files, or a direct link to a specific .md file.') }}
+                            {{ __('Paste a direct GitHub link to a single .md file (blob URL).') }}
                         </p>
 
                         <div class="mt-6">
@@ -349,11 +357,11 @@
                                 class="w-full"
 								href="javascript:void(0)"
                                 variant="secondary"
-                                @click="scanGithub()"
+                                @click="importGithubFile()"
                                 ::disabled="!githubUrl || loading"
                             >
-                                <span x-show="!loading">{{ __('Scan Repository') }}</span>
-                                <span x-show="loading" x-cloak>{{ __('Scanning...') }}</span>
+                                <span x-show="!loading">{{ __('Import File') }}</span>
+                                <span x-show="loading" x-cloak>{{ __('Importing...') }}</span>
                                 <x-tabler-chevron-right class="size-4" x-show="!loading" />
                             </x-button>
                         </div>

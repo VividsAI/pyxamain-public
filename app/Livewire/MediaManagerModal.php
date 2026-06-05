@@ -3,22 +3,28 @@
 namespace App\Livewire;
 
 use App\Extensions\AiVideoPro\System\Models\UserFall;
+use App\Enums\AiImageStatusEnum;
 use App\Helpers\Classes\MarketplaceHelper;
 use App\Models\ExportedVideo;
 use App\Models\UserOpenai;
 use Carbon\Carbon;
 use Exception;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 
 class MediaManagerModal extends Component
 {
     use WithFileUploads;
+
+    private const DEFAULT_ALLOWED_TYPES = 'jpg,jpeg,png,gif,webp,svg,bmp,tif,tiff,ico,avif,heic,heif,mp4,mov,avi,mkv,webm,wmv,m4v,3gp,mpeg,mpg,mp3,wav,m4a,aac,ogg,flac,opus,pdf,txt,csv,rtf,md,doc,docx,xls,xlsx,ppt,pptx,odt,ods,odp,json,xml,zip,rar,7z,tar,gz';
 
     public string $activeFilter = 'Images';
 
@@ -71,6 +77,18 @@ class MediaManagerModal extends Component
 
     public bool $hasMoreVideos = true;
 
+    public int $currentPage = 1;
+
+    public int $totalImagesCount = 0;
+
+    public int $totalVideosCount = 0;
+
+    public int $totalOtherFilesCount = 0;
+
+    public int $totalStockImagesCount = 0;
+
+    public int $totalStockVideosCount = 0;
+
     public bool $isLoading = false;
 
     // Upload properties
@@ -85,9 +103,21 @@ class MediaManagerModal extends Component
     public bool $allowMultipleSelection = false;
 
     protected $listeners = [
-        'openMediaManager' => 'openModal',
-        'loadMore'         => 'loadMore',
+        'loadMore' => 'loadMore',
     ];
+
+    /**
+     * @return array<int, string>
+     */
+    private function getConfiguredAllowedTypes(): array
+    {
+        return collect(explode(',', (string) setting('media_allowed_types', self::DEFAULT_ALLOWED_TYPES)))
+            ->map(static fn ($type) => strtolower(trim($type)))
+            ->filter(static fn ($type) => $type !== '')
+            ->unique()
+            ->values()
+            ->toArray();
+    }
 
     protected function rules()
     {
@@ -168,11 +198,9 @@ class MediaManagerModal extends Component
         $isAdmin = auth()->user()?->isAdmin() ?? false;
         $maxFiles = $isAdmin ? PHP_INT_MAX : (int) setting('media_max_files', 5);
         $maxSizeMB = $isAdmin ? PHP_INT_MAX : (int) setting('media_max_size', 25);
-        $allowedTypes = $isAdmin ? [] : explode(',', setting('media_allowed_types', 'jpg,png,gif,webp,svg,mp4,avi,mov,wmv,flv,webm,mp3,wav,m4a,pdf,doc,docx,xls,xlsx,txt'));
+        $allowedTypes = $isAdmin ? [] : $this->getConfiguredAllowedTypes();
 
         if (! $isAdmin) {
-            $allowedTypes = array_map('trim', $allowedTypes);
-            $allowedTypes = array_map('strtolower', $allowedTypes);
             if (! in_array('txt', $allowedTypes, true)) {
                 $allowedTypes[] = 'txt';
             }
@@ -428,23 +456,25 @@ class MediaManagerModal extends Component
     private function resolvedUploadExtension($file): string
     {
         $clientExt = strtolower(pathinfo($file->getClientOriginalName(), PATHINFO_EXTENSION));
-        if ($clientExt === 'txt') {
-            return 'txt';
+        if ($clientExt !== '') {
+            return $clientExt;
         }
-        if ($clientExt === 'csv') {
-            return 'csv';
-        }
-
         $guessed = strtolower((string) $file->guessExtension());
 
-        return $guessed !== '' ? $guessed : $clientExt;
+        return $guessed;
     }
 
     private function resetLoadingCounters(): void
     {
+        $this->currentPage = 1;
         $this->loadedImagesCount = 0;
         $this->loadedVideosCount = 0;
         $this->loadedOtherFilesCount = 0;
+        $this->totalImagesCount = 0;
+        $this->totalVideosCount = 0;
+        $this->totalOtherFilesCount = 0;
+        $this->totalStockImagesCount = 0;
+        $this->totalStockVideosCount = 0;
         $this->hasMoreImages = true;
         $this->hasMoreVideos = true;
         $this->hasMoreOtherFiles = true;
@@ -452,6 +482,8 @@ class MediaManagerModal extends Component
 
     private function loadInitialBatch(): void
     {
+        $this->currentPage = 1;
+
         if ($this->activeFilter === 'Images') {
             $this->loadedImagesCount = $this->loadPerBatch;
         } elseif ($this->activeFilter === 'Videos') {
@@ -463,28 +495,32 @@ class MediaManagerModal extends Component
 
     public function loadMore(): void
     {
+        if ($this->isLoading || ! in_array($this->activeFilter, ['Images', 'Videos', 'Other Files'], true)) {
+            return;
+        }
+
+        $this->goToPage($this->currentPage + 1);
+    }
+
+    public function goToPage(int $page): void
+    {
         if ($this->isLoading) {
             return;
         }
 
-        $this->isLoading = true;
-
-        if ($this->activeFilter === 'Images' && $this->hasMoreImages) {
-            $this->loadedImagesCount += $this->loadPerBatch;
-        } elseif ($this->activeFilter === 'Videos' && $this->hasMoreVideos) {
-            $this->loadedVideosCount += $this->loadPerBatch;
-        } elseif ($this->activeFilter === 'Other Files' && $this->hasMoreOtherFiles) {
-            $this->loadedOtherFilesCount += $this->loadPerBatch;
-        }
-
-        $this->isLoading = false;
+        $this->currentPage = max(1, $page);
     }
 
-    public function openModal(array $allowedTypes = ['all'], bool $isMultiple = false): void
+    #[On('openMediaManager')]
+    public function openModal($allowedTypes = ['all'], $isMultiple = false): void
     {
+        if (! is_array($allowedTypes)) {
+            $allowedTypes = ['all'];
+        }
+
         $this->allowedTypes = $allowedTypes;
         $this->showModal = true;
-        $this->allowMultipleSelection = $isMultiple;
+        $this->allowMultipleSelection = filter_var($isMultiple, FILTER_VALIDATE_BOOLEAN);
         $this->loadInitialBatch();
     }
 
@@ -509,19 +545,26 @@ class MediaManagerModal extends Component
     {
         $searchTerm = trim($this->searchTerm);
         if (empty($searchTerm)) {
+            $this->totalStockVideosCount = 0;
+
             return collect();
         }
 
-        $perPage = (int) setting('pexels_video_count', 6);
-        $url = "https://api.pexels.com/videos/search?query={$searchTerm}&per_page={$perPage}";
+        $perPage = $this->getPerPageForFilter('Stock Videos');
+        $page = max(1, $this->currentPage);
 
         try {
             $response = Http::withHeaders([
                 'Authorization' => setting('pexels_api_key'),
-            ])->get($url);
+            ])->get('https://api.pexels.com/videos/search', [
+                'query'    => $searchTerm,
+                'per_page' => $perPage,
+                'page'     => $page,
+            ]);
 
             if ($response->successful()) {
                 $data = $response->json();
+                $this->totalStockVideosCount = (int) ($data['total_results'] ?? 0);
 
                 return collect($data['videos'] ?? [])->map(function ($video) {
                     // Get video files and sort by quality preference
@@ -569,6 +612,8 @@ class MediaManagerModal extends Component
             Log::error('Pexels Video API Error: ' . $e->getMessage());
         }
 
+        $this->totalStockVideosCount = 0;
+
         return collect();
     }
 
@@ -612,6 +657,12 @@ class MediaManagerModal extends Component
                     $filePath = $userFolder . $fileName;
                     Storage::disk('public')->put($filePath, $response->body());
 
+                    $absolutePath = Storage::disk('public')->path($filePath);
+                    $durationSeconds = getVideoDurationSeconds($absolutePath);
+                    if (($durationSeconds === null || $durationSeconds <= 0) && isset($stockVideo->duration) && (float) $stockVideo->duration > 0) {
+                        $durationSeconds = (float) $stockVideo->duration;
+                    }
+
                     // Create downloaded video object with consistent structure
                     $downloadedVideo = (object) [
                         'id'         => 'downloaded_video_' . $videoId . '_' . time(),
@@ -624,6 +675,7 @@ class MediaManagerModal extends Component
                         'type'       => 'video',
                         'source'     => 'stock_video_downloaded',
                         'file_path'  => $filePath,
+                        'duration'   => $durationSeconds,
                     ];
 
                     $downloadedVideos->push($downloadedVideo);
@@ -657,6 +709,7 @@ class MediaManagerModal extends Component
                     'extension'  => $item->extension,
                     'type'       => 'video',
                     'created_at' => $item->created_at,
+                    'duration'   => isset($item->duration) ? (float) $item->duration : null,
                 ];
             });
 
@@ -916,9 +969,10 @@ class MediaManagerModal extends Component
             }) ?? $videoFiles->first();
 
             return (object) [
-                'id'    => 'pexels_video_' . $video['id'],
-                'title' => ! empty($video['tags']) ? ucfirst((string) $video['tags']) : "Video by {$video['user']['name']}",
-                'url'   => $downloadFile['link'] ?? '',
+                'id'       => 'pexels_video_' . $video['id'],
+                'title'    => ! empty($video['tags']) ? ucfirst((string) $video['tags']) : "Video by {$video['user']['name']}",
+                'url'      => $downloadFile['link'] ?? '',
+                'duration' => (float) ($video['duration'] ?? 0),
             ];
         } catch (Exception $e) {
             Log::error('Pexels Video details API Error: ' . $e->getMessage());
@@ -1007,10 +1061,7 @@ class MediaManagerModal extends Component
 
         // Handle pagination if not getting all for selection
         if (! $getAllForSelection) {
-            $totalCount = $allOtherFiles->count();
-            $this->hasMoreOtherFiles = $this->loadedOtherFilesCount < $totalCount;
-
-            return $allOtherFiles->take($this->loadedOtherFilesCount);
+            return $this->paginateCollection($allOtherFiles, 'Other Files');
         }
 
         return $allOtherFiles;
@@ -1120,10 +1171,17 @@ class MediaManagerModal extends Component
 
         // Format the data for frontend consumption
         $formattedItems = $selectedMediaItems->map(function ($item) use ($type) {
+            $filename = $item->filename ?? null;
+            if (! $filename && ! empty($item->extension)) {
+                $base = $item->title ?? $item->input ?? 'file';
+                $filename = $base . '.' . $item->extension;
+            }
+
             return [
                 'id'         => $item->id,
                 'url'        => $item->output_url ?? $item->url,
                 'title'      => $item->title ?? $item->input ?? $item->filename,
+                'filename'   => $filename,
                 'input'      => $item->input ?? '',
                 'extension'  => $item->extension ?? '',
                 'type'       => $type,
@@ -1167,15 +1225,14 @@ class MediaManagerModal extends Component
         }
 
         // Get allowed extensions from settings
-        $allowedTypesFromSettings = explode(',', setting('media_allowed_types', 'jpg,png,gif,webp,svg,mp4,avi,mov,wmv,flv,webm,mp3,wav,m4a,pdf,doc,docx,xls,xlsx,txt'));
-        $allowedTypesFromSettings = array_map('trim', $allowedTypesFromSettings);
+        $allowedTypesFromSettings = $this->getConfiguredAllowedTypes();
 
         // Filter by type (image or video)
         if ($type === 'image') {
-            $imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'];
+            $imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'tif', 'tiff', 'ico', 'avif', 'heic', 'heif'];
             $allowedExtensions = array_intersect($allowedTypesFromSettings, $imageExtensions);
         } else {
-            $videoExtensions = ['mp4', 'avi', 'mov', 'wmv', 'flv', 'webm'];
+            $videoExtensions = ['mp4', 'mov', 'avi', 'mkv', 'webm', 'wmv', 'm4v', '3gp', 'mpeg', 'mpg'];
             $allowedExtensions = array_intersect($allowedTypesFromSettings, $videoExtensions);
         }
 
@@ -1221,35 +1278,11 @@ class MediaManagerModal extends Component
      */
     protected function getImages(bool $getAllForSelection = false): Collection
     {
-        $userId = auth()->id();
-        // Get database images
-        $query = UserOpenai::query()
-            ->select(['id', 'user_id', 'openai_id', 'title', 'input', 'output', 'storage', 'created_at'])
-            ->where('user_id', $userId)
-            ->whereNotNull('output')
-            ->where('output', '!=', '')
-            ->whereHas('generator', function ($q) {
-                $q->where('type', 'image');
-            })
-            ->with(['generator' => function ($q) {
-                $q->select('id', 'type', 'title');
-            }]);
-
-        // Apply search filter at database level
         $searchTerm = trim($this->searchTerm);
         $searchTermLower = strtolower($searchTerm);
-        if (! empty($searchTerm)) {
-            $query->where(function ($q) use ($searchTerm) {
-                $q->where('title', 'like', "%{$searchTerm}%")
-                    ->orWhere('input', 'like', "%{$searchTerm}%");
-            });
-        }
+        $windowSize = $getAllForSelection ? 0 : $this->getWindowSizeForFilter('Images');
 
-        $dbImages = $query->get()->map(function ($item) {
-            $item->source = 'database';
-
-            return $item;
-        });
+        $dbImages = $this->getDbBackedImagesFromUnion($windowSize, $searchTermLower);
 
         // Get uploaded files
         $uploadedImages = $this->getUserUploadedFiles('image');
@@ -1263,20 +1296,208 @@ class MediaManagerModal extends Component
         }
 
         // Merge both collections
-        $allImages = $dbImages->concat($uploadedImages);
+        $allImages = $dbImages
+            ->concat($uploadedImages);
 
         // Apply sorting
         $allImages = $this->sortCollection($allImages);
 
         // Handle pagination if not getting all for selection
         if (! $getAllForSelection) {
-            $totalCount = $allImages->count();
-            $this->hasMoreImages = $this->loadedImagesCount < $totalCount;
-
-            return $allImages->take($this->loadedImagesCount);
+            return $this->paginateCollection($allImages, 'Images');
         }
 
         return $allImages;
+    }
+
+    protected function getDbBackedImagesFromUnion(int $windowSize = 0, string $searchTermLower = ''): Collection
+    {
+        if (! auth()->check()) {
+            return collect();
+        }
+
+        $searchTerm = trim($this->searchTerm);
+        $userId = auth()->id();
+        $direction = $this->sortAscDesc === 'desc' ? 'desc' : 'asc';
+        $sortAlias = match ($this->sort) {
+            'title' => 'sort_title',
+            'input' => 'sort_input',
+            default => 'created_at',
+        };
+
+        $userOpenaiQuery = DB::table('user_openai as uo')
+            ->join('openai as og', 'og.id', '=', 'uo.openai_id')
+            ->selectRaw("
+                'user_openai' as source,
+                uo.id as record_id,
+                uo.created_at as created_at,
+                COALESCE(uo.title, '') as sort_title,
+                COALESCE(uo.input, '') as sort_input,
+                COALESCE(uo.input, '') as prompt,
+                uo.output as image_url,
+                NULL as generated_images_json
+            ")
+            ->where('uo.user_id', $userId)
+            ->where('og.type', 'image')
+            ->whereNotNull('uo.output')
+            ->where('uo.output', '!=', '')
+            ->when($searchTerm !== '', function ($query) use ($searchTerm) {
+                $query->where(function ($innerQuery) use ($searchTerm) {
+                    $innerQuery->where('uo.title', 'like', "%{$searchTerm}%")
+                        ->orWhere('uo.input', 'like', "%{$searchTerm}%")
+                        ->orWhere('uo.output', 'like', "%{$searchTerm}%");
+                });
+            });
+
+        $unionQuery = $userOpenaiQuery;
+
+        if (MarketplaceHelper::isRegistered('ai-image-pro')) {
+            $aiImageProQuery = DB::table('ai_image_pro as aip')
+                ->selectRaw("
+                    'ai_image_pro' as source,
+                    aip.id as record_id,
+                    aip.created_at as created_at,
+                    COALESCE(aip.prompt, '') as sort_title,
+                    COALESCE(aip.prompt, '') as sort_input,
+                    COALESCE(aip.prompt, '') as prompt,
+                    NULL as image_url,
+                    CAST(aip.generated_images AS CHAR) as generated_images_json
+                ")
+                ->where('aip.user_id', $userId)
+                ->where('aip.status', AiImageStatusEnum::COMPLETED->value)
+                ->whereNotNull('aip.generated_images')
+                ->when($searchTerm !== '', function ($query) use ($searchTerm) {
+                    $query->where(function ($innerQuery) use ($searchTerm) {
+                        $innerQuery->where('aip.prompt', 'like', "%{$searchTerm}%")
+                            ->orWhere('aip.generated_images', 'like', "%{$searchTerm}%");
+                    });
+                });
+
+            $unionQuery->unionAll($aiImageProQuery);
+        }
+
+        // Chat images are mirrored into ai_image_pro; including both sources duplicates entries in Content Manager.
+        if (
+            MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')
+            && ! MarketplaceHelper::isRegistered('ai-image-pro')
+        ) {
+            $aiChatProImageQuery = DB::table('ai_chat_pro_image as acpi')
+                ->selectRaw("
+                    'ai_chat_pro_image' as source,
+                    acpi.id as record_id,
+                    acpi.created_at as created_at,
+                    COALESCE(acpi.prompt, '') as sort_title,
+                    COALESCE(acpi.prompt, '') as sort_input,
+                    COALESCE(acpi.prompt, '') as prompt,
+                    NULL as image_url,
+                    CAST(acpi.generated_images AS CHAR) as generated_images_json
+                ")
+                ->where('acpi.user_id', $userId)
+                ->where('acpi.status', AiImageStatusEnum::COMPLETED->value)
+                ->whereNotNull('acpi.generated_images')
+                ->when($searchTerm !== '', function ($query) use ($searchTerm) {
+                    $query->where(function ($innerQuery) use ($searchTerm) {
+                        $innerQuery->where('acpi.prompt', 'like', "%{$searchTerm}%")
+                            ->orWhere('acpi.generated_images', 'like', "%{$searchTerm}%");
+                    });
+                });
+
+            $unionQuery->unionAll($aiChatProImageQuery);
+        }
+
+        $rows = DB::query()
+            ->fromSub($unionQuery, 'db_images')
+            ->orderBy($sortAlias, $direction)
+            ->orderBy('record_id', 'desc')
+            ->when($windowSize > 0, function ($query) use ($windowSize) {
+                $query->limit($windowSize);
+            })
+            ->get();
+
+        return $this->normalizeUnionImageRows($rows, $searchTermLower);
+    }
+
+    protected function normalizeUnionImageRows(Collection $rows, string $searchTermLower = ''): Collection
+    {
+        return $rows->flatMap(function ($row) use ($searchTermLower) {
+            $source = (string) ($row->source ?? '');
+            $recordId = (int) ($row->record_id ?? 0);
+            $prompt = (string) ($row->prompt ?? '');
+            $createdAt = $row->created_at ? Carbon::parse($row->created_at) : now();
+
+            if ($source === 'user_openai') {
+                $imageUrl = (string) ($row->image_url ?? '');
+                if ($imageUrl === '' || $this->isVideoPath($imageUrl)) {
+                    return [];
+                }
+
+                if (
+                    $searchTermLower !== ''
+                    && ! Str::contains(strtolower((string) ($row->sort_title ?? '')), $searchTermLower)
+                    && ! Str::contains(strtolower((string) ($row->sort_input ?? '')), $searchTermLower)
+                    && ! Str::contains(strtolower($imageUrl), $searchTermLower)
+                ) {
+                    return [];
+                }
+
+                return [(object) [
+                    'id'          => $recordId,
+                    'title'       => (string) ($row->sort_title ?? ''),
+                    'input'       => (string) ($row->sort_input ?? ''),
+                    'output_url'  => $imageUrl,
+                    'url'         => $imageUrl,
+                    'created_at'  => $createdAt,
+                    'format_date' => $createdAt->format('M d, Y'),
+                    'source'      => 'database',
+                ]];
+            }
+
+            $generatedImages = json_decode((string) ($row->generated_images_json ?? '[]'), true);
+            if (! is_array($generatedImages)) {
+                return [];
+            }
+
+            $normalizedItems = [];
+            foreach ($generatedImages as $index => $generatedImage) {
+                if (! is_string($generatedImage) || trim($generatedImage) === '' || $this->isVideoPath($generatedImage)) {
+                    continue;
+                }
+
+                if (
+                    $searchTermLower !== ''
+                    && ! Str::contains(strtolower($prompt), $searchTermLower)
+                    && ! Str::contains(strtolower($generatedImage), $searchTermLower)
+                ) {
+                    continue;
+                }
+
+                $normalizedItems[] = (object) [
+                    'id'          => "{$source}_{$recordId}_{$index}",
+                    'title'       => $this->generateTitleFromPrompt($prompt),
+                    'input'       => $prompt,
+                    'output_url'  => $generatedImage,
+                    'url'         => $generatedImage,
+                    'created_at'  => $createdAt,
+                    'format_date' => $createdAt->format('M d, Y'),
+                    'source'      => $source,
+                    'generator'   => (object) [
+                        'id'    => null,
+                        'type'  => 'image',
+                        'title' => $source === 'ai_image_pro' ? 'AI Image Pro' : 'AI Chat Pro Image Chat',
+                    ],
+                ];
+            }
+
+            return $normalizedItems;
+        })->values();
+    }
+
+    private function isVideoPath(string $url): bool
+    {
+        $videoExtensions = ['mp4', 'webm', 'mov', 'avi', 'mkv', 'flv', 'wmv', 'm4v'];
+        $extension = strtolower(pathinfo(parse_url($url, PHP_URL_PATH) ?? '', PATHINFO_EXTENSION));
+
+        return in_array($extension, $videoExtensions, true);
     }
 
     /**
@@ -1286,19 +1507,26 @@ class MediaManagerModal extends Component
     {
         $searchTerm = trim($this->searchTerm);
         if (empty($searchTerm)) {
+            $this->totalStockImagesCount = 0;
+
             return collect();
         }
 
-        $perPage = (int) setting('pexels_image_count', 20);
-        $url = "https://api.pexels.com/v1/search?query={$searchTerm}&per_page={$perPage}";
+        $perPage = $this->getPerPageForFilter('Stock Images');
+        $page = max(1, $this->currentPage);
 
         try {
             $response = Http::withHeaders([
                 'Authorization' => setting('pexels_api_key'),
-            ])->get($url);
+            ])->get('https://api.pexels.com/v1/search', [
+                'query'    => $searchTerm,
+                'per_page' => $perPage,
+                'page'     => $page,
+            ]);
 
             if ($response->successful()) {
                 $data = $response->json();
+                $this->totalStockImagesCount = (int) ($data['total_results'] ?? 0);
 
                 return collect($data['photos'] ?? [])->map(function ($photo) {
                     return (object) [
@@ -1316,162 +1544,206 @@ class MediaManagerModal extends Component
             Log::error('Pexels API Error: ' . $e->getMessage());
         }
 
+        $this->totalStockImagesCount = 0;
+
         return collect();
     }
 
     /**
-     * Fetch videos with limit and offset for infinite scroll - Enhanced to include uploaded files
+     * Fetch videos from all DB sources in one globally-sorted union (fixes pagination).
      */
-    protected function getVideos(bool $getAllForSelection = false): Collection
+    protected function getDbBackedVideosFromUnion(int $windowSize = 0, string $searchTerm = ''): Collection
     {
-        // Early return if not on videos tab and not getting all for selection
-        if (! $getAllForSelection && $this->activeFilter !== 'Videos') {
+        if (! auth()->check()) {
             return collect();
         }
 
         $userId = auth()->id();
-        $searchTerm = trim($this->searchTerm);
-        $searchTermLower = strtolower($searchTerm);
-        $allVideos = collect();
+        $direction = $this->sortAscDesc === 'desc' ? 'desc' : 'asc';
+        $sortAlias = match ($this->sort) {
+            'title' => 'sort_title',
+            'input' => 'sort_input',
+            default => 'created_at',
+        };
 
-        try {
-            // Get database videos
-            $query = UserOpenai::query()
-                ->select(['id', 'user_id', 'openai_id', 'title', 'input', 'output', 'storage', 'created_at'])
-                ->where('user_id', $userId)
-                ->where('status', 'COMPLETED')
-                ->whereNotNull('output')
-                ->where('output', '!=', '')
-                ->whereHas('generator', function ($q) {
-                    $q->where('type', 'video');
-                })
-                ->with(['generator' => function ($q) {
-                    $q->select('id', 'type', 'title');
-                }]);
-
-            // Apply search filter at database level for UserOpenai
-            if (! empty($searchTerm)) {
-                $query->where(function ($q) use ($searchTerm) {
-                    $q->where('title', 'like', "%{$searchTerm}%")
-                        ->orWhere('input', 'like', "%{$searchTerm}%");
+        $userOpenaiQuery = DB::table('user_openai as uo')
+            ->join('openai as og', 'og.id', '=', 'uo.openai_id')
+            ->selectRaw("
+                'user_openai' as source,
+                uo.id as record_id,
+                uo.created_at as created_at,
+                COALESCE(uo.title, '') as sort_title,
+                COALESCE(uo.input, '') as sort_input,
+                COALESCE(uo.input, '') as prompt,
+                uo.output as video_url,
+                NULL as model_name,
+                NULL as request_id,
+                0 as is_demo
+            ")
+            ->where('uo.user_id', $userId)
+            ->where('uo.status', 'COMPLETED')
+            ->where('og.type', 'video')
+            ->whereNotNull('uo.output')
+            ->where('uo.output', '!=', '')
+            ->when($searchTerm !== '', function ($query) use ($searchTerm) {
+                $query->where(function ($innerQuery) use ($searchTerm) {
+                    $innerQuery->where('uo.title', 'like', "%{$searchTerm}%")
+                        ->orWhere('uo.input', 'like', "%{$searchTerm}%")
+                        ->orWhere('uo.output', 'like', "%{$searchTerm}%");
                 });
-            }
-
-            $dbVideos = $query->get()->map(function ($item) {
-                $item->source = 'database';
-
-                return $item;
             });
 
-            $allVideos = $allVideos->concat($dbVideos);
+        $unionQuery = $userOpenaiQuery;
 
-            // Get UserFall videos if the class exists (with error handling)
-            if (class_exists('App\Extensions\AiVideoPro\System\Models\UserFall')) {
-                try {
-                    $userFallQuery = UserFall::query()
-                        ->where('user_id', $userId)
-                        ->where('status', 'complete')
-                        ->whereNotNull('video_url')
-                        ->where('video_url', '!=', '')
-                        ->select(['id', 'user_id', 'status', 'video_url', 'prompt', 'created_at', 'model', 'request_id', 'is_demo']);
-
-                    // Apply search filter for UserFall videos
-                    if (! empty($searchTerm)) {
-                        $userFallQuery->where('prompt', 'like', "%{$searchTerm}%");
-                    }
-
-                    $userFallVideos = $userFallQuery->get()->map(function ($item) {
-                        return (object) [
-                            'id'          => 'userfall_' . $item->id,
-                            'title'       => $this->generateTitleFromPrompt($item->prompt),
-                            'input'       => $item->prompt,
-                            'output'      => $item->video_url,
-                            'output_url'  => $item->video_url,
-                            'url'         => $item->video_url,
-                            'created_at'  => $item->created_at,
-                            'format_date' => $item->created_at->format('M d, Y'),
-                            'source'      => 'userfall',
-                            'model'       => $item->model ?? 'veo2',
-                            'request_id'  => $item->request_id,
-                            'is_demo'     => $item->is_demo ?? 0,
-                            'generator'   => (object) [
-                                'id'    => null,
-                                'type'  => 'video',
-                                'title' => ucfirst($item->model ?? 'veo2') . ' Video',
-                            ],
-                        ];
-                    });
-
-                    $allVideos = $allVideos->concat($userFallVideos);
-                } catch (Exception $e) {
-                    Log::warning('Error fetching UserFall videos: ' . $e->getMessage());
-                }
-            }
-
-            // Get ExportedVideos (with error handling)
-            try {
-                $exportedVideosQuery = ExportedVideo::query()
-                    ->where('user_id', $userId)
-                    ->where('status', 'completed')
-                    ->whereNotNull('video_url')
-                    ->where('video_url', '!=', '')
-                    ->select(['id', 'user_id', 'status', 'video_url', 'title', 'created_at']);
-
-                // Apply search filter for ExportedVideos
-                if (! empty($searchTerm)) {
-                    $exportedVideosQuery->where('title', 'like', "%{$searchTerm}%");
-                }
-
-                $exportedVideos = $exportedVideosQuery->get()->map(function ($item) {
-                    return (object) [
-                        'id'          => 'exported_' . $item->id,
-                        'title'       => $item->title,
-                        'input'       => '',
-                        'output'      => $item->video_url,
-                        'output_url'  => $item->video_url,
-                        'url'         => $item->video_url,
-                        'created_at'  => $item->created_at,
-                        'format_date' => $item->created_at->format('M d, Y'),
-                        'source'      => 'exported',
-                        'generator'   => (object) [
-                            'id'    => null,
-                            'type'  => 'video',
-                            'title' => __('Exported Video'),
-                        ],
-                    ];
+        if (class_exists(UserFall::class)) {
+            $userFallQuery = DB::table('user_fall as uf')
+                ->selectRaw("
+                    'userfall' as source,
+                    uf.id as record_id,
+                    uf.created_at as created_at,
+                    '' as sort_title,
+                    COALESCE(uf.prompt, '') as sort_input,
+                    COALESCE(uf.prompt, '') as prompt,
+                    uf.video_url as video_url,
+                    COALESCE(uf.model, 'veo2') as model_name,
+                    uf.request_id as request_id,
+                    COALESCE(uf.is_demo, 0) as is_demo
+                ")
+                ->where('uf.user_id', $userId)
+                ->whereIn('uf.status', ['complete', 'completed'])
+                ->whereNotNull('uf.video_url')
+                ->where('uf.video_url', '!=', '')
+                ->when($searchTerm !== '', function ($query) use ($searchTerm) {
+                    $query->where('uf.prompt', 'like', "%{$searchTerm}%");
                 });
 
-                $allVideos = $allVideos->concat($exportedVideos);
-            } catch (Exception $e) {
-                Log::warning('Error fetching ExportedVideos: ' . $e->getMessage());
+            $unionQuery = $unionQuery->unionAll($userFallQuery);
+        }
+
+        $exportedQuery = DB::table('exported_videos as ev')
+            ->selectRaw("
+                'exported' as source,
+                ev.id as record_id,
+                ev.created_at as created_at,
+                COALESCE(ev.title, '') as sort_title,
+                '' as sort_input,
+                COALESCE(ev.title, '') as prompt,
+                ev.video_url as video_url,
+                NULL as model_name,
+                NULL as request_id,
+                0 as is_demo
+            ")
+            ->where('ev.user_id', $userId)
+            ->where('ev.status', 'completed')
+            ->whereNotNull('ev.video_url')
+            ->where('ev.video_url', '!=', '')
+            ->when($searchTerm !== '', function ($query) use ($searchTerm) {
+                $query->where('ev.title', 'like', "%{$searchTerm}%");
+            });
+
+        $unionQuery = $unionQuery->unionAll($exportedQuery);
+
+        $rows = DB::query()
+            ->fromSub($unionQuery, 'db_videos')
+            ->orderBy($sortAlias, $direction)
+            ->orderBy('record_id', 'desc')
+            ->when($windowSize > 0, function ($query) use ($windowSize) {
+                $query->limit($windowSize);
+            })
+            ->get();
+
+        return $this->normalizeUnionVideoRows($rows);
+    }
+
+    protected function normalizeUnionVideoRows(Collection $rows): Collection
+    {
+        return $rows->map(function ($row) {
+            $source = (string) ($row->source ?? '');
+            $recordId = (int) ($row->record_id ?? 0);
+            $videoUrl = (string) ($row->video_url ?? '');
+            $prompt = (string) ($row->prompt ?? '');
+            $createdAt = $row->created_at ? Carbon::parse($row->created_at) : now();
+
+            if ($videoUrl === '' || ! $this->isVideoPath($videoUrl)) {
+                // Keep entries without a video extension (e.g. some generator outputs).
+                if ($videoUrl === '') {
+                    return null;
+                }
             }
 
-            // Get uploaded video files
+            $id = match ($source) {
+                'userfall'   => 'userfall_' . $recordId,
+                'exported'   => 'exported_' . $recordId,
+                default      => (string) $recordId,
+            };
+
+            $title = match ($source) {
+                'userfall' => $this->generateTitleFromPrompt($prompt),
+                'exported' => (string) ($row->sort_title ?? '') ?: __('Exported Video'),
+                default    => (string) ($row->sort_title ?? '') ?: $this->generateTitleFromPrompt($prompt),
+            };
+
+            $modelName = (string) ($row->model_name ?? 'veo2');
+            $generatorTitle = match ($source) {
+                'userfall' => ucfirst($modelName) . ' Video',
+                'exported' => __('Exported Video'),
+                default    => __('Video'),
+            };
+
+            return (object) [
+                'id'          => $id,
+                'title'       => $title,
+                'input'       => (string) ($row->sort_input ?? ''),
+                'output'      => $videoUrl,
+                'output_url'  => $videoUrl,
+                'url'         => $videoUrl,
+                'created_at'  => $createdAt,
+                'format_date' => $createdAt->format('M d, Y'),
+                'source'      => $source === 'user_openai' ? 'database' : $source,
+                'model'       => $source === 'userfall' ? $modelName : null,
+                'request_id'  => $row->request_id ?? null,
+                'is_demo'     => (int) ($row->is_demo ?? 0),
+                'generator'   => (object) [
+                    'id'    => null,
+                    'type'  => 'video',
+                    'title' => $generatorTitle,
+                ],
+            ];
+        })->filter()->values();
+    }
+
+    /**
+     * Fetch videos with pagination - DB sources via union, plus uploaded files.
+     */
+    protected function getVideos(bool $getAllForSelection = false): Collection
+    {
+        if (! $getAllForSelection && $this->activeFilter !== 'Videos') {
+            return collect();
+        }
+
+        $searchTerm = trim($this->searchTerm);
+
+        try {
+            // Load the full merged set so page offsets match totalVideosCount (windowed DB limits caused duplicate pages).
+            $dbVideos = $this->getDbBackedVideosFromUnion(0, $searchTerm);
+
             $uploadedVideos = $this->getUserUploadedFiles('video');
 
-            // Filter uploaded files by search term if provided
-            if (! empty($searchTerm)) {
+            if ($searchTerm !== '') {
+                $searchTermLower = strtolower($searchTerm);
                 $uploadedVideos = $uploadedVideos->filter(function ($item) use ($searchTermLower) {
-                    return Str::contains(strtolower($item->title ?? ''), $searchTermLower) ||
-                        Str::contains(strtolower($item->filename ?? ''), $searchTermLower);
+                    return Str::contains(strtolower($item->title ?? ''), $searchTermLower)
+                        || Str::contains(strtolower($item->filename ?? ''), $searchTermLower);
                 });
             }
 
-            $allVideos = $allVideos->concat($uploadedVideos);
+            $allVideos = $this->sortCollection($dbVideos->concat($uploadedVideos));
 
-            // Apply sorting
-            $allVideos = $this->sortCollection($allVideos);
-
-            // Handle pagination if not getting all for selection
             if (! $getAllForSelection) {
-                $totalCount = $allVideos->count();
-                $this->hasMoreVideos = $this->loadedVideosCount < $totalCount;
-
-                return $allVideos->take($this->loadedVideosCount);
+                return $this->paginateCollection($allVideos, 'Videos');
             }
 
             return $allVideos;
-
         } catch (Exception $e) {
             Log::error('Error in getVideos(): ' . $e->getMessage());
 
@@ -1500,6 +1772,75 @@ class MediaManagerModal extends Component
         }, SORT_REGULAR, $direction)->values();
     }
 
+    private function getPerPageForFilter(string $filter): int
+    {
+        return match ($filter) {
+            'Videos'       => max(1, max(6, (int) floor($this->loadPerBatch / 2))),
+            'Stock Images' => max(1, (int) setting('pexels_image_count', 20)),
+            'Stock Videos' => max(1, (int) setting('pexels_video_count', 6)),
+            default        => max(1, $this->loadPerBatch),
+        };
+    }
+
+    private function getWindowSizeForFilter(string $filter): int
+    {
+        return max(1, $this->currentPage) * $this->getPerPageForFilter($filter);
+    }
+
+    private function applyOpenaiSort(Builder $query): void
+    {
+        $direction = $this->sortAscDesc === 'desc' ? 'desc' : 'asc';
+        $sortField = match ($this->sort) {
+            'title' => 'title',
+            'input' => 'input',
+            default => 'created_at',
+        };
+        $query->orderBy($sortField, $direction);
+    }
+
+    private function applyPromptSort(Builder $query): void
+    {
+        $direction = $this->sortAscDesc === 'desc' ? 'desc' : 'asc';
+        $sortField = $this->sort === 'created_at' ? 'created_at' : 'prompt';
+        $query->orderBy($sortField, $direction);
+    }
+
+    private function paginateCollection(Collection $items, string $filter, bool $updateTotal = true): Collection
+    {
+        $perPage = $this->getPerPageForFilter($filter);
+        $totalCount = $updateTotal
+            ? $items->count()
+            : match ($filter) {
+                'Images'      => $this->totalImagesCount,
+                'Videos'      => $this->totalVideosCount,
+                'Other Files' => $this->totalOtherFilesCount,
+                default       => $items->count(),
+            };
+        $maxPage = max(1, (int) ceil($totalCount / $perPage));
+        $this->currentPage = min(max(1, $this->currentPage), $maxPage);
+        $offset = ($this->currentPage - 1) * $perPage;
+
+        if ($updateTotal) {
+            if ($filter === 'Images') {
+                $this->totalImagesCount = $items->count();
+            } elseif ($filter === 'Videos') {
+                $this->totalVideosCount = $items->count();
+            } elseif ($filter === 'Other Files') {
+                $this->totalOtherFilesCount = $items->count();
+            }
+        }
+
+        if ($filter === 'Images') {
+            $this->hasMoreImages = $this->currentPage < $maxPage;
+        } elseif ($filter === 'Videos') {
+            $this->hasMoreVideos = $this->currentPage < $maxPage;
+        } elseif ($filter === 'Other Files') {
+            $this->hasMoreOtherFiles = $this->currentPage < $maxPage;
+        }
+
+        return $items->slice($offset, $perPage)->values();
+    }
+
     public function render()
     {
         $images = collect();
@@ -1523,11 +1864,18 @@ class MediaManagerModal extends Component
         }
 
         return view('livewire.media-manager-modal', [
-            'images'      => $images,
-            'videos'      => $videos,
-            'otherFiles'  => $otherFiles,
-            'stockImages' => $stockImages,
-            'stockVideos' => $stockVideos,
+            'images'              => $images,
+            'videos'              => $videos,
+            'otherFiles'          => $otherFiles,
+            'stockImages'         => $stockImages,
+            'stockVideos'         => $stockVideos,
+            'currentPage'         => $this->currentPage,
+            'perPage'             => $this->getPerPageForFilter($this->activeFilter),
+            'totalImagesCount'    => $this->totalImagesCount,
+            'totalVideosCount'    => $this->totalVideosCount,
+            'totalOtherFilesCount'=> $this->totalOtherFilesCount,
+            'totalStockImagesCount'=> $this->totalStockImagesCount,
+            'totalStockVideosCount'=> $this->totalStockVideosCount,
         ]);
     }
 

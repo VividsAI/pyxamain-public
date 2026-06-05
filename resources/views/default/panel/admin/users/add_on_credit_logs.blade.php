@@ -90,65 +90,87 @@
             </div>
         </form>
 
-        @if (in_array(request('type'), ['video', 'image'], true))
+        @if (!empty(request('user_id')))
             <div class="mb-5 rounded-2xl border border-black/5 bg-white/70 p-4 md:p-5">
-                <p class="mb-1 text-2xs font-medium text-foreground/60">
-                    {{ request('type') === 'video' ? __('Video Credit Used') : __('Image Credit Used') }}
-                </p>
-                @if (!empty(request('user_id')) && ((request('type') === 'video' && $videoCreditUsed !== null) || (request('type') === 'image' && $imageCreditUsed !== null)))
-                    <p class="m-0 text-xl font-semibold">
-                        {{ number_format((int) (request('type') === 'video' ? $videoCreditUsed : $imageCreditUsed)) }}
-                    </p>
+                @if ($selectedUserCredits)
+                    @if (request('type') === 'video')
+                        <div>
+                            <p class="mb-1 text-2xs font-medium text-foreground/60">{{ __('Total Video Credit') }}</p>
+                            <p class="m-0 text-xl font-semibold">{{ number_format((int) $selectedUserCredits->video_credits) }}</p>
+                        </div>
+                    @elseif (request('type') === 'image')
+                        <div>
+                            <p class="mb-1 text-2xs font-medium text-foreground/60">{{ __('Total Image Credit') }}</p>
+                            <p class="m-0 text-xl font-semibold">{{ number_format((int) $selectedUserCredits->image_credits) }}</p>
+                        </div>
+                    @else
+                        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                            <div>
+                                <p class="mb-1 text-2xs font-medium text-foreground/60">{{ __('Total Video Credit') }}</p>
+                                <p class="m-0 text-xl font-semibold">{{ number_format((int) $selectedUserCredits->video_credits) }}</p>
+                            </div>
+                            <div>
+                                <p class="mb-1 text-2xs font-medium text-foreground/60">{{ __('Total Image Credit') }}</p>
+                                <p class="m-0 text-xl font-semibold">{{ number_format((int) $selectedUserCredits->image_credits) }}</p>
+                            </div>
+                        </div>
+                    @endif
                 @else
                     <p class="m-0 text-sm text-foreground/60">
-                        {{ request('type') === 'video' ? __('Select a user to view video credit used.') : __('Select a user to view image credit used.') }}
+                        {{ __('Selected user was not found.') }}
                     </p>
                 @endif
             </div>
         @endif
 
-        <div class="overflow-hidden rounded-2xl border border-black/5 bg-white/70">
-        <x-table>
-            <x-slot:head>
-                <tr>
-                    <th>{{ __('ID') }}</th>
-                    <th>{{ __('User') }}</th>
-                    <th>{{ __('Type') }}</th>
-                    <th>{{ __('Amount') }}</th>
-                    <th>{{ __('Before') }}</th>
-                    <th>{{ __('After') }}</th>
-                    <th>{{ __('Created At') }}</th>
-                </tr>
-            </x-slot:head>
-            <x-slot:body class="text-xs">
-                @forelse ($logs as $log)
-                    <tr>
-                        <td>{{ $log->id }}</td>
-                        <td>
-                            <div>{{ $log->user_email ?? '-' }}</div>
-                            <div class="opacity-60">
-                                {{ trim(($log->user_name ?? '') . ' ' . ($log->user_surname ?? '')) ?: '-' }}
-                                / #{{ $log->user_id ?? '-' }}
-                            </div>
-                        </td>
-                        <td>{{ $log->type }}</td>
-                        <td>{{ $log->amount }}</td>
-                        <td>{{ $log->credits_before }}</td>
-                        <td>{{ $log->credits_after }}</td>
-                        <td>{{ optional($log->created_at)->toDateTimeString() }}</td>
-                    </tr>
-                @empty
-                    <tr>
-                        <td colspan="7" class="text-center">{{ __('No add on credit logs found.') }}</td>
-                    </tr>
-                @endforelse
-            </x-slot:body>
-        </x-table>
-        </div>
+        @if (!empty(request('user_id')))
+            <div class="overflow-hidden rounded-2xl border border-black/5 bg-white/70">
+                <x-table>
+                    <x-slot:head>
+                        <tr>
+                            <th>{{ __('ID') }}</th>
+                            <th>{{ __('User') }}</th>
+                            <th>{{ __('Type') }}</th>
+                            <th>{{ __('Amount') }}</th>
+                            <th>{{ __('Before') }}</th>
+                            <th>{{ __('After') }}</th>
+                            <th>{{ __('Created At') }}</th>
+                        </tr>
+                    </x-slot:head>
+                    <x-slot:body class="text-xs">
+                        @forelse ($logs as $log)
+                            <tr>
+                                <td>{{ $log->id }}</td>
+                                <td>
+                                    <div>{{ $log->user_email ?? '-' }}</div>
+                                    <div class="opacity-60">
+                                        {{ trim(($log->user_name ?? '') . ' ' . ($log->user_surname ?? '')) ?: '-' }}
+                                        / #{{ $log->user_id ?? '-' }}
+                                    </div>
+                                </td>
+                                <td>{{ $log->type }}</td>
+                                <td>{{ $log->amount }}</td>
+                                <td>{{ $log->credits_before }}</td>
+                                <td>{{ $log->credits_after }}</td>
+                                <td>{{ optional($log->created_at)->toDateTimeString() }}</td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="7" class="text-center">{{ __('No add on credit logs found.') }}</td>
+                            </tr>
+                        @endforelse
+                    </x-slot:body>
+                </x-table>
+            </div>
 
-        <div class="mt-1 flex items-center justify-end border-t pt-4">
-            <div class="m-0 ms-auto p-0">{{ $logs->links() }}</div>
-        </div>
+            <div class="mt-1 flex items-center justify-end border-t pt-4">
+                <div class="m-0 ms-auto p-0">{{ $logs->links() }}</div>
+            </div>
+        @else
+            <div class="rounded-2xl border border-black/5 bg-white/70 p-6 text-sm text-foreground/60">
+                {{ __('Select a user to view add on credit logs.') }}
+            </div>
+        @endif
     </div>
 @endsection
 

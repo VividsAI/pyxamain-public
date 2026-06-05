@@ -4,20 +4,17 @@
 
     $canvas_enabled = \App\Helpers\Classes\MarketplaceHelper::isRegistered('canvas') && (bool) setting('ai_chat_pro_canvas', 1);
     $dr_canvas_enabled = !$canvas_enabled && \App\Helpers\Classes\MarketplaceHelper::isRegistered('ai-chat-pro-deep-research') && (bool) setting('deep_research_auto_canvas', 1);
-    $temp_chat_enabled = \App\Helpers\Classes\MarketplaceHelper::isRegistered('chat-pro-temp-chat');
+    $temp_chat_enabled = false;
     $realtime_chat_enabled = \App\Helpers\Classes\MarketplaceHelper::isRegistered('openai-realtime-chat');
     $deep_research_registered = \App\Helpers\Classes\MarketplaceHelper::isRegistered('ai-chat-pro-deep-research');
-    $deep_research_enabled = $deep_research_registered && (auth()->user()?->isAdmin() || auth()->user()?->relationPlan?->checkOpenAiItem('deep_research'));
+    $deep_research_ui_enabled = false; // Re-enable in next phase
+    $deep_research_enabled = $deep_research_ui_enabled && $deep_research_registered && (auth()->user()?->isAdmin() || auth()->user()?->relationPlan?->checkOpenAiItem('deep_research'));
     $prompt_library_enabled = setting('user_prompt_library') == null || setting('user_prompt_library');
     $fileChatAllowed = MarketplaceHelper::isRegistered('ai-chat-pro-file-chat') && (int) setting('chatpro_file_chat_allowed', 1) === 1;
 
     $input_padding_end_classname = 'pe-[70px]';
     $input_padding_end_max_lg_classname = 'max-lg:pe-[50px]';
 
-    if ($temp_chat_enabled) {
-        $input_padding_end_classname = 'pe-[125px]';
-        $input_padding_end_max_lg_classname = 'max-lg:pe-[100px]';
-    }
     if ($realtime_chat_enabled) {
         $input_padding_end_classname = 'pe-[180px]';
         $input_padding_end_max_lg_classname = 'max-lg:pe-[150px]';
@@ -38,9 +35,9 @@
     >
         @csrf
 
-        @includeIf('chat-pro-temp-chat::temp-desc', ['compact' => true, 'tempChat' => $tempChat])
-
-        @includeIf('ai-chat-pro-deep-research::deep-research-desc')
+        @if ($deep_research_ui_enabled)
+            @includeIf('ai-chat-pro-deep-research::deep-research-desc')
+        @endif
 
         <div
             class="lqd-chat-form-inputs-container flex min-h-[52px] w-full flex-col rounded-[26px] border border-solid border-heading-foreground/5 bg-background transition-colors lg:rounded-[35px] lg:border-none lg:bg-surface-background lg:shadow-[0_4px_60px_rgba(0,0,0,0.035)] dark:lg:bg-heading-foreground/15">
@@ -60,7 +57,7 @@
                 <x-forms.input
                     id="prompt"
                     @class([
-                        'm-0 max-h-32 w-full border-none bg-transparent py-2 max-sm:ps-[38px] text-sm text-heading-foreground transition-[border,background,box-shadow,border-radius,padding,margin] placeholder:text-heading-foreground focus:outline-none focus:ring-0 group-[&.prompt-filled]/chats-wrap:pe-[125px] max-lg:group-[&.prompt-filled]/chats-wrap:pe-[100px] max-md:max-h-[200px] max-md:pe-11 max-md:text-[16px] max-md:group-[&.prompt-filled]/chats-wrap:pe-[75px] sm:text-sm lg:min-h-[70px] lg:py-6',
+                        'm-0 max-h-40 w-full border-none bg-transparent py-3 max-sm:ps-[38px] text-sm text-heading-foreground transition-[border,background,box-shadow,border-radius,padding,margin] placeholder:text-heading-foreground focus:outline-none focus:ring-0 group-[&.prompt-filled]/chats-wrap:pe-[125px] max-lg:group-[&.prompt-filled]/chats-wrap:pe-[100px] max-md:max-h-[220px] max-md:pe-11 max-md:text-[16px] max-md:group-[&.prompt-filled]/chats-wrap:pe-[75px] sm:text-sm lg:min-h-[76px] lg:py-6',
                         $input_padding_end_classname,
                         $input_padding_end_max_lg_classname,
                         'lg:ps-20 ps-11' => $category?->slug !== 'ai_pdf',
@@ -70,7 +67,7 @@
                     type="textarea"
                     placeholder="{{ __('Type a message') }}"
                     name="prompt"
-                    rows="1"
+                    rows="2"
                     x-model="prompt"
                     x-ref="prompt"
                     ::bind="prompt"
@@ -163,7 +160,7 @@
                                     @endauth
                                 @endif
 
-                                @if ($deep_research_registered)
+                                @if ($deep_research_ui_enabled && $deep_research_registered)
                                     @includeIf('ai-chat-pro-deep-research::deep-research-button', ['category' => $category])
                                 @endif
 

@@ -2,6 +2,68 @@
     $community_enabled = $community_enabled ?? false;
 @endphp
 
+@push('css')
+    <style>
+        .lqd-modal-img .lqd-modal-img-actions {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            padding-top: 1rem;
+        }
+
+        .lqd-modal-img .lqd-modal-img-action-btn {
+            display: inline-flex !important;
+            align-items: center;
+            justify-content: center;
+            min-height: 2rem;
+            width: 100%;
+            background-color: #36454f !important;
+            color: #fff !important;
+            border-radius: 9999px;
+            border: none;
+            font-size: 0.75rem;
+            font-weight: 500;
+            line-height: 1.2;
+            padding: 0.5rem 1rem !important;
+            text-align: center;
+            white-space: normal;
+            box-shadow: none;
+        }
+
+        .lqd-modal-img .lqd-modal-img-action-row .lqd-modal-img-action-btn {
+            font-size: 0.6875rem;
+            padding: 0.5rem 0.625rem !important;
+            white-space: nowrap;
+        }
+
+        .lqd-modal-img .lqd-modal-img-action-btn:hover,
+        .lqd-modal-img .lqd-modal-img-action-btn:focus-visible {
+            background-color: #4a5864 !important;
+            color: #fff !important;
+            transform: translateY(0) !important;
+            box-shadow: none !important;
+        }
+
+        .lqd-modal-img .lqd-modal-img-action-btn--danger {
+            background-color: transparent !important;
+            color: #ef4444 !important;
+            border: 1px solid rgb(239 68 68 / 0.35) !important;
+        }
+
+        .lqd-modal-img .lqd-modal-img-action-btn--danger:hover,
+        .lqd-modal-img .lqd-modal-img-action-btn--danger:focus-visible {
+            background-color: rgb(239 68 68 / 0.08) !important;
+            color: #ef4444 !important;
+        }
+
+        .lqd-modal-img .lqd-modal-img-action-row {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.5rem;
+        }
+    </style>
+@endpush
+
 <template x-teleport="body">
     <div
         class="lqd-modal-img group/modal invisible fixed start-0 top-0 z-[999] grid h-screen w-screen place-items-center px-5 opacity-0 [&.is-active]:visible [&.is-active]:opacity-100"
@@ -118,95 +180,84 @@
                             />
                         </x-button>
 
-                        <x-dropdown.dropdown
-                            anchor="end"
-                            offsetY="5px"
-                        >
-                            <x-slot:trigger
-                                class="size-8 p-0"
-                                variant="ghost"
-                            >
-                                <x-tabler-dots class="size-[18px]" />
-                            </x-slot:trigger>
-
-                            <x-slot:dropdown
-                                class="min-w-56 p-1"
-                            >
-                                <x-button
-                                    class="w-full justify-start !rounded-md text-start text-2xs font-medium"
-                                    variant="ghost"
-                                    href="#"
-                                    @click.prevent="editWithAssistant(activeModal)"
-                                >
-                                    <x-tabler-sparkles class="size-4 shrink-0" />
-                                    {{ __('Edit with Assistant') }}
-                                </x-button>
-                                <x-button
-                                    class="w-full justify-start !rounded-md text-start text-2xs font-medium"
-                                    variant="ghost"
-                                    href="#"
-                                    @click.prevent="editWithEditor(activeModal)"
-                                >
-                                    <x-tabler-photo-edit class="size-4 shrink-0" />
-                                    {{ __('Edit with Editor') }}
-                                </x-button>
-                                <x-button
-                                    class="w-full justify-start !rounded-md text-start text-2xs font-medium"
-                                    variant="ghost"
-                                    href="#"
-                                    @click.prevent="openWithCreativeSuite(activeModal)"
-                                    x-show="isCreativeSuiteInstalled"
-                                >
-                                    <x-tabler-palette class="size-4 shrink-0" />
-                                    {{ __('Open with Creative Suite') }}
-                                </x-button>
-                            </x-slot:dropdown>
-                        </x-dropdown.dropdown>
                     </div>
 
-                    {{-- Main Action Buttons --}}
-                    <div
-                        class="grid grid-cols-2 gap-1.5 pt-4"
-                        :class="{ 'md:grid-cols-3': activeModal?.can_publish, 'md:grid-cols-2': !activeModal?.can_publish }"
-                    >
+                    @php
+                        $modalActionBtnClass = 'lqd-modal-img-action-btn';
+                    @endphp
+
+                    <div class="lqd-modal-img-actions">
+                        <div class="lqd-modal-img-action-row">
+                            <x-button
+                                class="{{ $modalActionBtnClass }}"
+                                variant="none"
+                                hover-variant="none"
+                                size="none"
+                                href="#"
+                                @click.prevent="downloadImage(activeModal)"
+                            >
+                                {{ __('Download') }}
+                            </x-button>
+                            <x-button
+                                class="{{ $modalActionBtnClass }}"
+                                variant="none"
+                                hover-variant="none"
+                                @click.prevent="shareImage(activeModal?.id, activeModal)"
+                                size="none"
+                                href="#"
+                            >
+                                {{ __('Share') }}
+                            </x-button>
+                        </div>
+
                         <x-button
-                            class="w-full bg-foreground/5 text-xs font-medium leading-relaxed text-foreground"
-                            hover-variant="primary"
-                            size="lg"
-                            href="#"
-                            @click.prevent="downloadImage(activeModal)"
-                        >
-                            {{ __('Download') }}
-                        </x-button>
-                        <x-button
-                            class="w-full bg-foreground/5 text-xs font-medium leading-relaxed text-foreground"
-                            hover-variant="primary"
+                            class="{{ $modalActionBtnClass }}"
+                            variant="none"
+                            hover-variant="none"
                             @click.prevent="publishImage(activeModal?.id)"
-                            size="lg"
+                            size="none"
                             href="#"
                             x-show="activeModal?.can_publish"
+                            x-cloak
                         >
-                            {{ __('Publish') }}
+                            {{ __('Post To Community') }}
                         </x-button>
+
                         <x-button
-                            class="w-full bg-foreground/5 text-xs font-medium leading-relaxed text-foreground"
-                            hover-variant="primary"
-                            @click.prevent="shareImage(activeModal?.id, activeModal)"
-                            size="lg"
+                            class="{{ $modalActionBtnClass }}"
                             href="#"
+                            variant="none"
+                            hover-variant="none"
+                            size="none"
+                            @click.prevent="editWithAssistant(activeModal)"
                         >
-                            {{ __('Share') }}
+                            {{ __('Open With AI Assistant') }}
+                        </x-button>
+
+                        <x-button
+                            class="{{ $modalActionBtnClass }}"
+                            href="#"
+                            variant="none"
+                            hover-variant="none"
+                            size="none"
+                            @click.prevent="openWithCreativeSuite(activeModal)"
+                        >
+                            {{ __('EDIT With Creative Suite') }}
+                        </x-button>
+
+                        <x-button
+                            class="{{ $modalActionBtnClass }} lqd-modal-img-action-btn--danger"
+                            href="#"
+                            variant="none"
+                            hover-variant="none"
+                            size="none"
+                            @click.prevent="deleteGeneratedImage(activeModal?.id)"
+                            x-show="activeModal?.can_publish"
+                            x-cloak
+                        >
+                            {{ __('Delete') }}
                         </x-button>
                     </div>
-
-                    <x-button
-                        class="mt-4 w-full text-xs font-medium leading-relaxed"
-                        href="#"
-                        size="lg"
-                        @click.prevent="editImage(activeModal)"
-                    >
-                        {{ __('Edit Image') }}
-                    </x-button>
 
                     {{-- Metadata --}}
                     <div class="mt-10 space-y-3.5">

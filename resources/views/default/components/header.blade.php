@@ -57,7 +57,7 @@
                         </x-button>
                     @endif
 
-                    @if ($settings_two->liquid_license_type == 'Extended License' && $app_is_demo)
+                    @if ($settings_two->liquid_license_type == 'Extended License' && ! $app_is_demo)
                         @if ($subscription = getSubscription())
                             <x-button
                                 class="max-xl:hidden"

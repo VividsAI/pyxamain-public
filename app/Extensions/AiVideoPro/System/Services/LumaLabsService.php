@@ -144,6 +144,12 @@ class LumaLabsService
         if (! empty($params['negative_prompt'])) {
             $payload['negative_prompt'] = (string) $params['negative_prompt'];
         }
+
+        Log::info('Luma Labs add-audio request', [
+            'generation_id' => $generationId,
+            'prompt_length' => strlen($prompt),
+            'prompt_preview' => mb_substr($prompt, 0, 200),
+        ]);
         if (! empty($params['callback_url'])) {
             $payload['callback_url'] = (string) $params['callback_url'];
         }

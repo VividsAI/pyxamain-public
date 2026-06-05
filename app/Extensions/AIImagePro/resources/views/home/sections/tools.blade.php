@@ -1,166 +1,31 @@
 @php
     use App\Helpers\Classes\MarketplaceHelper;
 
-    $advancedImageRegistered = MarketplaceHelper::isRegistered('advanced-image');
-    $creativeSuiteRegistered = MarketplaceHelper::isRegistered('creative-suite');
     $aiChatProImageChatRegistered = MarketplaceHelper::isRegistered('ai-chat-pro-image-chat');
-    $socialMediaRegistered = MarketplaceHelper::isRegistered('social-media');
+    $toolCardsCount = ($aiChatProImageChatRegistered ? 1 : 0) + 2;
+    $toolsGridCols = match (true) {
+        $toolCardsCount <= 1 => 'sm:grid-cols-1',
+        $toolCardsCount === 2 => 'sm:grid-cols-2',
+        default => 'sm:grid-cols-3',
+    };
+
+    $toolCardWrapperClass = 'w-full min-w-0 snap-start max-sm:w-[min(72vw,280px)] max-sm:max-w-[280px] max-sm:shrink-0 max-sm:grow-0 max-sm:basis-auto';
 
     $tools_list = url('/vendor/ai-image-pro/templates/tools.json?v=' . time());
 @endphp
 
 <div class="lqd-cs-templates mb-20">
-    <div class="container max-w-6xl p-0">
+    <div class="container mx-auto max-w-6xl p-0">
         {{-- Tools Grid --}}
-        <div class="gap-5 max-sm:flex max-sm:snap-x max-sm:gap-4 max-sm:overflow-x-auto max-sm:pb-4 sm:grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+        <div @class([
+            'grid w-full gap-5 max-sm:flex max-sm:snap-x max-sm:justify-center max-sm:gap-4 max-sm:overflow-x-auto max-sm:pb-4 sm:items-stretch',
+            $toolsGridCols,
+        ])>
 
-            {{-- Image Editor Tool --}}
-            @if ($advancedImageRegistered)
-                <div class="snap-start max-sm:w-1/2 max-sm:shrink-0 max-sm:grow-0 max-sm:basis-auto">
-                    <div
-                        class="group relative h-[300px] w-full overflow-hidden rounded-2xl transition hover:-translate-y-1 hover:shadow-xl hover:shadow-black/5"
-                        :intensity="1"
-                        :perspective="1400"
-                    >
-                        <span
-                            class="absolute inset-0 rounded-2xl bg-[#F0C8FF]"
-                            data-depth="0.25"
-                        ></span>
-                        <p
-                            class="relative z-1 m-0 px-7 py-5 text-xs font-medium text-black"
-                            data-depth="0.5"
-                        >
-                            {{ __('Image Editor') }}
-                        </p>
-
-                        <div
-                            class="absolute bottom-7 end-0 z-1 w-[calc(100%-1.75rem)]"
-                            data-depth="0.75"
-                        >
-                            <img
-                                class="max-h-[210px] w-full rounded-s-[10px] object-cover object-top transition-all"
-                                src="{{ custom_theme_url('/vendor/ai-image-pro/previews/p1.png') }}"
-                                alt=""
-                                aria-hidden="true"
-                            >
-                        </div>
-
-                        <div
-                            class="absolute bottom-10 end-0 z-2"
-                            data-depth="1.25"
-                        >
-                            {{-- blade-formatter-disable --}}
-							<svg class="transition origin-right rtl:origin-left group-hover:scale-110" width="170" height="173" viewBox="0 0 170 173" fill="none" xmlns="http://www.w3.org/2000/svg"> <rect x="8.69213" y="9.25493" width="162.122" height="154" rx="2.5" fill="#23AAE3" fill-opacity="0.4" stroke="#219FE6"/> <rect x="169.658" y="7.25493" width="2.593" height="4" fill="white" stroke="#219FE6"/> <rect x="169.658" y="161.255" width="2.593" height="4" fill="white" stroke="#219FE6"/> <rect x="7.25493" y="160.255" width="2.593" height="4" fill="white" stroke="#219FE6"/> <rect x="7.25493" y="7.25493" width="2.593" height="4" fill="white" stroke="#219FE6"/> <path d="M110.429 3.79393L113.824 0.186026C114.058 -0.0620086 114.452 -0.0620086 114.685 0.186026L118.081 3.79393C118.336 4.06503 118.144 4.50985 117.772 4.50985H110.738C110.366 4.50985 110.174 4.06503 110.429 3.79393Z" fill="white"/> <path d="M3.79393 87.0811L0.186026 83.6855C-0.0620086 83.452 -0.0620086 83.0579 0.186026 82.8244L3.79393 79.4287C4.06503 79.1736 4.50985 79.3658 4.50985 79.738V86.7718C4.50985 87.1441 4.06503 87.3363 3.79393 87.0811Z" fill="white"/> <path d="M113.081 168.716L109.685 172.324C109.452 172.572 109.058 172.572 108.824 172.324L105.429 168.716C105.174 168.445 105.366 168 105.738 168H112.772C113.144 168 113.336 168.445 113.081 168.716Z" fill="white"/> </svg>
-							{{-- blade-formatter-enable --}}
-                        </div>
-
-                        <a
-                            class="absolute inset-0 z-5"
-                            data-depth="1.5"
-                            href="#image-editor-modal"
-                            @click.prevent="(function(){ var el = document.getElementById('image-editor-modal'); if (el) try { Alpine.$data(el).modalOpen = true; } catch (_) {} })()"
-                        ></a>
-                    </div>
-
-                    <x-modal
-                        class:modal-content="lg:px-10 p-5 w-[min(calc(100%-2rem),1140px)]"
-                        class:modal-backdrop=" backdrop-blur bg-black/50"
-                        class:modal-body="pt-5 px-0"
-                        class:modal-head="px-0 py-1.5"
-                        id="image-editor-modal"
-                    >
-                        <x-slot:title>
-                            <span class="modal-title m-0 text-[12px] font-medium">
-                                {{ __('Pick a Tool') }}
-                            </span>
-                        </x-slot:title>
-
-                        <x-slot:modal>
-                            @include('ai-image-pro::home.sections.partials.modals.editor')
-                        </x-slot:modal>
-                    </x-modal>
-                </div>
-            @endif
-
-            {{-- Marketing Tool --}}
-            @if ($creativeSuiteRegistered)
-                <div class="snap-start max-sm:w-1/2 max-sm:shrink-0 max-sm:grow-0 max-sm:basis-auto">
-                    <div
-                        class="group relative h-[300px] w-full overflow-hidden rounded-2xl transition hover:-translate-y-1 hover:shadow-xl hover:shadow-black/5"
-                        :intensity="1"
-                        :perspective="1400"
-                    >
-                        <span
-                            class="absolute inset-0 rounded-2xl bg-[#C1F6EC]"
-                            data-depth="0.25"
-                        ></span>
-                        <p
-                            class="relative z-1 m-0 px-7 py-5 text-xs font-medium text-black"
-                            data-depth="0.5"
-                        >
-                            {{ __('Marketing') }}
-                        </p>
-
-                        <div
-                            class="absolute inset-x-0 bottom-0 z-2 grid grid-cols-1 max-md:top-20"
-                            data-depth="0.26"
-                        >
-                            <div
-                                class="relative z-2 col-start-1 col-end-1 row-start-1 row-end-1 -mt-3 aspect-square w-[72%] self-start justify-self-center"
-                                data-depth="0.25"
-                            >
-                                <div class="h-full w-full rotate-[9deg] rounded-2xl bg-[#CBD8FF] transition group-hover:-translate-y-3 group-hover:rotate-[13deg]"></div>
-                            </div>
-                            <div
-                                class="relative z-2 col-start-1 col-end-1 row-start-1 row-end-1 -mt-3 aspect-square w-[67%] self-start justify-self-center"
-                                data-depth="0.35"
-                            >
-                                <div class="h-full w-full rotate-[-4deg] rounded-2xl bg-white transition group-hover:-translate-y-2 group-hover:rotate-[-9deg]"></div>
-                            </div>
-                            <div
-                                class="relative z-3 col-start-1 col-end-1 row-start-1 row-end-1 w-full self-end rounded-2xl px-4"
-                                data-depth="0.45"
-                            >
-                                <img
-                                    class="w-full rounded-t-md transition-all duration-300 group-hover:rounded-b-md group-hover:shadow-xl group-hover:shadow-black/10"
-                                    src="{{ custom_theme_url('/vendor/ai-image-pro/previews/p2.png') }}"
-                                    alt=""
-                                    loading="lazy"
-                                >
-                            </div>
-                        </div>
-
-                        <a
-                            class="absolute inset-0 z-5"
-                            data-depth="1.5"
-                            href="#marketing-modal"
-                            @click.prevent="(function(){ var el = document.getElementById('marketing-modal'); if (el) try { Alpine.$data(el).modalOpen = true; } catch (_) {} })()"
-                        ></a>
-                    </div>
-
-                    <x-modal
-                        class:modal-content="lg:px-10 p-5 w-[min(calc(100%-2rem),1140px)]"
-                        class:modal-backdrop=" backdrop-blur bg-black/50"
-                        class:modal-body="pt-5 px-0"
-                        class:modal-head="px-0 py-1.5"
-                        id="marketing-modal"
-                    >
-                        <x-slot:title>
-                            <span class="modal-title m-0 text-[12px] font-medium">
-                                {{ __('Pick a Template') }}
-                            </span>
-                        </x-slot:title>
-
-                        <x-slot:modal>
-                            @include('ai-image-pro::home.sections.partials.modals.marketing')
-                        </x-slot:modal>
-                    </x-modal>
-                </div>
-            @endif
 
             {{-- Assistant Tool --}}
             @if ($aiChatProImageChatRegistered)
-                <div class="snap-start max-sm:w-1/2 max-sm:shrink-0 max-sm:grow-0 max-sm:basis-auto">
+                <div @class([$toolCardWrapperClass])>
                     <div
                         class="group relative h-[300px] w-full overflow-hidden rounded-2xl transition hover:-translate-y-1 hover:shadow-xl hover:shadow-black/5"
                         :intensity="1"
@@ -215,7 +80,7 @@
             @endif
 
             <div
-                class="snap-start max-sm:w-1/2 max-sm:shrink-0 max-sm:grow-0 max-sm:basis-auto"
+                @class([$toolCardWrapperClass])
                 x-data="toolsTemplates('{{ $tools_list }}')"
             >
                 <div
@@ -299,7 +164,7 @@
             </div>
 
             {{-- Social Media Tool --}}
-            <div class="snap-start max-sm:w-1/2 max-sm:shrink-0 max-sm:grow-0 max-sm:basis-auto">
+            <div @class([$toolCardWrapperClass])>
                 <div
                     class="group relative h-[300px] w-full overflow-hidden rounded-2xl transition hover:-translate-y-1 hover:shadow-xl hover:shadow-black/5"
                     :intensity="1"
@@ -371,20 +236,6 @@
 
         </div>
 
-        {{-- More Tools Button --}}
-        @if ($aiChatProImageChatRegistered)
-            <div class="mt-10 flex justify-center">
-                <x-button
-                    class="rounded-xl text-sm leading-relaxed outline-2"
-                    variant="outline"
-                    hover-variant="primary"
-                    href="{{ route('ai-chat-image.index') }}"
-                >
-                    {{ __('More tools') }}
-                    <x-tabler-arrow-right class="size-4 transition group-hover:translate-x-1 rtl:rotate-180" />
-                </x-button>
-            </div>
-        @endif
     </div>
 </div>
 

@@ -1,4 +1,9 @@
 @php
+    use App\Helpers\Classes\MarketplaceHelper;
+
+    $content_manager_enabled = MarketplaceHelper::isRegistered('content-manager')
+        && setting('content_manager_enabled', '1') === '1';
+
     $sort_buttons = [
         [
             'label' => __('Date'),
@@ -52,12 +57,12 @@
     {{ $currfolder?->name ? __("Folder: $currfolder?->name") : __('My Documents') }}
 @endsection
 
-{{-- Filter list --}}
-@if ($items && count($items) > 0)
-    @section('titlebar_after')
-        <div class="flex flex-wrap items-center justify-between gap-2 lg:flex-nowrap">
-            @if (blank($currfolder))
-                <div class="flex flex-wrap items-center gap-1">
+@section('titlebar_after')
+    <div class="flex flex-col gap-3">
+        @if ($items && count($items) > 0)
+            <div class="flex flex-wrap items-center justify-between gap-2 lg:flex-nowrap">
+                @if (blank($currfolder))
+                    <div class="flex flex-wrap items-center gap-1">
                     <x-dropdown.dropdown
                         class="pe-3"
                         offsetY="1rem"
@@ -184,11 +189,42 @@
                             stroke-width="1.5"
                         />
                     </button>
-                </div>
-            @endif
-        </div>
-    @endsection
-@endif
+                    </div>
+                @endif
+            </div>
+        @endif
+
+        @if ($content_manager_enabled && blank($currfolder))
+            <div class="flex">
+                <x-button
+                    id="open-content-manager-btn"
+                    class="group/cm-btn"
+                    variant="ghost-shadow"
+                    tag="button"
+                    type="button"
+                    onclick="typeof window.openDocumentsContentManager === 'function' && window.openDocumentsContentManager(); return false;"
+                >
+                    <x-tabler-photo
+                        data-cm-btn-icon
+                        class="size-4 group-[.loading]/cm-btn:hidden"
+                    />
+                    <x-tabler-loader-2
+                        data-cm-btn-spinner
+                        class="hidden size-4 animate-spin group-[.loading]/cm-btn:inline-block"
+                    />
+                    <span
+                        data-cm-btn-label
+                        class="group-[.loading]/cm-btn:hidden"
+                    >{{ __('Content Manager') }}</span>
+                    <span
+                        data-cm-btn-loading-text
+                        class="hidden group-[.loading]/cm-btn:inline"
+                    >{{ __('Opening...') }}</span>
+                </x-button>
+            </div>
+        @endif
+    </div>
+@endsection
 
 @section('content')
     <div class="py-10">

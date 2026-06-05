@@ -207,7 +207,7 @@
         <input
             type="hidden"
             name="ai_model"
-            value="{{ setting('creative_suite_ai_model', 'flux-pro/kontext') }}"
+            value="nano-banana/edit"
         />
     </form>
 
@@ -238,7 +238,7 @@
         <input
             type="hidden"
             name="ai_model"
-            value="{{ setting('creative_suite_ai_model', 'flux-pro/kontext') }}"
+            value="nano-banana/edit"
         />
 
         <x-button

@@ -245,7 +245,7 @@
             x-ref="formFileInput"
             @input="handleFileChange"
             :multiple="input.multiple || false"
-            :required="input.required || false"
+            :data-required="input.required || false"
         >
     @endunless
 
@@ -260,7 +260,7 @@
             x-ref="formFileInput"
             @input="handleFileChange"
             :multiple="input.multiple || false"
-            :required="input.required || false"
+            :data-required="input.required || false"
             @if (!auth()->check()) data-exclude-media-manager="true" @endif
         >
     @endif
@@ -272,15 +272,13 @@
             Alpine.data('aiImageProImageInputHelper', () => ({
                 pickerModalOpen: false,
                 uploadingImages: [],
-                storedFiles: [], // Store actual File objects in a regular array
+                storedFiles: [],
 
                 init() {
-                    // Listen for external image load events
                     window.addEventListener('load-image-from-url', (event) => {
                         this.loadImageFromUrl(event.detail.url, event.detail.name);
                     });
 
-                    // Listen for clear image inputs event (after form submission)
                     window.addEventListener('clear-image-inputs', () => {
                         this.clearImageInputs();
                     });
@@ -288,23 +286,18 @@
 
                 async loadImageFromUrl(url, name = 'image.png') {
                     try {
-                        // Fetch the image as blob
                         const response = await fetch(url);
                         if (!response.ok) {
                             throw new Error('Failed to fetch image');
                         }
 
                         const blob = await response.blob();
-
-                        // Create a File object from the blob
                         const file = new File([blob], name, {
                             type: blob.type || 'image/png'
                         });
 
-                        // Clear existing images first
                         this.clearImageInputs();
 
-                        // Add the file using existing method
                         const dataTransfer = new DataTransfer();
                         dataTransfer.items.add(file);
 
@@ -383,7 +376,7 @@
                 handleFileChange(event) {
                     let files = event.dataTransfer ? event.dataTransfer.files : event.target?.files;
 
-                    this.$refs.dropArea.classList.remove('drag-over');
+                    this.$refs.dropArea?.classList.remove('drag-over');
 
                     if (!files?.length) return;
 
@@ -391,17 +384,12 @@
                         this.$refs.formFileInput.files = files;
                     }
 
-                    files = this.handleUploadingMultiImages(files);
-
-                    // REMOVED: pickerModalOpen = false - This was closing the modal
-                    // Modal will stay open so users can see the preview
+                    this.handleUploadingMultiImages(files);
                 },
 
                 removeImage(index) {
-                    // Remove from stored files array
                     this.storedFiles.splice(index, 1);
 
-                    // Rebuild the DataTransfer with remaining files
                     const dataTransfer = new DataTransfer();
                     this.storedFiles.forEach(file => {
                         dataTransfer.items.add(file);
@@ -416,7 +404,6 @@
                     this.storedFiles = [];
                     if (this.$refs.formFileInput) {
                         this.$refs.formFileInput.value = '';
-                        // Also clear by setting empty FileList
                         const dataTransfer = new DataTransfer();
                         this.$refs.formFileInput.files = dataTransfer.files;
                     }

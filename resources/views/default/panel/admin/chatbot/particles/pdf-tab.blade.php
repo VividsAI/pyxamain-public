@@ -26,7 +26,7 @@
                     {{ __('UPLOAD PDF, XLSX, CSV') }}
                 </p>
 
-                <p class="file-name mb-0">
+                <p class="file-name mb-0 max-w-full truncate px-4">
                     {{ __('Upload a File (Max: 25Mb)') }}
                 </p>
             </div>

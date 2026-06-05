@@ -7,7 +7,9 @@ use App\Extensions\CreativeSuite\System\Http\Resources\CreativeSuiteDocumentReso
 use App\Extensions\CreativeSuite\System\Models\CreativeSuiteDocument;
 use App\Helpers\Classes\Helper;
 use App\Http\Controllers\Controller;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class CreativeSuiteDocumentController extends Controller
 {
@@ -41,7 +43,7 @@ class CreativeSuiteDocumentController extends Controller
 
         $document = CreativeSuiteDocument::create([
             'user_id' => auth()->id(),
-            'uuid'    => (string) \Illuminate\Support\Str::uuid(),
+            'uuid'    => (string) Str::uuid(),
             'name'    => $request->name,
             'preview' => $request->file('preview')?->store('documents/previews', 'uploads'),
             'payload' => $request->payload,
@@ -74,7 +76,7 @@ class CreativeSuiteDocumentController extends Controller
         $document = CreativeSuiteDocument::findOrFail($request->id);
 
         $newDocument = $document->replicate();
-        $newDocument->uuid = (string) \Illuminate\Support\Str::uuid();
+        $newDocument->uuid = (string) Str::uuid();
         $newDocument->name = $document->name . ' (Copy)';
         $newDocument->save();
 
@@ -106,7 +108,7 @@ class CreativeSuiteDocumentController extends Controller
         ]);
     }
 
-    public function destroy(Request $request): \Illuminate\Http\JsonResponse
+    public function destroy(Request $request): JsonResponse
     {
         if (Helper::appIsDemo()) {
             return response()->json([

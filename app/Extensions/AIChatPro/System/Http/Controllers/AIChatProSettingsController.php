@@ -95,6 +95,7 @@ class AIChatProSettingsController extends Controller
                 'ai_chat_pro_prompt_navigator'            => $request->boolean('ai_chat_pro_prompt_navigator') ? '1' : '0',
                 'ai_chat_pro_show_mobile_nav_header'      => $request->boolean('ai_chat_pro_show_mobile_nav_header') ? '1' : '0',
                 'ai_chat_pro_show_mobile_bottom_bar'      => $request->boolean('ai_chat_pro_show_mobile_bottom_bar') ? '1' : '0',
+                'ai_chat_pro_highlight_to_ask_enabled'    => $request->boolean('ai_chat_pro_highlight_to_ask_enabled') ? '1' : '0',
             ])->save();
 
             app(MenuService::class)->regenerate();

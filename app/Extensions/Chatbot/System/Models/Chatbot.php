@@ -7,13 +7,17 @@ use App\Extensions\Chatbot\System\Enums\ColorModeEnum;
 use App\Extensions\Chatbot\System\Enums\InteractionType;
 use App\Extensions\Chatbot\System\Enums\PositionEnum;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\DB;
 
 class Chatbot extends Model
 {
+    use SoftDeletes;
+
     protected $table = 'ext_chatbots';
 
     protected $fillable = [
@@ -162,7 +166,7 @@ class Chatbot extends Model
         return $this->hasMany(ChatbotPageVisit::class, 'chatbot_id', 'id');
     }
 
-    public function articles(): \Illuminate\Database\Eloquent\Collection|array
+    public function articles(): Collection|array
     {
         return ChatbotKnowledgeBaseArticle::query()
             ->whereRaw('JSON_CONTAINS(chatbots, ?)', ['"' . $this->getKey() . '"'])

@@ -17,6 +17,7 @@
  * @property {number} animatingWordIndex - The index of animating word
  * @property {Set<HTMLElement>} animatedElements - Set of already animated elements
  * @property {number} lastAnimatedElOffsetTop - Offset top of the last animated element
+ * @property {number} streamGeneration - Generation token; stale streams must not update UI
  */
 
 /**
@@ -36,6 +37,9 @@ let navigatingInChatsHistory = false;
 let selectedHistoryPrompt = -1;
 let councilChildAbortControllers = [];
 let councilRunSequence = 0;
+let chatStreamGeneration = 0;
+window.__skillNameToId = window.__skillNameToId || {};
+window.__skillIdToName = window.__skillIdToName || {};
 
 /**
  * Credits: Joydeep Bhowmik https://dev.to/joydeep23/adding-keys-our-dom-diffing-algorithm-4d7g
@@ -423,18 +427,80 @@ function fixUnclosedMarkdownSyntax(string) {
 	return text;
 }
 
+function normalizeSkillBlockContent(raw) {
+	return String(raw || '')
+		.replace(/^\uFEFF/, '')
+		.replace(/<br\s*\/?>/gi, '\n')
+		.replace(/\r\n/g, '\n')
+		.replace(/\r/g, '\n')
+		.trim();
+}
+
 function parseSkillFrontmatter(raw) {
-	const match = raw.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
-	if (!match) return { name: 'Untitled Skill', description: '', body: raw.trim(), raw: raw };
-	const frontmatter = match[1];
-	const body = match[2].trim();
-	let name = 'Untitled Skill';
-	let description = '';
-	const nameMatch = frontmatter.match(/name:\s*"?([^"\n]+)"?/);
-	if (nameMatch) name = nameMatch[1].trim();
-	const descMatch = frontmatter.match(/description:\s*"?([^"\n]+)"?/);
-	if (descMatch) description = descMatch[1].trim();
-	return { name, description, body, raw: raw };
+	const content = normalizeSkillBlockContent(raw);
+	const match = content.match(/^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/);
+
+	if (match) {
+		const frontmatter = match[1];
+		const body = match[2].trim();
+		let name = '';
+		let description = '';
+		const nameMatch = frontmatter.match(/^name:\s*["']([^"']+)["']/im)
+			|| frontmatter.match(/^name:\s*([^\n#]+)/im);
+		const descMatch = frontmatter.match(/^description:\s*["']([^"']+)["']/im)
+			|| frontmatter.match(/^description:\s*([^\n#]+)/im);
+
+		if (nameMatch) {
+			name = nameMatch[1].trim();
+		}
+		if (descMatch) {
+			description = descMatch[1].trim();
+		}
+
+		if (!body && description) {
+			body = description;
+		}
+
+		return { name, description, body, raw: content };
+	}
+
+	const nameMatch = content.match(/^name:\s*["']([^"']+)["']/im)
+		|| content.match(/^name:\s*([^\n#]+)/im);
+	const descMatch = content.match(/^description:\s*["']([^"']+)["']/im)
+		|| content.match(/^description:\s*([^\n#]+)/im);
+
+	if (nameMatch) {
+		const description = descMatch ? descMatch[1].trim() : '';
+		let body = content;
+
+		if (!body && description) {
+			body = description;
+		}
+
+		return {
+			name: nameMatch[1].trim(),
+			description: description,
+			body: body,
+			raw: content,
+		};
+	}
+
+	return { name: '', description: '', body: content, raw: content };
+}
+
+function canCreateMoreSkillsJs() {
+	if (window.__skillsIsAdmin) {
+		return true;
+	}
+
+	const limit = Number(window.__skillsUploadLimit || 0);
+	const owned = Number(window.__skillsPersonalCount || 0);
+
+	if (limit <= 0) {
+		return false;
+	}
+
+	return owned < limit;
 }
 
 /**
@@ -496,6 +562,23 @@ window.downloadSkillFile = function(encodedContent, fileName) {
 	a.click();
 	document.body.removeChild(a);
 	window.URL.revokeObjectURL(url);
+};
+
+/**
+ * Download the skill as a single markdown file (SKILL.md content).
+ */
+window.downloadSkillMd = function(encodedContent) {
+	var decoded = normalizeSkillBlockContent(decodeURIComponent(escape(atob(encodedContent))));
+	var parsed = parseMultiFileSkill(decoded);
+	var skillMd = parsed.files.find(function(f) { return f.path.toUpperCase() === 'SKILL.MD'; });
+	var content = skillMd ? normalizeSkillBlockContent(skillMd.content) : decoded;
+	var meta = skillMd ? parseSkillFrontmatter(content) : { name: 'skill' };
+	var slugName = (meta.name || 'skill').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+$/, '') || 'skill';
+
+	window.downloadSkillFile(
+		btoa(unescape(encodeURIComponent(content))),
+		slugName + '.md'
+	);
 };
 
 /**
@@ -628,12 +711,23 @@ function crc32(data) {
  * Add a skill to the user's collection from chat output.
  */
 window.addSkillFromContent = function(encodedContent, buttonEl) {
-	var decoded = decodeURIComponent(escape(atob(encodedContent)));
+	if (!canCreateMoreSkillsJs()) {
+		toastr.warning(magicai_localize?.skill_upload_limit_reached ?? 'You reached your skill upload limit for this account.');
+		return;
+	}
+
+	var decoded = normalizeSkillBlockContent(decodeURIComponent(escape(atob(encodedContent))));
 	var parsed = parseMultiFileSkill(decoded);
+	parsed.files = parsed.files.map(function(file) {
+		return {
+			path: file.path,
+			content: normalizeSkillBlockContent(file.content),
+		};
+	});
 
 	if (buttonEl) {
 		buttonEl.disabled = true;
-		buttonEl.textContent = 'Adding...';
+		buttonEl.textContent = magicai_localize?.adding ?? 'Adding...';
 	}
 
 	fetch('/dashboard/user/skills/create-from-content', {
@@ -645,21 +739,35 @@ window.addSkillFromContent = function(encodedContent, buttonEl) {
 		},
 		body: JSON.stringify({ files: parsed.files }),
 	})
-		.then(function(res) { return res.json(); })
-		.then(function(data) {
-			if (data.message) {
-				toastr.success(data.message);
+		.then(function(res) {
+			return res.json().then(function(data) {
+				return { ok: res.ok, data: data };
+			});
+		})
+		.then(function(result) {
+			if (!result.ok) {
+				throw new Error(result.data?.message || 'Failed to add skill.');
 			}
+
+			if (result.data?.skill?.id) {
+				window.__skillsPersonalCount = Number(window.__skillsPersonalCount || 0) + 1;
+				window.dispatchEvent(new CustomEvent('skills-refresh'));
+			}
+
+			if (result.data.message) {
+				toastr.success(result.data.message);
+			}
+
 			if (buttonEl) {
-				buttonEl.textContent = 'Added';
+				buttonEl.textContent = magicai_localize?.added ?? 'Added';
 				buttonEl.classList.add('opacity-50', 'pointer-events-none');
 			}
 		})
-		.catch(function() {
-			toastr.error('Failed to add skill.');
+		.catch(function(err) {
+			toastr.error(err?.message || 'Failed to add skill.');
 			if (buttonEl) {
 				buttonEl.disabled = false;
-				buttonEl.textContent = 'Add to My Skills';
+				buttonEl.textContent = magicai_localize?.add_to_my_skills ?? 'Add to My Skills';
 			}
 		});
 };
@@ -698,7 +806,7 @@ function renderSkillCard(str) {
 	// We use a <pre> with display:contents to be a transparent container that avoids double-wrapping.
 
 	// Check if this is a partial/streaming skill (no valid name yet)
-	if (!meta.name || meta.name === 'Untitled Skill') {
+	if (!meta.name) {
 		// Shimmer loading card
 		return '<pre style="display:contents;all:unset">' +
 		'<div class="lqd-skill-card-shimmer rounded-xl border border-card-border bg-card-background p-5 my-2">' +
@@ -730,8 +838,11 @@ function renderSkillCard(str) {
 		'<h4 class="mt-0 mb-2.5 text-2xs leading-tight font-medium">' + safeName + '</h4>' +
 		(safeDesc ? '<p class="mt-0 mb-2.5">' + safeDesc + '</p>' : '') +
 		(fileCount > 1 ? '<span class="mt-1.5 inline-flex items-center rounded-full bg-foreground/5 px-2 py-0.5 text-3xs text-foreground/50">' + fileCount + ' files</span>' : '') +
-		'<div class="mt-3">' +
-			'<a href="#" class="inline-flex items-center gap-2 text-xs font-medium text-primary underline decoration-primary/10 underline-offset-4 transition-colors hover:decoration-primary" onclick="event.preventDefault();window.downloadSkillZip(\'' + rawEncoded + '\')">' + linkIcon + ' Download Skill</a>' +
+		'<div class="mt-3 flex flex-wrap items-center gap-2">' +
+			(canCreateMoreSkillsJs()
+				? '<button type="button" class="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground transition hover:opacity-90" onclick="window.addSkillFromContent(\'' + rawEncoded + '\', this)">' + (magicai_localize?.add_to_my_skills ?? 'Add to My Skills') + '</button>'
+				: '') +
+			'<a href="#" class="inline-flex items-center gap-2 text-xs font-medium text-primary underline decoration-primary/10 underline-offset-4 transition-colors hover:decoration-primary" onclick="event.preventDefault();window.downloadSkillMd(\'' + rawEncoded + '\')">' + linkIcon + ' ' + (magicai_localize?.download_skill_md ?? 'Download .md') + '</a>' +
 		'</div>' +
 	'</div>' +
 	'</pre>';
@@ -1492,6 +1603,28 @@ function hideTempNote() {
 	}
 }
 
+function isStaleChatStream(responseObj) {
+	return !responseObj || responseObj.streamGeneration !== chatStreamGeneration;
+}
+
+function abortActiveChatStreams() {
+	councilRunSequence++;
+	abortCouncilChildStreams();
+
+	aiResponses.forEach(responseObj => {
+		responseObj.abortController?.abort();
+		responseObj.abortController = null;
+		responseObj.responseStreaming = false;
+
+		if (responseObj.bubbleEl) {
+			responseObj.bubbleEl.classList.remove('loading', 'animating-words', 'streaming-on');
+			if (!getAiResponseString({ responseObj }).trim()) {
+				responseObj.bubbleEl.classList.add('stream-superseded');
+			}
+		}
+	});
+}
+
 function switchGenerateButtonsStatus(generating) {
 	const generateBtn = document.querySelector('#send_message_button');
 	const stopBtn = document.querySelector('#stop_button');
@@ -1661,6 +1794,7 @@ function onAiResponse(responseObj) {
 	// images are rendered directly in DOM outside the VDOM zone to prevent blinking)
 	if (!responseObj.responseStreaming) {
 		processSmartImageContainers(contentEl);
+		syncChatBubbleImageDownloadButtons(responseObj.bubbleEl);
 	}
 
 	throttledRefreshFsLightbox();
@@ -1730,7 +1864,29 @@ async function onAcceptResponseButtonClick(event) {
 		}
 	);
 
-	multiAiResposeWrap.parentNode.insertBefore(bubbleEl, multiAiResposeWrap);
+	if (!multiAiResposeWrap) {
+		return;
+	}
+
+	const chatsContainer = multiAiResposeWrap.parentNode;
+	const sharedSuggestionsEl = multiAiResposeWrap.querySelector('.multi-model-response-suggestions');
+
+	chatsContainer.insertBefore(bubbleEl, multiAiResposeWrap);
+
+	bubbleEl.classList.remove('w-full');
+	bubbleEl.querySelector('.multi-model-response-foot')?.remove();
+	bubbleEl.querySelector('.multi-model-response-head')?.remove();
+
+	if (sharedSuggestionsEl) {
+		sharedSuggestionsEl.classList.remove(
+			'multi-model-response-suggestions',
+			'col-span-1',
+			'lg:col-span-2',
+			'w-full',
+		);
+		bubbleEl.appendChild(sharedSuggestionsEl);
+	}
+
 	multiAiResposeWrap.remove();
 
 	const chatModelChangeEvent = new CustomEvent('chat-model-change', {
@@ -2400,9 +2556,11 @@ function sendCouncilModelRequest(type, modelSlug, sharedMessageUUID, councilResp
 		};
 
 		formData.append('template_type', type);
-		const isGenerateImageEnabled = window.imageModeEnabled === true
-			|| document.querySelector('#generate_image_button')?.classList?.contains('active');
+		const isGenerateImageEnabled = document.querySelector('#generate_image_button')?.classList?.contains('active');
 		formData.append('generate_image_button', isGenerateImageEnabled ? 1 : 0);
+		const isFileSearchEnabled = document.querySelector('#file_search_button')?.classList?.contains('active');
+		formData.append('file_search_button', isFileSearchEnabled ? 1 : 0);
+		formData.append('retry_vector', 0);
 		formData.append('prompt', buildPrompt(promptInput?.value || ''));
 		formData.append('chat_id', chat_id || '');
 		formData.append('category_id', category?.id);
@@ -2755,11 +2913,12 @@ function createAiResponses(options = {}) {
 	const selectedOptions = Array.from(chatbotFrontModel.selectedOptions);
 	const multiModelsSelected = !councilMode && selectedOptions.length > 1;
 	let appendAiBubblesTo = chatsContainer;
+	let multiAiResposeWrap = null;
 
 	if (multiModelsSelected) {
-		const multiAiResposeWrap = document.createElement('div');
+		multiAiResposeWrap = document.createElement('div');
 
-		multiAiResposeWrap.classList.add('multi-model-response-wrap', 'grid', 'grid-cols-1', 'lg:grid-cols-2', 'gap-x-6');
+		multiAiResposeWrap.classList.add('multi-model-response-wrap', 'grid', 'grid-cols-1', 'gap-x-6', 'gap-y-5', 'lg:grid-cols-2');
 
 		chatsContainer.insertAdjacentElement('beforeend', multiAiResposeWrap);
 
@@ -2802,6 +2961,7 @@ function createAiResponses(options = {}) {
 
 				chatContentContainerEl.insertAdjacentElement('afterbegin', headEl);
 			}
+
 			if (multiModelMessageFootTemplate) {
 				const footEl = multiModelMessageFootTemplate.content.cloneNode(true).firstElementChild;
 				chatContentContainerEl.insertAdjacentElement('beforeend', footEl);
@@ -2840,12 +3000,99 @@ function createAiResponses(options = {}) {
 			request: null,
 			animatingWordIndex: -1,
 			animatedElements: new Set(),
-			lastAnimatedElOffsetTop: 0
+			lastAnimatedElOffsetTop: 0,
+			streamGeneration: chatStreamGeneration,
 		});
 
 		appendAiBubblesTo.append(bubbleEl);
 	});
+
+	if (multiAiResposeWrap) {
+		const multiModelSuggestionsTemplate = document.querySelector('#multi-model-response-suggestions');
+		if (multiModelSuggestionsTemplate) {
+			multiAiResposeWrap.append(multiModelSuggestionsTemplate.content.cloneNode(true).firstElementChild);
+		}
+	}
 }
+
+/** Legacy sticky key (no longer used for automatic restore). */
+const AI_CHAT_PRO_SKILL_COMPOSER_LS = 'ai-chat-pro:selected-skills:composer';
+
+function persistAiChatProStickyComposerSkills() {
+	try {
+		const skillInput = document.getElementById('selected_skill_ids');
+		localStorage.setItem(AI_CHAT_PRO_SKILL_COMPOSER_LS, skillInput?.value?.trim?.() ?? '');
+	} catch (_) {}
+}
+
+/**
+ * Restore selected_skill_ids + skill pills after full page load or after swapping chat HTML.
+ * Strictly per-chat restore: new chats start with no selected skills.
+ */
+function restoreComposerSkillSelection() {
+	if (typeof Alpine === 'undefined' || typeof Alpine.store !== 'function') return;
+
+	const chatsV2 = Alpine.store('chatsV2');
+	const chatEl = document.getElementById('chat_id');
+	if (!chatEl || !chatsV2) return;
+
+	const chatKey = `ai-chat-pro:selected-skills:${chatEl.value || 'default'}`;
+	const skillIdsInput = document.querySelector('#chat_form #selected_skill_ids') || document.getElementById('selected_skill_ids');
+
+	// Always reset current skill selection first so previous chat state doesn't leak.
+	chatsV2.selectedTools = (chatsV2.selectedTools || []).filter(t => !t.startsWith('skill-'));
+	if (skillIdsInput) {
+		skillIdsInput.value = '';
+	}
+
+	let stored = '';
+	try {
+		stored = localStorage.getItem(chatKey) || '';
+	} catch (_) {
+		stored = '';
+	}
+
+	const rawIds = stored.split(',').map(s => String(s).trim()).filter(Boolean);
+	if (!rawIds.length) return;
+	if (!skillIdsInput) return;
+
+	const isGuest = typeof window.__skillsAuth === 'undefined' || !window.__skillsAuth;
+	const skillsUrl = isGuest ? '/dashboard/user/skills/public-list?tab=all' : '/dashboard/user/skills?tab=all';
+
+	fetch(skillsUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+		.then(r => (r.ok ? r.json() : null))
+		.then(data => {
+			if (!data?.skills?.length) return;
+
+			window.__skillNameToId = window.__skillNameToId || {};
+			window.__skillIdToName = window.__skillIdToName || {};
+
+			const validIds = rawIds.filter(id => {
+				const sk = data.skills.find(s => String(s.id) === id);
+				return sk && (isGuest || sk.is_added);
+			});
+			if (!validIds.length) return;
+
+			skillIdsInput.value = validIds.join(',');
+
+			try {
+				localStorage.setItem(chatKey, validIds.join(','));
+			} catch (_) {}
+
+			validIds.forEach(id => {
+				const skill = data.skills.find(s => String(s.id) === id);
+				if (!skill?.name) return;
+				window.__skillNameToId[skill.name] = String(id);
+				window.__skillIdToName[String(id)] = skill.name;
+				chatsV2.addToolSelection(`skill-${id}`);
+				window.__registerSkillIdMapping?.(skill.name, id);
+			});
+		})
+		.catch(() => {});
+}
+
+window.persistAiChatProStickyComposerSkills = persistAiChatProStickyComposerSkills;
+window.restoreComposerSkillSelection = restoreComposerSkillSelection;
 
 /**
  *
@@ -2870,9 +3117,11 @@ function sendRequest(type, images, responseObj, sharedMessageUUID = null, reques
 	let receivedMessageId = false;
 
 	formData.append('template_type', type);
-	const isGenerateImageEnabled = window.imageModeEnabled === true
-		|| document.querySelector('#generate_image_button')?.classList?.contains('active');
+	const isGenerateImageEnabled = document.querySelector('#generate_image_button')?.classList?.contains('active');
 	formData.append('generate_image_button', isGenerateImageEnabled ? 1 : 0);
+	const isFileSearchEnabled = document.querySelector('#file_search_button')?.classList?.contains('active');
+	formData.append('file_search_button', isFileSearchEnabled ? 1 : 0);
+	formData.append('retry_vector', requestOptions?.retryVector ? 1 : 0);
 	formData.append('prompt', buildPrompt(promptInput?.value));
 
 	formData.append('chat_id', chat_id);
@@ -2886,8 +3135,22 @@ function sendRequest(type, images, responseObj, sharedMessageUUID = null, reques
 	formData.append('chatbot_front_model', responseObj?.model.slug);
 	formData.append('assistant', assistant?.value || '');
 	const skillIdsInput = document.getElementById('selected_skill_ids');
-	formData.append('skill_ids', skillIdsInput?.value || '');
-	if (skillIdsInput) skillIdsInput.value = '';
+	let resolvedSkillIds = skillIdsInput?.value || '';
+	if (!resolvedSkillIds && chatsV2?.selectedTools?.length) {
+		const idsFromTools = chatsV2.selectedTools
+			.filter(tool => tool.startsWith('skill-'))
+			.map(tool => {
+				const token = tool.replace('skill-', '');
+				if (/^\d+$/.test(token)) return token;
+				return window.__skillNameToId?.[token] || null;
+			})
+			.filter(Boolean);
+		resolvedSkillIds = [ ...new Set(idsFromTools) ].join(',');
+		if (skillIdsInput && resolvedSkillIds) {
+			skillIdsInput.value = resolvedSkillIds;
+		}
+	}
+	formData.append('skill_ids', resolvedSkillIds);
 
 	if (Array.isArray(requestOptions?.councilModelSlugs)) {
 		requestOptions.councilModelSlugs.forEach(slug => {
@@ -2930,7 +3193,8 @@ function sendRequest(type, images, responseObj, sharedMessageUUID = null, reques
 	}
 
 	if ( chatsV2 && chatsV2.selectedTools ) {
-		chatsV2.selectedTools = chatsV2.selectedTools.filter(t => !t.startsWith('skill-') && !t.startsWith('follow-up-') && !t.startsWith('entity-follow-up-'));
+		// Keep selected skills sticky across sends; only clear transient follow-up helpers.
+		chatsV2.selectedTools = chatsV2.selectedTools.filter(t => !t.startsWith('follow-up-') && !t.startsWith('entity-follow-up-'));
 	}
 
 	setTimeout(() => {
@@ -2946,9 +3210,28 @@ function sendRequest(type, images, responseObj, sharedMessageUUID = null, reques
 		body: formData,
 		signal: responseObj.abortController.signal,
 		onmessage: async e => {
+			if (isStaleChatStream(responseObj)) {
+				return;
+			}
+
 			let txt = e.data;
 
 			if (txt == null) return;
+			if (e.event === 'vector_not_ready') {
+				if (!responseObj._vectorRetryAttempted) {
+					responseObj._vectorRetryAttempted = true;
+					setTimeout(() => {
+						sendRequest(
+							type,
+							images,
+							responseObj,
+							sharedMessageUUID,
+							{ ...(requestOptions || {}), retryVector: true, preserveState: true }
+						);
+					}, 1500);
+				}
+				return;
+			}
 			if (typeof txt === 'string') {
 				const randomSuffixIndex = txt.indexOf('/**');
 				if (randomSuffixIndex !== -1) {
@@ -3145,6 +3428,7 @@ function sendRequest(type, images, responseObj, sharedMessageUUID = null, reques
 						? (responseObj.request?.finalAnswer || getAiResponseString({ responseObj }))
 						: getAiResponseString({ responseObj }),
 				});
+				responseObj._assistantMessageStored = true;
 
 				if (messages.length >= 6) {
 					messages.splice(1, 2);
@@ -3243,7 +3527,52 @@ function sendRequest(type, images, responseObj, sharedMessageUUID = null, reques
 				}
 			}
 		},
+		onclose: () => {
+			if (isStaleChatStream(responseObj)) {
+				return;
+			}
+
+			// Some providers close stream without sending an explicit [DONE] token.
+			// Finalize response state here so send button becomes active again.
+			if (!responseObj.responseStreaming) return;
+
+			if (!responseObj._assistantMessageStored) {
+				messages.push({
+					role: 'assistant',
+					content: responseObj.request?.mode === 'council'
+						? (responseObj.request?.finalAnswer || getAiResponseString({ responseObj }))
+						: getAiResponseString({ responseObj }),
+				});
+				responseObj._assistantMessageStored = true;
+
+				if (messages.length >= 6) {
+					messages.splice(1, 2);
+				}
+			}
+
+			responseObj.responseStreaming = false;
+			responseObj.abortController = null;
+
+			if (responseObj.request?.mode === 'council') {
+				finalizeCouncilBubbleAnimationState(responseObj);
+			} else if (responseObj.bubbleEl) {
+				responseObj.bubbleEl.classList.remove('loading', 'animating-words', 'streaming-on');
+				responseObj.bubbleEl.classList.add('animating-words-done');
+				responseObj.animatingWordIndex = -1;
+			}
+
+			throttledOnAiResponse(responseObj);
+			switchGenerateButtonsStatus(aiResponses.every(res => res.responseStreaming));
+
+			if (aiResponses.every(res => !res.responseStreaming)) {
+				window.removeEventListener('beforeunload', onBeforePageUnload);
+			}
+		},
 		onerror: err => {
+			if (isStaleChatStream(responseObj)) {
+				return;
+			}
+
 			window.removeEventListener('beforeunload', onBeforePageUnload);
 
 			switchGenerateButtonsStatus(false);
@@ -3307,6 +3636,9 @@ async function startGenerateRequest(ev) {
 
 	if (generateBtn.classList.contains('submitting')) return;
 
+	abortActiveChatStreams();
+	chatStreamGeneration++;
+
 	// Clean up any existing animations before resetting
 	aiResponses.forEach(responseObj => {
 		resetAnimationState(responseObj);
@@ -3317,8 +3649,6 @@ async function startGenerateRequest(ev) {
 	window.addEventListener('beforeunload', onBeforePageUnload);
 
 	switchGenerateButtonsStatus(true);
-
-	hideTempNote();
 
 	userBubbleTemplate.querySelector('.chat-content').innerHTML = promptInputValue;
 
@@ -3349,8 +3679,9 @@ async function startGenerateRequest(ev) {
 		if ( chatsV2 && chatsV2.selectedTools ) {
 			chatsV2.selectedTools.forEach(tool => {
 				if ( !tool.startsWith('skill-') ) return;
-
-				skillNames.push(tool.split('skill-')[1]);
+				const skillId = tool.split('skill-')[1];
+				const skillName = window.__skillIdToName?.[skillId] || skillId;
+				skillNames.push(skillName);
 			});
 		}
 
@@ -3447,6 +3778,10 @@ async function startGenerateRequest(ev) {
 		const chatImageBubbleTemplate = document.querySelector('#chat_bot_image_bubble').content.cloneNode(true).firstElementChild;
 
 		chatImageBubbleTemplate.querySelector('a').href = response.path;
+		const downloadLink = chatImageBubbleTemplate.querySelector('.chat-image-download');
+		if (downloadLink) {
+			downloadLink.href = response.path;
+		}
 		chatImageBubbleTemplate.querySelector('.img-content').src = response.path;
 
 		chatsContainer.insertAdjacentElement('beforeend', chatImageBubbleTemplate);
@@ -3460,7 +3795,11 @@ async function startGenerateRequest(ev) {
 			messages.splice(1, 2);
 		}
 
-		saveResponseAsync(promptInputValue, '', chat_id, '', '', '', response.path);
+		const saveResult = await saveResponseAsync(promptInputValue, '', chat_id, '', '', '', response.path);
+		const persistedMessageId = saveResult?.message?.id || '';
+		if (downloadLink && persistedMessageId) {
+			downloadLink.dataset.messageId = String(persistedMessageId);
+		}
 
 		switchGenerateButtonsStatus(false);
 
@@ -3590,6 +3929,7 @@ async function startGenerateRequest(ev) {
 }
 
 function reduceOnStop() {
+	chatStreamGeneration++;
 	councilRunSequence++;
 	abortCouncilChildStreams();
 
@@ -3754,6 +4094,13 @@ function openNewImageDlg(e) {
 	$('#selectImageInput').click();
 }
 
+const CHAT_SOURCE_CODE_EXTENSIONS = [ 'cpp', 'cc', 'cxx', 'h', 'hpp', 'hxx', 'c' ];
+
+function isChatSourceCodeFileName(name) {
+	const extMatch = name.match(/\.([a-z0-9]+)$/i);
+	return extMatch && CHAT_SOURCE_CODE_EXTENSIONS.includes(extMatch[1].toLowerCase());
+}
+
 function isAllowedFileType(data, name) {
 	const allowedFileTypes = {
 		image: [ 'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp' ],
@@ -3763,7 +4110,14 @@ function isAllowedFileType(data, name) {
 			'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 			'application/vnd.ms-excel',
 			'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-			'text/plain'
+			'text/csv',
+			'application/csv',
+			'text/plain',
+			'text/x-c',
+			'text/x-c++',
+			'text/x-c++src',
+			'text/x-chdr',
+			'application/octet-stream'
 		]
 	};
 
@@ -3778,7 +4132,15 @@ function isAllowedFileType(data, name) {
 		'.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 		'.xls': 'application/vnd.ms-excel',
 		'.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-		'.txt': 'text/plain'
+		'.csv': 'text/csv',
+		'.txt': 'text/plain',
+		'.cpp': 'text/x-c++',
+		'.cc': 'text/x-c++',
+		'.cxx': 'text/x-c++',
+		'.h': 'text/x-chdr',
+		'.hpp': 'text/x-chdr',
+		'.hxx': 'text/x-chdr',
+		'.c': 'text/x-c'
 	};
 
 	let fileType = null;
@@ -3792,7 +4154,19 @@ function isAllowedFileType(data, name) {
 		fileType = mimeExtensions[ext] || null;
 	}
 
+	if (fileType === 'application/octet-stream' && isChatSourceCodeFileName(name)) {
+		return true;
+	}
+
+	if (fileType === 'text/plain' && isChatSourceCodeFileName(name)) {
+		return true;
+	}
+
 	return fileType && Object.values(allowedFileTypes).some(arr => arr.includes(fileType));
+}
+
+function getAllowedChatFileFormatsLabel() {
+	return 'PNG, JPG, JPEG, GIF, WEBP, PDF, DOC, DOCX, CSV, XLS, XLSX, TXT, CPP, H';
 }
 
 function updatePromptFiles() {
@@ -3831,14 +4205,16 @@ function updatePromptFiles() {
 		}
 	});
 
-	let new_image_btn = document.querySelector('#prompt_image_add_btn').content.cloneNode(true);
+	// Single-file mode: hide "add more" button once one attachment exists.
+	if (chatAttachments.length < 1) {
+		let new_image_btn = document.querySelector('#prompt_image_add_btn').content.cloneNode(true);
+		document.querySelector('#chat-attachment-previews').append(new_image_btn);
 
-	document.querySelector('#chat-attachment-previews').append(new_image_btn);
-
-	$('.promt_image_btn').on('click', function (e) {
-		e.preventDefault();
-		$('#chat_add_image').click();
-	});
+		$('.promt_image_btn').on('click', function (e) {
+			e.preventDefault();
+			$('#chat_add_image').click();
+		});
+	}
 
 	$('.prompt_image_close').on('click', function () {
 		chatAttachments.splice($(this).attr('index'), 1);
@@ -3851,7 +4227,11 @@ function addFileToChat({ data, name }) {
 
 	if (!isAllowedFileType(data, name)) {
 		console.warn(`File "${name}" is not allowed.`);
-		return toastr.error('File is not supported.');
+		return toastr.error(`File is not supported. Allowed formats: ${getAllowedChatFileFormatsLabel()}.`);
+	}
+
+	if (chatAttachments.length >= 1) {
+		return toastr.warning('Only one file can be uploaded at a time.');
 	}
 
 	chatAttachments.push({ data, name });
@@ -4019,19 +4399,28 @@ function initChat() {
 	});
 
 	$(document).on('click', '#chat_add_image', () => {
+		if (chatAttachments.length >= 1) {
+			return toastr.warning('Only one file can be uploaded at a time.');
+		}
 		document.querySelector('#selectImageInput')?.click();
 	});
 
 	$('#selectImageInput').change(function () {
-		this.files.forEach(file => {
-			let reader = new FileReader();
+		const files = Array.from(this.files || []);
+		if (!files.length) return;
+		if (files.length > 1) {
+			toastr.warning('Only one file can be uploaded at a time.');
+		}
 
-			reader.onload = function (e) {
-				addFileToChat({ data: e.target.result, name: file.name });
-			};
+		const file = files[0];
+		let reader = new FileReader();
 
-			reader.readAsDataURL(file);
-		});
+		reader.onload = function (e) {
+			addFileToChat({ data: e.target.result, name: file.name });
+		};
+
+		reader.readAsDataURL(file);
+		this.value = '';
 
 		if (document.getElementById('mainupscale_src')) {
 			document.getElementById('mainupscale_src').style.display = 'none';
@@ -4039,15 +4428,21 @@ function initChat() {
 	});
 
 	$('#upscale_src').change(function () {
-		this.files.forEach(file => {
-			let reader = new FileReader();
+		const files = Array.from(this.files || []);
+		if (!files.length) return;
+		if (files.length > 1) {
+			toastr.warning('Only one file can be uploaded at a time.');
+		}
 
-			reader.onload = function (e) {
-				addFileToChat({ data: e.target.result, name: file.name });
-			};
+		const file = files[0];
+		let reader = new FileReader();
 
-			reader.readAsDataURL(file);
-		});
+		reader.onload = function (e) {
+			addFileToChat({ data: e.target.result, name: file.name });
+		};
+
+		reader.readAsDataURL(file);
+		this.value = '';
 
 		if (document.getElementById('mainupscale_src')) {
 			document.getElementById('mainupscale_src').style.display = 'none';
@@ -4115,6 +4510,8 @@ function initChat() {
 	if ('refreshFsLightbox' in window) {
 		refreshFsLightbox();
 	}
+
+	syncChatBubbleImageDownloadButtons();
 }
 
 async function saveResponseAsync(input, response, chat_id, imagePath, pdfName, pdfPath, outputImage = '', model = '',) {
@@ -4280,7 +4677,6 @@ function escapeHtml(html) {
 }
 
 function openChatAreaContainer(chat_id, website_url = null) {
-
 	chatid = chat_id;
 	$(`#chat_${chat_id}`).addClass('active').siblings().removeClass('active');
 
@@ -4335,6 +4731,7 @@ function openChatAreaContainer(chat_id, website_url = null) {
 			});
 
 			makeDocumentReadyAgain();
+			restoreComposerSkillSelection();
 			if (data.lastThreeMessage != '') {
 				if (document.getElementById('mainupscale_src')) {
 					document.getElementById('mainupscale_src').style.display = 'none';
@@ -4431,6 +4828,7 @@ function startNewChat(category_id, local, website_url = null) {
 			];
 
 			makeDocumentReadyAgain();
+			restoreComposerSkillSelection();
 
 			setTimeout(function () {
 				scrollConversationArea();
@@ -4541,6 +4939,7 @@ function startNewDocChat(file, type) {
 				},
 			];
 			makeDocumentReadyAgain();
+			restoreComposerSkillSelection();
 			setTimeout(function () {
 				$('.conversation-area')
 					.stop()
@@ -4656,24 +5055,28 @@ function dropHandler(ev, id) {
 	const input = document.querySelector(`#${id}`);
 	const fileNameEl =
 		input?.previousElementSibling?.querySelector('.file-name');
+	const droppedFiles = Array.from(ev.dataTransfer?.files || []);
 
 	if (!input) return;
+	if (!droppedFiles.length) return;
+	if (droppedFiles.length > 1) {
+		toastr.warning('Only one file can be uploaded at a time.');
+	}
 
 	input.files = ev.dataTransfer.files;
 
 	if (fileNameEl) {
-		fileNameEl.innerText = ev.dataTransfer.files[0].name;
+		fileNameEl.innerText = droppedFiles[0].name;
 	}
 
-	ev.dataTransfer.files.forEach(file => {
-		let reader = new FileReader();
+	let reader = new FileReader();
+	const file = droppedFiles[0];
 
-		reader.onload = function (e) {
-			addFileToChat({ data: e.target.result, name: file.name });
-		};
+	reader.onload = function (e) {
+		addFileToChat({ data: e.target.result, name: file.name });
+	};
 
-		reader.readAsDataURL(file);
-	});
+	reader.readAsDataURL(file);
 
 	if (document.getElementById('mainupscale_src')) {
 		document.getElementById('mainupscale_src').style.display = 'none';
@@ -4805,6 +5208,8 @@ $(document).ready(function () {
 
 						throttledRefreshFsLightbox();
 					});
+
+					syncChatBubbleImageDownloadButtons(document.querySelector('.chats-container') || document);
 				}
 
 				if (data.oldestMessageId) {
@@ -5116,6 +5521,182 @@ $('body').on('click', '.chat-download', event => {
 	document.body.removeChild(downloadLink);
 });
 
+function getChatBubbleImageSources(bubbleEl) {
+	if (!bubbleEl) return [];
+
+	const imageElements = bubbleEl.querySelectorAll('.chat-content img, .lqd-chat-image-grid img, .chat-content a[data-fslightbox="gallery"]');
+	const sources = [];
+
+	imageElements.forEach((element) => {
+		const src = element.tagName === 'IMG' ? element.getAttribute('src') : element.getAttribute('href');
+
+		if (src && !sources.includes(src)) {
+			sources.push(src);
+		}
+	});
+
+	return sources;
+}
+
+function getImageDownloadName(url, index = 0) {
+	const fallback = `image-${Date.now()}-${index + 1}`;
+
+	try {
+		const parsedUrl = new URL(url, window.location.origin);
+		const fileName = parsedUrl.pathname.split('/').pop();
+		return fileName || fallback;
+	} catch (error) {
+		return fallback;
+	}
+}
+
+function triggerBrowserDownload(href) {
+	if (!href) return;
+
+	const link = document.createElement('a');
+	link.href = href;
+	link.rel = 'noopener';
+	document.body.appendChild(link);
+	link.click();
+	document.body.removeChild(link);
+}
+
+function getFilenameFromContentDisposition(dispositionHeader, fallbackName = '') {
+	if (!dispositionHeader) return fallbackName;
+
+	const utf8Match = dispositionHeader.match(/filename\*=UTF-8''([^;]+)/i);
+	if (utf8Match?.[1]) {
+		try {
+			return decodeURIComponent(utf8Match[1]);
+		} catch (error) {
+			// Continue to plain filename fallback below.
+		}
+	}
+
+	const plainMatch = dispositionHeader.match(/filename="?([^";]+)"?/i);
+	if (plainMatch?.[1]) {
+		return plainMatch[1];
+	}
+
+	return fallbackName;
+}
+
+async function downloadViaProtectedRoute(downloadUrl, fallbackFileName = '') {
+	try {
+		const response = await fetch(downloadUrl, {
+			method: 'GET',
+			credentials: 'same-origin',
+		});
+
+		if (!response.ok) {
+			const errorText = (await response.text())?.trim();
+			toastr.error(errorText || 'Unable to download image right now.');
+			return false;
+		}
+
+		const blob = await response.blob();
+		const contentDisposition = response.headers.get('Content-Disposition') || '';
+		const fileName = getFilenameFromContentDisposition(contentDisposition, fallbackFileName) || `image-${Date.now()}.png`;
+		const objectUrl = URL.createObjectURL(blob);
+		const link = document.createElement('a');
+		link.href = objectUrl;
+		link.download = fileName;
+		link.rel = 'noopener';
+		document.body.appendChild(link);
+		link.click();
+		document.body.removeChild(link);
+		URL.revokeObjectURL(objectUrl);
+
+		return true;
+	} catch (error) {
+		toastr.error('Unable to download image right now.');
+		return false;
+	}
+}
+
+function buildChatImageDownloadUrl(imageUrl, messageId) {
+	const routeInput = document.getElementById('chatDownloadImageUrl');
+	const baseUrl = routeInput?.value || '/dashboard/user/openai/chat/download-image';
+	const separator = baseUrl.includes('?') ? '&' : '?';
+	const params = new URLSearchParams({
+		message_id: String(messageId || ''),
+		image_url: String(imageUrl || ''),
+	});
+
+	return `${baseUrl}${separator}${params.toString()}`;
+}
+
+window.downloadSingleImage = async function (event, element) {
+	event?.preventDefault?.();
+
+	const imageUrl = element?.getAttribute('href');
+	const messageId = element?.dataset?.messageId || element?.closest('.lqd-chat-ai-bubble')?.dataset?.messageId;
+	if (!imageUrl) return;
+
+	if (messageId) {
+		await downloadViaProtectedRoute(buildChatImageDownloadUrl(imageUrl, messageId), getImageDownloadName(imageUrl));
+		return;
+	}
+
+	// Fallback for newly rendered images that don't yet have message id.
+	triggerBrowserDownload(imageUrl);
+};
+
+window.downloadChatBubbleImages = async function (event, buttonEl) {
+	event?.preventDefault?.();
+
+	const bubble = buttonEl?.closest('.lqd-chat-ai-bubble');
+	const imageSources = getChatBubbleImageSources(bubble);
+
+	if (!imageSources.length) {
+		toastr.info('No images found in this response.');
+		return;
+	}
+
+	const messageId = buttonEl?.closest('.lqd-chat-ai-bubble')?.dataset?.messageId;
+
+	imageSources.forEach((url, index) => {
+		setTimeout(() => {
+			if (messageId) {
+				void downloadViaProtectedRoute(buildChatImageDownloadUrl(url, messageId), getImageDownloadName(url, index));
+				return;
+			}
+
+			// Fallback for bubbles without persisted message ids.
+			triggerBrowserDownload(url);
+		}, index * 220);
+	});
+};
+
+function syncChatBubbleImageDownloadButtons(root = document) {
+	const scope = root instanceof Element || root instanceof Document ? root : document;
+	const bubbles = scope.querySelectorAll('.lqd-chat-ai-bubble');
+
+	bubbles.forEach((bubble) => {
+		const downloadButton = bubble.querySelector('.lqd-chat-bubble-image-download');
+		if (!downloadButton) return;
+
+		const hasImages = getChatBubbleImageSources(bubble).length > 0;
+		downloadButton.classList.toggle('lqd-image-action-suppressed', !hasImages);
+	});
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+	syncChatBubbleImageDownloadButtons();
+
+	const chatsContainerElement = document.querySelector('.chats-container');
+	if (!chatsContainerElement) return;
+
+	const observer = new MutationObserver(() => {
+		syncChatBubbleImageDownloadButtons(chatsContainerElement);
+	});
+
+	observer.observe(chatsContainerElement, {
+		childList: true,
+		subtree: true,
+	});
+});
+
 function changeChatTitle(responseId) {
 	// Count user *text* rows only. File/PDF rows reuse .lqd-chat-user-bubble without .chat-content, so
 	// multi-model + file search was incorrectly blocked (length 2+) and the sidebar title never updated.
@@ -5137,14 +5718,69 @@ function changeChatTitle(responseId) {
 	});
 }
 
+const persistedStreamedChatTitles = new Map();
+
+function persistStreamedChatTitleToServer(chatId, title) {
+	if (!chatId || !title) {
+		return;
+	}
+
+	if (persistedStreamedChatTitles.get(String(chatId)) === title) {
+		return;
+	}
+
+	persistedStreamedChatTitles.set(String(chatId), title);
+
+	const formData = new FormData();
+	formData.append('chat_id', `chat_${chatId}`);
+	formData.append('title', title);
+
+	const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+
+	fetch('/dashboard/user/openai/chat/rename-chat', {
+		method: 'POST',
+		headers: csrfToken ? { 'X-CSRF-TOKEN': csrfToken } : {},
+		body: formData,
+		credentials: 'same-origin',
+	}).catch(() => {});
+}
+
 function applyStreamedChatTitle(chatId, title) {
+	if (!chatId || !title) {
+		return;
+	}
+
+	const normalizedTitle = String(title).trim().replace(/^\*+|\*+$/g, '');
+
+	if (!normalizedTitle) {
+		return;
+	}
+
+	persistStreamedChatTitleToServer(chatId, normalizedTitle);
+
+	const sidebarWrapper = document.querySelector('.chat-list-wrapper[x-data*="chatSidebarManager"]');
+
+	if (sidebarWrapper) {
+		const sidebar = Alpine.$data(sidebarWrapper);
+
+		if (sidebar?.updateChatItem) {
+			sidebar.updateChatItem(chatId, { title: normalizedTitle });
+		}
+	}
+
 	const chatTitleEl = document.querySelector(
 		`#chat_${chatId} .chat-item-title`,
 	);
 
-	if (!chatTitleEl) return;
+	if (!chatTitleEl) {
+		return;
+	}
 
-	const newTitle = title.replaceAll(' ', '\u00a0');
+	if (chatTitleEl.hasAttribute('x-text')) {
+		return;
+	}
+
+	const newTitle = normalizedTitle.replaceAll(' ', '\u00a0');
 	const newTitleStringArray = newTitle.split('');
 
 	chatTitleEl.innerText = '';
@@ -5156,6 +5792,22 @@ function applyStreamedChatTitle(chatId, title) {
 			clearInterval(interval);
 		}
 	}, 30);
+}
+
+function tryApplyChatTitleFromStreamResponse(chatId, responseObj) {
+	if (!chatId || !responseObj?.response?.length) {
+		return;
+	}
+
+	const combined = responseObj.response.join('');
+	const match = combined.match(/\{"title"\s*:\s*"([^"]*)"/i);
+
+	if (!match) {
+		return;
+	}
+
+	applyStreamedChatTitle(chatId, match[1]);
+	stripTitleFromBubble(responseObj);
 }
 
 function stripTitleFromBubble(responseObj) {
@@ -5188,15 +5840,31 @@ function stripSuggestionsFromBubble(responseObj) {
 	}
 }
 
+function getSuggestionsContainerForResponse(responseObj) {
+	if (!responseObj?.bubbleEl) {
+		return null;
+	}
+
+	const multiModelWrap = responseObj.bubbleEl.closest('.multi-model-response-wrap');
+
+	if (multiModelWrap) {
+		return multiModelWrap.querySelector('.multi-model-response-suggestions .lqd-chat-bubble-suggestions');
+	}
+
+	return responseObj.bubbleEl.querySelector('.lqd-chat-bubble-suggestions');
+}
+
 function applySuggestionsToContainer(responseObj) {
 	if (!responseObj._streamedSuggestions?.length || !responseObj.bubbleEl) return;
 
-	const container = responseObj.bubbleEl.querySelector('.lqd-chat-bubble-suggestions');
+	const container = getSuggestionsContainerForResponse(responseObj);
 	if (!container) return;
 
 	const alpineData = Alpine?.$data(container);
 	if (alpineData) {
-		alpineData.suggestions = responseObj._streamedSuggestions;
+		if (!alpineData.suggestions?.length) {
+			alpineData.suggestions = responseObj._streamedSuggestions;
+		}
 	}
 }
 
@@ -5234,11 +5902,18 @@ if (typeof window.removeSkillBadge === 'undefined') {
 		if (input) {
 			let ids = input.value.split(',').filter(Boolean).filter(i => i !== id);
 			input.value = ids.join(',');
+			const chatId = document.getElementById('chat_id')?.value || 'default';
+			try {
+				localStorage.setItem(`ai-chat-pro:selected-skills:${chatId}`, input.value || '');
+			} catch (_) {}
+			persistAiChatProStickyComposerSkills();
+			window.dispatchEvent(new CustomEvent('skill-selection-updated'));
 		}
 
 		const chatsV2 = Alpine.store('chatsV2');
 
 		if ( chatsV2 ) {
+			chatsV2.removeToolSelection(`skill-${id}`);
 			chatsV2.removeToolSelection(`skill-${name}`);
 		}
 	};
@@ -5248,6 +5923,7 @@ if (typeof window.removeSkillBadge === 'undefined') {
 (() => {
 	if (typeof window.__skillsAuth === 'undefined') return;
 
+	const maxActiveSkills = Number(window.__skillsMaxActive || 2);
 	let slashDropdownVisible = false;
 	let slashSelectedIndex = -1;
 	let slashSkills = [];
@@ -5460,20 +6136,34 @@ if (typeof window.removeSkillBadge === 'undefined') {
 		if (input) {
 			let ids = input.value ? input.value.split(',').filter(Boolean) : [];
 			if (!ids.includes(String(id))) {
+				if (ids.length >= maxActiveSkills) {
+					hideDropdown();
+					toastr.warning(`You can activate up to ${maxActiveSkills} skills at a time.`);
+					return;
+				}
 				ids.push(String(id));
 				input.value = ids.join(',');
+				window.dispatchEvent(new CustomEvent('skill-selection-updated'));
 			}
 		}
 
 		if (window.__registerSkillIdMapping) {
 			window.__registerSkillIdMapping(name, id);
 		}
+		window.__skillNameToId[name] = String(id);
+		window.__skillIdToName[String(id)] = name;
 
 		const chatsV2 = Alpine.store('chatsV2');
 
 		if ( chatsV2 ) {
-			chatsV2.addToolSelection(`skill-${name}`);
+			chatsV2.addToolSelection(`skill-${id}`);
 		}
+
+		try {
+			const chatIdSlash = document.getElementById('chat_id')?.value || 'default';
+			localStorage.setItem(`ai-chat-pro:selected-skills:${chatIdSlash}`, input.value || '');
+		} catch (_) {}
+		persistAiChatProStickyComposerSkills();
 
 		// Clear the slash from the prompt and sync with Alpine
 		const el = getPromptEl();

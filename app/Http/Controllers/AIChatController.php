@@ -30,7 +30,6 @@ use App\Services\Ai\OpenAI\FileSearchService;
 use App\Services\Assistant\AssistantService;
 use App\Services\Bedrock\BedrockRuntimeService;
 use App\Services\GatewaySelector;
-use App\Services\Stream\StreamService;
 use App\Services\VectorService;
 use Carbon\Carbon;
 use Exception;
@@ -45,6 +44,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -57,6 +57,9 @@ use Throwable;
 
 class AIChatController extends Controller
 {
+    /** @var array<int, string> */
+    private const CHAT_DOC_SUPPORTED_EXTENSIONS = ['pdf', 'doc', 'docx', 'csv', 'xls', 'xlsx', 'txt', 'cpp', 'h', 'hpp', 'cc', 'cxx', 'c'];
+
     private const SIDEBAR_HISTORY_LIMIT_DEFAULT = 500;
         /** Page size for chat list and messages pagination. */
     private const CHAT_LIST_PAGE_SIZE = 20;
@@ -527,11 +530,9 @@ class AIChatController extends Controller
         }
 
         $chatView = 'panel.user.openai_chat.components.chat_area_container';
-        $tempChat = false;
 
         if (in_array($website_url, ['chatpro', 'chatpro-temp']) && MarketplaceHelper::isRegistered('ai-chat-pro')) {
-            $tempChat = $website_url === 'chatpro-temp';
-            if ($tempChat) {
+            if ($website_url === 'chatpro-temp') {
                 app(StreamService::class)->clearTempChatHistory();
             }
 
@@ -542,8 +543,6 @@ class AIChatController extends Controller
         }
 
         if ($website_url === 'chatpro-image' && MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')) {
-            $tempChat = false;
-
             if (! auth()->check()) {
                 $generators = [];
             }
@@ -562,7 +561,6 @@ class AIChatController extends Controller
             'apikeyPart3',
             'generators',
             'website_url',
-            'tempChat',
             'elevenlabsAgentId',
             'hasMoreMessages',
             'oldestMessageId'
@@ -570,7 +568,7 @@ class AIChatController extends Controller
         $lastThreeMessageQuery = $chat->messages()->whereNot('input', null)->orderBy('created_at', 'desc')->take(2);
         $lastThreeMessage = $lastThreeMessageQuery->get()->toArray();
 
-        return response()->json(compact('html', 'tempChat', 'lastThreeMessage'));
+        return response()->json(compact('html', 'lastThreeMessage'));
     }
 
     /**
@@ -867,13 +865,7 @@ class AIChatController extends Controller
         $list = $list->get();
 
         $chatView = 'panel.user.openai_chat.components.chat_area_container';
-        $tempChat = false;
-        if (in_array($website_url, ['chatpro', 'chatpro-temp']) && MarketplaceHelper::isRegistered('ai-chat-pro')) {
-            $tempChat = $website_url === 'chatpro-temp';
-            if ($tempChat) {
-                app(StreamService::class)->clearTempChatHistory();
-            }
-
+        if ($website_url === 'chatpro' && MarketplaceHelper::isRegistered('ai-chat-pro')) {
             if (! auth()->check()) {
                 $generators = [];
             }
@@ -881,8 +873,6 @@ class AIChatController extends Controller
         }
 
         if ($website_url === 'chatpro-image' && MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')) {
-            $tempChat = false;
-
             if (! auth()->check()) {
                 $generators = [];
             }
@@ -912,10 +902,9 @@ class AIChatController extends Controller
             'apikeyPart3',
             'generators',
             'website_url',
-            'tempChat',
             'elevenlabsAgentId'
         ))->render();
-        $html2 = view('panel.user.openai_chat.components.chat_sidebar_list', compact('list', 'tempChat', 'chat', 'generators', 'website_url'))->render();
+        $html2 = view('panel.user.openai_chat.components.chat_sidebar_list', compact('list', 'chat', 'generators', 'website_url'))->render();
 
         return response()->json(compact('html', 'html2', 'chat'));
     }
@@ -1129,11 +1118,17 @@ class AIChatController extends Controller
         ]);
         $mimeToExtension = [
             'text/x-c'                                                                  => 'c',
+            'text/x-chdr'                                                               => 'h',
             'text/x-c++'                                                                => 'cpp',
+            'text/x-c++src'                                                             => 'cpp',
             'text/x-csharp'                                                             => 'cs',
             'text/css'                                                                  => 'css',
+            'text/csv'                                                                  => 'csv',
+            'application/csv'                                                           => 'csv',
             'application/msword'                                                        => 'doc',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document'   => 'docx',
+            'application/vnd.ms-excel'                                                  => 'xls',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'         => 'xlsx',
             'text/x-golang'                                                             => 'go',
             'text/html'                                                                 => 'html',
             'text/x-java'                                                               => 'java',
@@ -1150,12 +1145,25 @@ class AIChatController extends Controller
             'text/x-tex'                                                                => 'tex',
             'application/typescript'                                                    => 'ts',
             'text/plain'                                                                => 'txt',
+            'application/octet-stream'                                                  => 'bin',
         ];
-        if (! isset($mimeToExtension[$type])) {
-            throw new InvalidArgumentException("Unsupported MIME type: $type");
-        }
-        $extension = $mimeToExtension[$type];
         $doc = $request->file('doc');
+        $clientExtension = strtolower((string) pathinfo($doc->getClientOriginalName(), PATHINFO_EXTENSION));
+        $sourceCodeExtensions = ['cpp', 'cc', 'cxx', 'h', 'hpp', 'hxx', 'c'];
+
+        if ($type === 'application/octet-stream') {
+            if (! in_array($clientExtension, $sourceCodeExtensions, true)) {
+                throw new InvalidArgumentException("Unsupported MIME type: $type");
+            }
+            $extension = $clientExtension;
+        } elseif (! isset($mimeToExtension[$type])) {
+            throw new InvalidArgumentException("Unsupported MIME type: $type");
+        } else {
+            $extension = $mimeToExtension[$type];
+            if (in_array($clientExtension, $sourceCodeExtensions, true)) {
+                $extension = $clientExtension;
+            }
+        }
         if (str_starts_with($type, 'text/')) {
             $content = file_get_contents($doc->getRealPath());
             $encoding = mb_detect_encoding($content, ['UTF-8', 'UTF-16', 'ASCII'], true);
@@ -1275,6 +1283,10 @@ class AIChatController extends Controller
             $entry->hash = Str::random(256);
             $entry->credits = $total_used_tokens;
             $entry->words = 0;
+            if (Schema::hasColumn('user_openai_chat_messages', 'model_slug')) {
+                // Persist selected model on each chat message for analytics/logging.
+                $entry->model_slug = $request->get('chatbot_front_model') ?: ($chat?->category?->slug ?: null);
+            }
             $entry->save();
             $user?->save();
             $chat->total_credits += $total_used_tokens;
@@ -2775,7 +2787,7 @@ class AIChatController extends Controller
         $streamed_message_id = $request->streamed_message_id;
         $message = UserOpenaiChatMessage::whereId($streamed_message_id)->first();
         $chat_id = $message?->user_openai_chat_id;
-        $chat = UserOpenaiChat::whereId($chat_id)->first();
+        $chat = UserOpenaiChat::with('category')->whereId($chat_id)->first();
         if ($chat && $message && $chat->shouldAutoGenerateTitleFromStreamMessage($message)) {
 
             $systemPrompt = $this->applyPromptRules('You are a chatbot. Generate a title for a chat based on provided conversation. You must return a title only.');
@@ -2827,7 +2839,7 @@ class AIChatController extends Controller
     {
         ApiHelper::setOpenAiKey();
 
-        $allowedExtensions = ['pdf', 'doc', 'docx', 'csv', 'xls', 'xlsx'];
+        $allowedExtensions = $this->allowedDocExtensions();
 
         $doc = $request->file('doc');
 
@@ -2835,11 +2847,13 @@ class AIChatController extends Controller
             throw new RuntimeException('Invalid file');
         }
 
-        // Use Symfony’s mime guesser
-        $realExtension = strtolower($doc->guessExtension());
+        $clientExtension = strtolower((string) pathinfo($doc->getClientOriginalName(), PATHINFO_EXTENSION));
+        $realExtension = in_array($clientExtension, $allowedExtensions, true)
+            ? $clientExtension
+            : strtolower((string) $doc->guessExtension());
 
         if (! in_array($realExtension, $allowedExtensions)) {
-            throw new RuntimeException('File type not allowed');
+            throw new RuntimeException('File type not allowed. Allowed types: ' . implode(', ', $allowedExtensions));
         }
 
         $originalName = $doc->getClientOriginalName();
@@ -2884,6 +2898,22 @@ class AIChatController extends Controller
         $this->processEmbeddings($page, $chat_id);
 
         return $resPath;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function allowedDocExtensions(): array
+    {
+        $configured = collect(explode(',', (string) setting('media_allowed_types', implode(',', self::CHAT_DOC_SUPPORTED_EXTENSIONS))))
+            ->map(static fn ($type) => strtolower(trim($type)))
+            ->filter(static fn ($type) => $type !== '')
+            ->unique()
+            ->toArray();
+
+        $allowed = array_values(array_intersect($configured, self::CHAT_DOC_SUPPORTED_EXTENSIONS));
+
+        return ! empty($allowed) ? $allowed : self::CHAT_DOC_SUPPORTED_EXTENSIONS;
     }
 
     private function containsMaliciousContent(string $content, string $extension): bool
@@ -2961,5 +2991,223 @@ class AIChatController extends Controller
                 Log::error('Embedding processing failed: ' . $e->getMessage());
             }
         }
+    }
+
+    public function downloadChatImage(Request $request)
+    {
+        $messageId = (int) $request->input('message_id');
+        $rawImageUrl = (string) $request->input('image_url', '');
+
+        if ($messageId <= 0 || $rawImageUrl === '' || strlen($rawImageUrl) > 5000) {
+            return $this->downloadChatImageErrorResponse(__('Invalid download request.'), 422);
+        }
+
+        $message = UserOpenaiChatMessage::query()->find($messageId);
+        if (! $message) {
+            return $this->downloadChatImageErrorResponse(__('Message not found.'), 404);
+        }
+
+        $chatId = (int) ($message->user_openai_chat_id ?? 0);
+        if ($chatId <= 0) {
+            return $this->downloadChatImageErrorResponse(__('Chat not found for this message.'), 404);
+        }
+
+        $ownsChat = UserOpenaiChat::query()
+            ->whereKey($chatId)
+            ->where('user_id', Auth::id())
+            ->exists();
+
+        if (! $ownsChat) {
+            return $this->downloadChatImageErrorResponse(__('You can only download images from your own chats.'), 403);
+        }
+
+        $requestedUrl = $this->normalizeChatImageDownloadUrl($rawImageUrl);
+        if ($requestedUrl === '' || ! $this->isAllowedChatImageDownloadUrl($requestedUrl)) {
+            return $this->downloadChatImageErrorResponse(__('Image URL is not allowed.'), 403);
+        }
+
+        $messageImageUrls = $this->extractDownloadableImageUrlsFromMessage($message);
+        if (! in_array($requestedUrl, $messageImageUrls, true)) {
+            return $this->downloadChatImageErrorResponse(__('Image is not available for this message.'), 403);
+        }
+
+        $payload = $this->resolveChatImageDownloadPayload($requestedUrl);
+        if (! $payload || empty($payload['binary'])) {
+            return $this->downloadChatImageErrorResponse(__('Unable to download image.'), 404);
+        }
+
+        $mimeType = (string) ($payload['mime'] ?: 'image/png');
+        $extension = mimeToExtension($mimeType) ?: (pathinfo(parse_url($requestedUrl, PHP_URL_PATH) ?: '', PATHINFO_EXTENSION) ?: 'png');
+        $imageIndex = array_search($requestedUrl, $messageImageUrls, true);
+        $indexPart = is_int($imageIndex) ? '-' . $imageIndex : '';
+        $filename = 'chat-image-' . $message->id . $indexPart . '.' . $extension;
+
+        return response($payload['binary'], 200, [
+            'Content-Type'           => $mimeType,
+            'Content-Disposition'    => 'attachment; filename="' . $filename . '"',
+            'Content-Length'         => (string) strlen($payload['binary']),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-store, no-cache, must-revalidate',
+            'Pragma'                 => 'no-cache',
+        ]);
+    }
+
+    private function downloadChatImageErrorResponse(string $message, int $status)
+    {
+        return response($message, $status, [
+            'Content-Type' => 'text/plain; charset=UTF-8',
+        ]);
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function extractDownloadableImageUrlsFromMessage(UserOpenaiChatMessage $message): array
+    {
+        $urls = [];
+
+        if (! empty($message->outputImage)) {
+            $urls[] = $this->normalizeChatImageDownloadUrl((string) $message->outputImage);
+        }
+
+        if (! empty($message->images)) {
+            foreach (explode(',', (string) $message->images) as $imageUrl) {
+                $urls[] = $this->normalizeChatImageDownloadUrl((string) $imageUrl);
+            }
+        }
+
+        $outputs = [
+            (string) ($message->output ?? ''),
+            (string) data_get($message, 'tiptapContent.output', ''),
+        ];
+
+        foreach ($outputs as $output) {
+            if ($output === '') {
+                continue;
+            }
+
+            if (preg_match_all('/!\[[^\]]*]\(([^)\s]+)(?:\s+"[^"]*")?\)/', $output, $markdownMatches)) {
+                foreach (($markdownMatches[1] ?? []) as $imageUrl) {
+                    $urls[] = $this->normalizeChatImageDownloadUrl((string) $imageUrl);
+                }
+            }
+
+            if (preg_match_all('/<img[^>]+src=["\']([^"\']+)["\']/i', $output, $htmlMatches)) {
+                foreach (($htmlMatches[1] ?? []) as $imageUrl) {
+                    $urls[] = $this->normalizeChatImageDownloadUrl((string) $imageUrl);
+                }
+            }
+        }
+
+        if (MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')) {
+            $imageRecords = $message->relationLoaded('aiChatProImages')
+                ? $message->aiChatProImages
+                : $message->aiChatProImages()->get();
+
+            foreach ($imageRecords as $imageRecord) {
+                if ($imageRecord->status !== \App\Enums\AiImageStatusEnum::COMPLETED) {
+                    continue;
+                }
+
+                foreach ((array) ($imageRecord->generated_images ?? []) as $imageUrl) {
+                    $urls[] = $this->normalizeChatImageDownloadUrl((string) $imageUrl);
+                }
+            }
+        }
+
+        return collect($urls)
+            ->map(fn ($url) => trim((string) $url))
+            ->filter(fn ($url) => $url !== '' && $this->isAllowedChatImageDownloadUrl($url))
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    private function normalizeChatImageDownloadUrl(string $url): string
+    {
+        $url = html_entity_decode(trim($url), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if ($url === '') {
+            return '';
+        }
+
+        if (str_starts_with($url, 'data:image')) {
+            return $url;
+        }
+
+        if (str_starts_with($url, '//')) {
+            return 'https:' . $url;
+        }
+
+        if (str_starts_with($url, '/')) {
+            return url($url);
+        }
+
+        if (preg_match('/^https?:\/\//i', $url) === 1) {
+            return $url;
+        }
+
+        return url('/' . ltrim($url, '/'));
+    }
+
+    private function isAllowedChatImageDownloadUrl(string $url): bool
+    {
+        if ($url === '') {
+            return false;
+        }
+
+        if (str_starts_with($url, 'data:image')) {
+            return true;
+        }
+
+        $parts = parse_url($url);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if ($host === '') {
+            return false;
+        }
+
+        $appHost = strtolower((string) parse_url(config('app.url'), PHP_URL_HOST));
+        if ($appHost !== '' && $host === $appHost) {
+            return true;
+        }
+
+        return str_contains($host, 'amazonaws.com')
+            || str_contains($host, 'cloudfront.net')
+            || str_contains($host, 'r2.cloudflarestorage.com')
+            || str_contains($host, 'storage.pyxa.ai')
+            || str_contains($host, 'storage.newpyxa.info')
+            || str_starts_with($host, 's3.');
+    }
+
+    private function resolveChatImageDownloadPayload(string $imageUrl): ?array
+    {
+        if (str_starts_with($imageUrl, 'data:image')) {
+            if (! preg_match('/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/', $imageUrl, $matches)) {
+                return null;
+            }
+
+            $binary = base64_decode(str_replace(' ', '+', $matches[2]), true);
+            if ($binary === false) {
+                return null;
+            }
+
+            return ['binary' => $binary, 'mime' => $matches[1]];
+        }
+
+        $response = Http::timeout(120)->get($imageUrl);
+        if (! $response->successful()) {
+            return null;
+        }
+
+        $mimeType = $response->header('Content-Type');
+        if (is_string($mimeType)) {
+            $mimeType = trim(strtok($mimeType, ';'));
+        } else {
+            $mimeType = '';
+        }
+
+        return [
+            'binary' => $response->body(),
+            'mime'   => $mimeType ?: 'image/png',
+        ];
     }
 }

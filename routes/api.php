@@ -29,6 +29,7 @@ Route::post('register-user',  'App\Http\Controllers\Api\AuthController@registerU
 Route::post('add-feature-to-user', 'App\Http\Controllers\Api\AuthController@addFeatureToUser');
 
 Route::post('add-tokens','App\Http\Controllers\Api\AuthController@addTokensToUser');
+Route::post('add-skills-to-user','App\Http\Controllers\Api\AuthController@addSkillsToUser');
 
 Route::post('update-Entity-Credits-To-Unlimited','App\Http\Controllers\Api\AuthController@updateEntityCreditsToUnlimited');
 
@@ -70,6 +71,9 @@ Route::get('image-parent-credits','App\Http\Controllers\Api\AuthController@addIm
 Route::get('unlimited-image-models-credit','App\Http\Controllers\Api\AuthController@unlimitedImageModelsCredit');
 Route::get('update-word-models-to-unlimited','App\Http\Controllers\Api\AuthController@updateWordModelsToUnlimited');
 Route::get('update-voice-avatar-models-to-unlimited','App\Http\Controllers\Api\AuthController@updateVoiceAvatarModelsToUnlimited');
+
+//skills update
+Route::get('add-skills-to-user','App\Http\Controllers\Api\AuthController@addSkillsToUser');
 
 
 //GHL

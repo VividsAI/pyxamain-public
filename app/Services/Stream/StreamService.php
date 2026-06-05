@@ -9,12 +9,15 @@ use App\Domains\Entity\BaseDriver;
 use App\Domains\Entity\Enums\EntityEnum;
 use App\Domains\Entity\Facades\Entity;
 use App\Enums\BedrockEngine;
+use App\Enums\AiImageStatusEnum;
 use App\Extensions\AIChatPro\System\Services\AiChatProService;
 use App\Extensions\AiChatProEntityHighlight\System\Services\EntityHighlightService;
 use App\Extensions\AIChatProFileChat\System\Services\AIFileChatService;
+use App\Extensions\AIImagePro\System\Models\AiImageProModel;
 use App\Extensions\AiChatProImageChat\System\Services\AIChatImageService;
 use App\Extensions\AIChatProSkills\System\Services\SkillToolService;
 use App\Extensions\AiChatProSmartImage\System\Services\SmartImageService;
+use App\Extensions\MultiModel\System\Services\MultiModelCreditService;
 use App\Extensions\AzureOpenai\System\Services\AzureOpenaiService;
 use App\Extensions\OpenRouter\System\Services\RouterAiService;
 use App\Extensions\SocialMediaAgent\System\Services\Chat\SocialMediaAgentChatService;
@@ -22,12 +25,15 @@ use App\Helpers\Classes\ApiHelper;
 use App\Helpers\Classes\Helper;
 use App\Helpers\Classes\MarketplaceHelper;
 use App\Helpers\Classes\OpenAiParamHelper;
+use App\Http\Controllers\AIController;
 use App\Models\Setting;
 use App\Models\SettingTwo;
 use App\Models\Usage;
+use App\Models\User;
 use App\Models\UserOpenai;
 use App\Models\UserOpenaiChat;
 use App\Models\UserOpenaiChatMessage;
+use App\Services\Ai\AiCompletionService;
 use App\Services\Ai\OpenAI\FileSearchService;
 use App\Services\Assistant\AssistantService;
 use App\Services\Bedrock\BedrockRuntimeService;
@@ -39,12 +45,16 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Str;
 use JsonException;
 use OpenAI as OpenAIMain;
 use OpenAI\Laravel\Facades\OpenAI;
+use OpenAI\Responses\Responses\CreateResponse;
+use OpenAI\Responses\Responses\Streaming\Error as OpenAiStreamError;
 use OpenAI\Responses\Responses\Output\OutputFunctionToolCall;
+use OpenAI\Responses\Responses\Streaming\OutputTextDone;
 use OpenAI\Responses\Responses\Output\OutputMessage;
 use stdClass;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -77,6 +87,9 @@ class StreamService
     private Collection $autoSkills;
 
     private array $usedSkills = [];
+
+    /** @var list<string> Registered use_skill_* tool names preempted because instructions were injected */
+    private array $skillsInjectedViaInstructions = [];
 
     public function __construct(
         Setting $setting,
@@ -138,6 +151,29 @@ class StreamService
         echo 'data: ' . json_encode(['skills' => $this->usedSkills]);
         echo "\n\n";
         $this->safeFlush();
+    }
+
+    /**
+     * Skills that still need use_skill_* tool registration (instructions not injected preemptively).
+     */
+    private function skillsCollectionForToolCalls(): Collection
+    {
+        if ($this->autoSkills->isEmpty()) {
+            return $this->autoSkills;
+        }
+
+        if ($this->skillsInjectedViaInstructions === []) {
+            return $this->autoSkills;
+        }
+
+        return $this->autoSkills->filter(function ($skill): bool {
+            $slug = trim((string) ($skill->slug ?? ''));
+            if ($slug === '') {
+                return true;
+            }
+
+            return ! in_array(SkillToolService::slugToFunctionName($slug), $this->skillsInjectedViaInstructions, true);
+        })->values();
     }
 
     /**
@@ -232,6 +268,14 @@ class StreamService
         $this->safeFlush();
     }
 
+    /**
+     * Stream a chat data chunk with first-message title JSON filtering.
+     */
+    public function emitStreamDataChunk(string $messageFix): void
+    {
+        $this->emitStreamChunk($messageFix);
+    }
+
     private function resetStreamChunkState(): void
     {
         $this->titleEmitted = false;
@@ -295,7 +339,7 @@ class StreamService
      * @throws Exception
      * @throws GuzzleException
      */
-    public function ChatStream(string $chat_bot, $history, $main_message, $chatParams, $ai_engine = null, $fileChat = false, $tempChatActive = false): ?StreamedResponse
+    public function ChatStream(string $chat_bot, $history, $main_message, $chatParams, $ai_engine = null): ?StreamedResponse
     {
         $chat_type = $chatParams['chat_type'];
         $contain_images = $chatParams['contain_images'];
@@ -303,8 +347,40 @@ class StreamService
         $openRouter = $chatParams['openRouter'];
 
         // Initialize skill tracking
+        $this->skillsInjectedViaInstructions = [];
         $this->autoSkills = collect($chatParams['auto_skills'] ?? []);
         $this->usedSkills = $chatParams['used_skills'] ?? [];
+
+        // Inject instructions for every active skill tied to this request (composer selection + Auto Use).
+        // Relying on tool calls alone fails silently when models don't invoke use_skill_*.
+        if ($this->autoSkills->isNotEmpty()) {
+            $instructionBlocks = [];
+            foreach ($this->autoSkills->unique('id') as $skill) {
+                $name = trim((string) ($skill->name ?? 'Skill'));
+                $instructions = trim((string) ($skill->instructions ?? ''));
+                if ($instructions === '') {
+                    continue;
+                }
+
+                $instructionBlocks[] = "[Skill: {$name}]\n{$instructions}";
+                $this->usedSkills[] = [
+                    'name' => $name,
+                    'slug' => (string) ($skill->slug ?? ''),
+                ];
+
+                $slug = trim((string) ($skill->slug ?? ''));
+                if ($slug !== '') {
+                    $this->skillsInjectedViaInstructions[] = SkillToolService::slugToFunctionName($slug);
+                }
+            }
+
+            if ($instructionBlocks !== []) {
+                array_unshift($history, [
+                    'role'    => 'system',
+                    'content' => "Apply the following skill instructions while responding:\n\n" . implode("\n\n", $instructionBlocks),
+                ]);
+            }
+        }
 
 
         if (! $ai_engine) {
@@ -321,14 +397,6 @@ class StreamService
         $this->isCouncilSubRequest = $isCouncilSubRequest;
         $generateImageButton = (bool) ($chatParams['generate_image_button'] ?? false);
 
-        // If user explicitly enabled image mode, force tool usage over plain text replies.
-        if ($chat_type === 'chatPro' && ! $isCouncilSubRequest && $generateImageButton) {
-            array_unshift($history, [
-                'role'    => 'system',
-                'content' => 'Image generation mode is enabled. You must call the generate_image function for this user request. Do not answer with plain text instead of generating the image.',
-            ]);
-        }
-
         $this->shouldGenerateSuggestions = $chat_type === 'chatPro'
             && MarketplaceHelper::isRegistered('ai-chat-pro')
             && ! $this->tempChatActive
@@ -336,6 +404,16 @@ class StreamService
 
         if ($this->shouldGenerateSuggestions) {
             $history = $this->injectSuggestionsInstruction($history);
+        }
+
+        // Add a focused quality instruction for Grok 4.3 in Chat Pro.
+        if (
+            $chat_type === 'chatPro'
+            && ! $isCouncilSubRequest
+            && $ai_engine === EngineEnum::X_AI->value
+            && $chat_bot === EntityEnum::GROK_4_3->slug()
+        ) {
+            $history = $this->injectGrok43QualityInstruction($history);
         }
 
         // Inject smart image system prompt when feature is enabled (OpenAI and Gemini)
@@ -364,73 +442,60 @@ class StreamService
 
         // Pre-build skill function tools early so they can be merged with extension tools
         $earlySkillTools = [];
-        if ($this->autoSkills->isNotEmpty() && class_exists(SkillToolService::class)) {
+        $skillsForTools = $this->skillsCollectionForToolCalls();
+        if ($skillsForTools->isNotEmpty() && class_exists(SkillToolService::class)) {
             if ($ai_engine === EngineEnum::OPEN_AI->value) {
-                $earlySkillTools = SkillToolService::openAiTools($this->autoSkills);
+                $earlySkillTools = SkillToolService::openAiTools($skillsForTools);
             }
         }
 
-        // Mirror legacy steamService2 behavior: only enable image-generation tool flow
-        // when the user explicitly toggles the Generate Image button.
-        if (
-            $chat_type === 'chatPro'
-            && ! $isCouncilSubRequest
-            && $ai_engine === EngineEnum::OPEN_AI->value
-            && MarketplaceHelper::isRegistered('ai-chat-pro')
-            && $generateImageButton
-            && (bool) setting('ai_chat_pro_image_generation_feature', '0')
-        ) {
-            $mergedTools = array_merge(AiChatProService::tools(), $earlySkillTools);
-
-            return $this->openaiChatStream($chat_bot, $history, $main_message, $chat_type, true, tools: $mergedTools);
-        }
-
-        if ($chat_type === 'chatPro' && MarketplaceHelper::isRegistered('ai-chat-pro')) {
+      
+        // File search flow for OpenAI when vector store ID is present, or user explicitly toggles file search (and it's enabled in settings)
+        $fileChat = false;
+        if ($chat_type === 'chatPro' && MarketplaceHelper::isRegistered('ai-chat-pro') && !($chatParams['retry_vector'] ?? false)) {
             if (! auth()->check()) {
                 $this->guest = true;
             }
 
             $pass = false;
-            if (MarketplaceHelper::isRegistered('ai-chat-pro-file-chat') && ((int) setting('chatpro_file_chat_allowed', 1) === 1)) {
+            if (
+                MarketplaceHelper::isRegistered('ai-chat-pro-file-chat')
+                && ((int) setting('chatpro_file_chat_allowed', 1) === 1)
+                && (($chatParams['file_search_button'] ?? false))
+            ) {
                 $service = new AIFileChatService(
                     request()?->input('pdfpath'),
-                    request()?->input('chat_id')
+                    request()?->input('chat_id'),
+                    request()?->input('pdfname')
                 );
 
                 $fileChat = $service->validateAndAnalyzeFile();
-                if ($fileChat) {
-                    $contain_images = false;
-                    $pass = true;
-                }
             }
 
-            $hasImageGeneration = ! $isCouncilSubRequest
-                && (bool) setting('ai_chat_pro_image_generation_feature', '0');
-            $hasSmartImage = ! $isCouncilSubRequest
-                && MarketplaceHelper::isRegistered('ai-chat-pro-smart-image')
-                && SmartImageService::isEnabled();
+        }
 
-            if (! $pass && $ai_engine === EngineEnum::OPEN_AI->value && ($hasImageGeneration || $hasSmartImage)) {
-                $mergedTools = array_merge(AiChatProService::tools(), $earlySkillTools);
-
-                
-                return $this->openaiChatStream($chat_bot, $history, $main_message, $chat_type, $contain_images, tools: $mergedTools);
-            }
+      
+        if (
+            (
+                ($chatParams['file_search_button'] ?? false)
+                && $fileChat
+            )
+            || ($chatParams['retry_vector'] ?? false)
+        ) {
+            return $this->openaiFileChat($history, $main_message);
         }
 
         if ($chat_type === 'chatPro-image' && MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')) {
-            return AIChatImageService::chatImageStream($chat_bot, $history, $main_message, $chatParams);
+            return AIChatImageService::chatImageStream($chat_bot, $history, $main_message, $chatParams, $this);
         }
 
         if ($chat_type === 'socialMediaAgent' && MarketplaceHelper::isRegistered('social-media-agent')) {
             $mergedTools = array_merge(SocialMediaAgentChatService::tools(), $earlySkillTools);
 
-            return $this->openaiChatStream($chat_bot, $history, $main_message, $chat_type, $contain_images, tools: $mergedTools);
+            return $this->openaiChatStream($chat_bot, $history, $main_message, $chat_type, $contain_images, tools: $mergedTools, generateImageButton: $generateImageButton);
         }
 
-        if ($fileChat) {
-            return $this->openaiFileChat($chat_bot, $history, $main_message, $chat_type, $contain_images);
-        }
+        
 
         if (! is_null($assistant)) {
             return $this->assistantStream($chat_bot, $history, $main_message, $assistant);
@@ -440,25 +505,160 @@ class StreamService
             return $this->openRouterChatStream($chat_bot, $history, $main_message, $contain_images, $openRouter);
         }
 
-        // Build skill tools for auto-use skills if any exist
+        // Build skill tools for skills whose instructions were not fully injected upfront
         $skillTools = [];
-        if ($this->autoSkills->isNotEmpty() && class_exists(SkillToolService::class)) {
+        if ($skillsForTools->isNotEmpty() && class_exists(SkillToolService::class)) {
             $skillTools = match ($ai_engine) {
-                EngineEnum::OPEN_AI->value   => SkillToolService::openAiTools($this->autoSkills),
-                EngineEnum::ANTHROPIC->value => SkillToolService::anthropicTools($this->autoSkills),
-                EngineEnum::GEMINI->value    => SkillToolService::geminiTools($this->autoSkills),
+                EngineEnum::OPEN_AI->value   => SkillToolService::openAiTools($skillsForTools),
+                EngineEnum::ANTHROPIC->value => SkillToolService::anthropicTools($skillsForTools),
+                EngineEnum::GEMINI->value    => SkillToolService::geminiTools($skillsForTools),
                 default                      => [],
             };
         }
 
         return match ($ai_engine) {
-            EngineEnum::OPEN_AI->value   => $this->openaiChatStream($chat_bot, $history, $main_message, $chat_type, $contain_images, tools: ! empty($skillTools) ? $skillTools : []),
+            EngineEnum::OPEN_AI->value   => $this->openaiChatStream($chat_bot, $history, $main_message, $chat_type, $contain_images, tools: ! empty($skillTools) ? $skillTools : [], generateImageButton: $generateImageButton),
             EngineEnum::ANTHROPIC->value => $this->anthropicChatStream($chat_bot, $history, $main_message, $chat_type, $contain_images),
             EngineEnum::GEMINI->value    => $this->geminiChatStream($chat_bot, $history, $main_message, $chat_type, $contain_images),
             EngineEnum::DEEP_SEEK->value => $this->deepseekChatStream($chat_bot, $history, $main_message, $contain_images),
             EngineEnum::X_AI->value      => $this->xAiChatStream($chat_bot, $history, $main_message, $chat_type, $contain_images),
             default                      => throw new Exception('Invalid AI Engine'),
         };
+    }
+
+    public function streamGeneratedImageResponse($main_message, array $chatParams): StreamedResponse
+    {
+        $this->prepareStreamEnvironment();
+
+        return response()->stream(function () use ($main_message, $chatParams) {
+            echo "event: message\n";
+            echo 'data: ' . $main_message->id . "\n\n";
+            $this->safeFlush();
+
+            $prompt = trim((string) ($chatParams['prompt'] ?? ''));
+            if ($prompt === '') {
+                echo "event: data\n";
+                echo 'data: ' . __('You must provide a prompt');
+                echo "\n\n";
+                $this->safeFlush();
+                echo "event: stop\n";
+                echo 'data: [DONE]';
+                echo "\n\n";
+                $this->safeFlush();
+
+                return;
+            }
+
+            try {
+                $generatedOutput = (string) app(AIController::class)->generateImageWithFluxSchnell($prompt);
+                if ($generatedOutput === '') {
+                    $generatedOutput = (string) __('Image generation failed');
+                }
+
+                $main_message->response = $generatedOutput;
+                $main_message->output = $generatedOutput;
+                $main_message->words = countWords(strip_tags($generatedOutput));
+                $main_message->save();
+
+                $this->persistGeneratedImageToAiImagePro($main_message, $prompt, $generatedOutput);
+            } catch (Throwable $e) {
+                Log::error('streamGeneratedImageResponse failed', [
+                    'message_id' => $main_message->id ?? null,
+                    'chat_id' => $main_message->user_openai_chat_id ?? null,
+                    'error' => $e->getMessage(),
+                ]);
+
+                $generatedOutput = (string) __('Image generation failed. Please try again.');
+            }
+
+            echo "event: data\n";
+            echo 'data: ' . $generatedOutput;
+            echo "\n\n";
+            $this->safeFlush();
+
+            echo "event: stop\n";
+            echo 'data: [DONE]';
+            echo "\n\n";
+            $this->safeFlush();
+        }, 200, [
+            'Cache-Control'     => 'no-cache',
+            'X-Accel-Buffering' => 'no',
+            'Connection'        => 'keep-alive',
+            'Content-Type'      => 'text/event-stream',
+        ]);
+    }
+
+    private function persistGeneratedImageToAiImagePro($main_message, string $prompt, string $generatedOutput): void
+    {
+        if (! MarketplaceHelper::isRegistered('ai-image-pro')) {
+            return;
+        }
+
+        if (! class_exists(AiImageProModel::class) || ! Schema::hasTable('ai_image_pro')) {
+            return;
+        }
+
+        $images = $this->extractGeneratedImageUrls($generatedOutput);
+        if (empty($images)) {
+            return;
+        }
+
+        try {
+            AiImageProModel::query()->create([
+                'user_id'          => $main_message->user_id ?? Auth::id(),
+                'guest_ip'         => request()->ip(),
+                'model'            => EntityEnum::FLUX_SCHNELL->value,
+                'engine'           => EngineEnum::FAL_AI->value,
+                'prompt'           => $prompt,
+                'params'           => [
+                    'image_count' => count($images),
+                    'source'      => 'chat_pro_stream_generated_image_response',
+                    'chat_id'     => $main_message->user_openai_chat_id ?? null,
+                    'message_id'  => $main_message->id ?? null,
+                ],
+                'status'           => AiImageStatusEnum::COMPLETED->value,
+                'generated_images' => $images,
+                'metadata'         => [
+                    'source'    => 'chat_pro_stream',
+                    'message_id'=> $main_message->id ?? null,
+                ],
+                'completed_at'     => now(),
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('Failed to persist stream-generated image into ai_image_pro', [
+                'message_id' => $main_message->id ?? null,
+                'chat_id'    => $main_message->user_openai_chat_id ?? null,
+                'error'      => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function extractGeneratedImageUrls(string $generatedOutput): array
+    {
+        $images = [];
+
+        if (preg_match_all('/!\[[^\]]*]\(([^)\s]+)(?:\s+"[^"]*")?\)/', $generatedOutput, $markdownMatches)) {
+            $images = array_merge($images, $markdownMatches[1] ?? []);
+        }
+
+        if (preg_match_all('/\bhttps?:\/\/[^\s<>"\')]+/i', $generatedOutput, $urlMatches)) {
+            $images = array_merge($images, $urlMatches[0] ?? []);
+        }
+
+        if (preg_match_all('/(?:^|[\s(])((?:\/)?uploads\/[^\s<>"\')]+)/i', $generatedOutput, $localMatches)) {
+            $images = array_merge($images, $localMatches[1] ?? []);
+        }
+
+        return collect($images)
+            ->map(static fn ($url) => trim((string) $url, " \t\n\r\0\x0B'\""))
+            ->map(static fn ($url) => html_entity_decode($url, ENT_QUOTES))
+            ->filter(static fn ($url) => $url !== '')
+            ->unique()
+            ->values()
+            ->all();
     }
 
     private function openRouterChatStream($chat_bot, $history, $main_message, $contain_images, $openRouter)
@@ -1097,15 +1297,16 @@ class StreamService
 
     public function reduceTokensWhenIntterruptStream(Request $request, $type): void
     {
-        $model = Helper::setting('openai_default_model') ?: EntityEnum::GPT_5_MINI->value;
         $streamed_text = $request->get('streamed_text');
         $streamed_text = preg_replace('/search_images\s*\(\s*\{[^}]*\}\s*\)/', '', $streamed_text);
         $message_id = $request->get('streamed_message_id');
         if ($streamed_text) {
             $total_used_tokens = countWords($streamed_text);
-            $this->createDriver(EntityEnum::fromSlug($model))->input($streamed_text)->calculateCredit()->decreaseCredit();
             if (! empty($message_id)) {
                 if ($type === 'writer') {
+                    $model = Helper::setting('openai_default_model') ?: EntityEnum::GPT_5_MINI->value;
+                    $this->createDriver(EntityEnum::fromSlug($model))->input($streamed_text)->calculateCredit()->decreaseCredit();
+
                     $entry = UserOpenai::find($message_id);
                     if ($entry) {
                         $entry->title = null;
@@ -1118,16 +1319,31 @@ class StreamService
                 } else { // chat
                     $main_message = UserOpenaiChatMessage::find($message_id);
                     if ($main_message) {
-                        $chat = UserOpenaiChat::find($main_message->user_openai_chat_id);
                         $main_message->response = $streamed_text;
                         $main_message->output = $streamed_text;
                         $main_message->credits = $total_used_tokens;
                         $main_message->words = $total_used_tokens;
                         $main_message->save();
 
-                        if ($chat) {
-                            $chat->total_credits += $total_used_tokens;
-                            $chat->save();
+                        if (
+                            MultiModelCreditService::isMultiModelCompareMessage($main_message)
+                            || (bool) $request->boolean('council_sub_request')
+                        ) {
+                            MultiModelCreditService::chargeStreamResponse(
+                                $main_message,
+                                $streamed_text,
+                                $main_message->user_id ? User::query()->find($main_message->user_id) : Auth::user()
+                            );
+                        } else {
+                            $model = trim((string) ($main_message->model_slug ?? ''))
+                                ?: (Helper::setting('openai_default_model') ?: EntityEnum::GPT_5_MINI->value);
+                            $this->createDriver(EntityEnum::fromSlug($model))->input($streamed_text)->calculateCredit()->decreaseCredit();
+
+                            $chat = UserOpenaiChat::find($main_message->user_openai_chat_id);
+                            if ($chat) {
+                                $chat->total_credits += $total_used_tokens;
+                                $chat->save();
+                            }
                         }
                     }
                 }
@@ -1196,12 +1412,9 @@ class StreamService
                         ->withHttpHeader('Authorization', 'Bearer ' . $api)
                         ->withApiKey($api)
                         ->make();
-                    $stream = $cli->chat()->createStreamed([
-                        'model'             => $model,
-                        'messages'          => $history,
-                        'stream'            => true,
-                        'temperature'       => 1.0,
-                    ]);
+                    $stream = $cli->chat()->createStreamed(
+                        $this->buildXAiStreamOptions($model, $history)
+                    );
                 } catch (Exception|Throwable $e) {
                     echo PHP_EOL;
                     echo "event: data\n";
@@ -1297,12 +1510,9 @@ class StreamService
                     ->withHttpHeader('Authorization', 'Bearer ' . $api)
                     ->withApiKey($api)
                     ->make();
-                $stream = $cli->chat()->createStreamed([
-                    'model'             => $driver->enum()->value,
-                    'messages'          => $history,
-                    'stream'            => true,
-                    'temperature'       => 1.0,
-                ]);
+                $stream = $cli->chat()->createStreamed(
+                    $this->buildXAiStreamOptions($driver->enum()->value, $history)
+                );
             } catch (Exception|Throwable $e) {
                 echo PHP_EOL;
                 echo "event: data\n";
@@ -1348,17 +1558,60 @@ class StreamService
         ]);
     }
 
+    /**
+     * Grok 4.3 stream tuning — higher temperature for fuller, less terse replies.
+     */
+    private function buildXAiStreamOptions(string $model, array $history): array
+    {
+        $options = [
+            'model'       => $model,
+            'messages'    => $history,
+            'stream'      => true,
+            'temperature' => 1.0,
+        ];
+
+        if ($model === EntityEnum::GROK_4_3->value) {
+            $options['temperature'] = 1.0;
+            $options['top_p'] = 1.0;
+            $options['max_tokens'] = 5120;
+        }
+
+        return $options;
+    }
+
     // OpenAI Stream
     /**
      * @throws Exception
      */
-    private function openaiChatStream(string $chat_bot, $history, $main_message, $chat_type, $contain_images, ?array $tools = []): ?StreamedResponse
+    private function openaiChatStream(
+        string $chat_bot,
+        $history,
+        $main_message,
+        $chat_type,
+        $contain_images,
+        ?array $tools = [],
+        bool $generateImageButton = false
+    ): ?StreamedResponse
     {
-        // When manual skills are already injected, remove auto-skill function tools — they're not needed
-        if (! empty($this->usedSkills)) {
-            $tools = array_filter($tools ?? [], fn ($t) => ! str_starts_with($t['name'] ?? '', 'use_skill_'));
-            $tools = array_values($tools);
+        // Drop use_skill_* tools preempted by injected instructions; preserve other entries as-is.
+        $toolsList = [];
+        foreach ($tools ?? [] as $t) {
+            if (! is_array($t)) {
+                $toolsList[] = $t;
+
+                continue;
+            }
+
+            $name = (string) ($t['name'] ?? '');
+            if (str_starts_with($name, 'use_skill_')
+                && $this->skillsInjectedViaInstructions !== []
+                && in_array($name, $this->skillsInjectedViaInstructions, true)) {
+                continue;
+            }
+
+            $toolsList[] = $t;
         }
+        $tools = $toolsList;
 
         $total_used_tokens = 0;
         $output = '';
@@ -1375,7 +1628,7 @@ class StreamService
         }
         $this->prepareStreamEnvironment();
 
-        return response()->stream(function () use ($driver, $history, &$total_used_tokens, &$output, &$responsedText, $main_message, $contain_images, $tools, $chat_type) {
+        return response()->stream(function () use ($driver, $history, &$total_used_tokens, &$output, &$responsedText, $main_message, $contain_images, $tools, $chat_type,$generateImageButton) {
 
             $chat_id = $main_message->user_openai_chat_id;
             $chat = UserOpenaiChat::whereId($chat_id)->first();
@@ -1471,6 +1724,20 @@ class StreamService
                     // the model from following skill instructions.
                     $options['tools'] = $tools;
                     $options['tool_choice'] = 'auto';
+                    $isGenerateImageRequest = $chat_type === 'chatPro' && $generateImageButton;
+                    if ($isGenerateImageRequest) {
+                        $hasGenerateImageTool = collect($tools)->contains(function ($tool) {
+                            return is_array($tool)
+                                && (($tool['type'] ?? null) === 'function')
+                                && (($tool['name'] ?? null) === 'generate_image');
+                        });
+                        if ($hasGenerateImageTool) {
+                            $options['tool_choice'] = [
+                                'type' => 'function',
+                                'name' => 'generate_image',
+                            ];
+                        }
+                    }
                     $argumentsString = '';
 
                     if ($chat_type === 'chatPro' && SmartImageService::isEnabled()) {
@@ -1491,19 +1758,10 @@ class StreamService
                 }
 
                 $options['input'] = $nonSystemHistory;
-                if ($driver->enum()->isReasoningModel()) {
-                    $modelEnum = EntityEnum::fromSlug($options['model']);
-                    if (in_array($modelEnum, [EntityEnum::GPT_5_PRO, EntityEnum::GPT_5_2_PRO])) {
-                        $effort = setting('openai_reasoning_models_effort', 'high');
-                        $options['reasoning']['effort'] = in_array($effort, ['medium', 'high', 'xhigh']) ? $effort : 'high';
-                    } else {
-                        $options['reasoning']['effort'] = setting('openai_reasoning_models_effort', 'low');
-                    }
-                }
-
+                $options = array_merge($options, OpenAiParamHelper::reasoningEffortOptions($driver->enum()));
                 $options['temperature'] = 1.0;
 
-                $stream = OpenAI::responses()->createStreamed($options);
+                $stream = OpenAiParamHelper::createResponsesStream($options);
 
                 foreach ($stream as $response) {
                     if (! isset($response->event)) {
@@ -1549,22 +1807,14 @@ class StreamService
                                         $this->isFirstMessage = false;
 
                                         // Stream a second response with skill instructions injected
-                                        $skillOptions = [
+                                        $skillOptions = array_merge([
                                             'model'       => $model,
                                             'stream'      => true,
                                             'input'       => $history,
                                             'temperature' => 1.0,
-                                        ];
-                                        if ($driver->enum()->isReasoningModel()) {
-                                            if (in_array($driver->enum(), [EntityEnum::GPT_5_PRO, EntityEnum::GPT_5_2_PRO])) {
-                                                $effort = setting('openai_reasoning_models_effort', 'high');
-                                                $skillOptions['reasoning']['effort'] = in_array($effort, ['medium', 'high', 'xhigh']) ? $effort : 'high';
-                                            } else {
-                                                $skillOptions['reasoning']['effort'] = setting('openai_reasoning_models_effort', 'low');
-                                            }
-                                        }
+                                        ], OpenAiParamHelper::reasoningEffortOptions($driver->enum()));
 
-                                        $skillStream = OpenAI::responses()->createStreamed($skillOptions);
+                                        $skillStream = OpenAiParamHelper::createResponsesStream($skillOptions);
 
                                         foreach ($skillStream as $skillResponse) {
                                             if (! isset($skillResponse->event)) {
@@ -1653,22 +1903,14 @@ class StreamService
 
                         // Now start text streaming
                         if (! $hasTextOutput) {
-                            $fallbackOptions = [
+                            $fallbackOptions = array_merge([
                                 'model'       => $model,
                                 'stream'      => true,
                                 'input'       => $history,
                                 'temperature' => 1.0,
-                            ];
-                            if ($driver->enum()->isReasoningModel()) {
-                                if (in_array($driver->enum(), [EntityEnum::GPT_5_PRO, EntityEnum::GPT_5_2_PRO])) {
-                                    $effort = setting('openai_reasoning_models_effort', 'high');
-                                    $fallbackOptions['reasoning']['effort'] = in_array($effort, ['medium', 'high', 'xhigh']) ? $effort : 'high';
-                                } else {
-                                    $fallbackOptions['reasoning']['effort'] = setting('openai_reasoning_models_effort', 'low');
-                                }
-                            }
+                            ], OpenAiParamHelper::reasoningEffortOptions($driver->enum()));
 
-                            $fallbackStream = OpenAI::responses()->createStreamed($fallbackOptions);
+                            $fallbackStream = OpenAiParamHelper::createResponsesStream($fallbackOptions);
 
                             foreach ($fallbackStream as $fallbackResponse) {
                                 if (! isset($fallbackResponse->event)) {
@@ -1710,222 +1952,353 @@ class StreamService
         ]);
     }
 
+    
     /**
      * @throws Exception
      */
-    private function openaiFileChat(string $chat_bot, $history, $main_message, $chat_type, $contain_images): ?StreamedResponse
+    private function openaiFileChat($history, $main_message): ?StreamedResponse
     {
         $total_used_tokens = 0;
-        $output = '';
-        $responsedText = '';
+        $output            = '';
+        $responsedText     = '';
 
-        $driver = $contain_images
-            ? $this->createDriver(EntityEnum::GPT_5_MINI)
-            : $this->createDriver(EntityEnum::GPT_4_O);
-
+        $driver = $this->createDriver(EntityEnum::GPT_5_MINI);
         $this->prepareStreamEnvironment();
 
-        return response()->stream(function () use ($driver, $history, &$total_used_tokens, &$output, &$responsedText, $main_message, $contain_images) {
+        return response()->stream(function () use (
+            $driver, $history, &$total_used_tokens, &$output, &$responsedText, $main_message
+        ) {
             $chat_id = $main_message->user_openai_chat_id;
-            $chat = UserOpenaiChat::whereId($chat_id)->first();
+            $chat    = UserOpenaiChat::find($chat_id);
 
             echo "event: message\n";
             echo 'data: ' . $main_message->id . "\n\n";
 
-            if (! empty($this->usedSkills)) {
-                $this->emitUsedSkills();
-            }
-
             if (! $driver->hasCreditBalance()) {
+                $noCreditMsg = __('You have no credits left. Please buy more credits to continue.');
                 echo PHP_EOL;
                 echo "event: data\n";
-                echo 'data: ' . __('You have no credits left. Please buy more credits to continue.');
+                echo 'data: ' . $noCreditMsg . "\n\n";
+                $this->safeFlush();
+
+                echo "event: stop\n";
+                echo "data: [DONE]\n\n";
+                $this->safeFlush();
+                $this->persistOpenAiFileChatAssistantOutput($main_message, $chat, $noCreditMsg, $driver, 0, false);
+
+                return;
+            }
+
+            $model = $driver->enum()->value;
+
+            // Prepare base input content (history + question)
+            $inputContent = [];
+
+            $historyString = $this->buildHistoryStringLimited($history, 12000);
+
+            // user question
+            $userQuestion = $main_message->input ?? $main_message->message ?? '';
+
+            // Strong instruction so model always uses file_search when available
+            $forcedInstruction = "You must use the file_search tool and the vector store files to answer. Do NOT answer from internal knowledge. ";
+
+            // Build content
+            $inputContent = [];
+
+            // Include history if not empty (keep it short)
+            if (!empty($historyString)) {
+                $inputContent[] = [
+                    "type" => "input_text",
+                    "text" => "Conversation context:\n" . $historyString,
+                ];
+            }
+            
+            $inputContent[] = [
+                "type" => "input_text",
+                "text" => $forcedInstruction . "\n\nQuestion: " . $userQuestion,
+            ];
+            // Build options
+            $options = [
+                "model"  => $model,
+                "stream" => true,
+                "input"  => [
+                    [
+                        "role"    => "user",
+                        "content" => $inputContent,
+                    ],
+                ],
+                'text' => [
+                    'format' => [
+                        'type' => 'text', // plain text streaming output
+                    ],
+                ],
+            ];
+
+            // ----------------------------
+            // VECTOR STORE / FILE HANDLING
+            // ----------------------------
+            try {
+                $fileSearchService = new FileSearchService();
+
+                Log::info('Checking vector store status for chat', [
+                    'chat_id' => $chat_id,
+                    'vector_id' => $chat?->openai_vector_id,
+                ]);
+                // Prefer vector search when vector id exists (for xlsx use-case)
+                if (!empty($chat?->openai_vector_id)) {
+                    $vectorId = $chat->openai_vector_id;
+
+                    // Check vector store status via your service (returns null or object)
+                    $vs = $fileSearchService->checkVectorStoreStatus($vectorId);
+
+                    // Require file_counts (completed >= 1, in_progress === 0), not status alone — otherwise
+                    // file_search often returns no chunks on the first turn right after upload.
+                    $vectorReady = $fileSearchService->isVectorStoreReadyForFileSearch($vs);
+
+                    Log::info('Vector store status for chat', [
+                        'chat_id' => $chat_id,
+                        'vector_id' => $vectorId,
+                        'vector_ready' => $vectorReady,
+                        'vector_status' => $vs?->status ?? null,
+                        'files_completed_count' => $vs?->files_completed_count ?? null,
+                        'files_in_progress_count' => $vs?->files_in_progress_count ?? null,
+                    ]);
+                    if (! $vectorReady) {
+                        $vectorMsg = __(
+                            'Your file is still being indexed for search. Please wait a few seconds and send your message again.'
+                        );
+                        // Send a special SSE event and stop (client should retry)
+                        echo PHP_EOL;
+                        echo "event: vector_not_ready\n";
+                        echo "data: \n\n";
+                        $this->safeFlush();
+
+                        echo PHP_EOL;
+                        echo "event: data\n";
+                        echo 'data: ' . str_replace(["\r\n", "\r", "\n"], '<br/>', $vectorMsg) . "\n\n";
+                        $this->safeFlush();
+
+                        // also send a final stop so client knows stream finished
+                        echo PHP_EOL;
+                        echo "event: stop\n";
+                        echo "data: [DONE]\n\n";
+                        $this->safeFlush();
+
+                        $this->persistOpenAiFileChatAssistantOutput($main_message, $chat, $vectorMsg, $driver, 0, false);
+
+                        return;
+                    }
+
+                    // Vector is ready: attach file_search tool
+                    $options['tools'] = [
+                        [
+                            'type' => 'file_search',
+                            'vector_store_ids' => [$vectorId],
+                            'max_num_results' => 5,
+                        ],
+                    ];
+
+                    $options['tool_choice'] = [
+                        'type' => 'file_search',
+                    ];
+                }
+            } catch (\Throwable $e) {
+                // don't break user flow; log and proceed without file/tool
+                Log::warning('file/vector check failed', [
+                    'chat_id' => $chat_id,
+                    'err' => $e->getMessage(),
+                ]);
+            }
+
+            /**
+             * ------------------------------------------
+             * STREAM RESPONSE AS SSE (Server Sent Events)
+             * ------------------------------------------
+             */
+
+            
+            try {
+                $stream = OpenAI::responses()->createStreamed($options);
+            } catch (GuzzleException $e) {
+                $errorMessage = __('Unable to connect to OpenAI API. Please check your internet connection and try again.');
+                if (str_contains($e->getMessage(), 'Connection refused')) {
+                    $errorMessage = __('Connection to OpenAI API was refused. Please check your network connection or API configuration.');
+                } elseif (str_contains($e->getMessage(), 'timeout') || str_contains($e->getMessage(), 'Timed out')) {
+                    $errorMessage = __('Request to OpenAI API timed out. Please try again.');
+                }
+                
+                Log::error('OpenAI API connection error', [
+                    'error' => $e->getMessage(),
+                    'user_id' => auth()->id(),
+                    'chat_id' => $chat_id ?? null,
+                ]);
+
+                echo PHP_EOL;
+                echo "event: data\n";
+                echo 'data: ' . $errorMessage;
                 echo "\n\n";
                 $this->safeFlush();
                 echo "event: stop\n";
                 echo 'data: [DONE]';
                 echo "\n\n";
                 $this->safeFlush();
+                $this->persistOpenAiFileChatAssistantOutput($main_message, $chat, $errorMessage, $driver, 0, false);
 
-                return null;
+                return;
+            } catch (Exception|Throwable $e) {
+                Log::error('OpenAI API error', [
+                    'error' => $e->getMessage(),
+                    'user_id' => auth()->id(),
+                    'chat_id' => $chat_id ?? null,
+                ]);
+
+                $genericErr = __('An error occurred while processing your request. Please try again later.');
+                echo PHP_EOL;
+                echo "event: data\n";
+                echo 'data: ' . $genericErr;
+                echo "\n\n";
+                $this->safeFlush();
+                echo "event: stop\n";
+                echo 'data: [DONE]';
+                echo "\n\n";
+                $this->safeFlush();
+                $this->persistOpenAiFileChatAssistantOutput($main_message, $chat, $genericErr, $driver, 0, false);
+
+                return;
             }
 
-            ApiHelper::setOpenAiKey();
-
-            if ($contain_images) {
-                $model = $driver->enum()->value;
-                $options = [
-                    'model'             => $model,
-                    'input'             => $history,
-                    'stream'            => true,
-                ];
-
-                if (! in_array($model, [EntityEnum::GPT_4_O_MINI_SEARCH_PREVIEW->value, EntityEnum::GPT_4_O_SEARCH_PREVIEW->value], true)) {
-                    $options['temperature'] = 1.0;
-                }
-
-                $options['max_output_tokens'] = 2000;
-                $options['model'] = EntityEnum::GPT_5_MINI->value;
-
-                try {
-                    $stream = OpenAI::responses()->createStreamed($options);
-                } catch (GuzzleException $e) {
-                    $this->emitOpenAiStreamConnectionError($e);
-
-                    return null;
-                } catch (Exception|Throwable $e) {
-                    $this->emitOpenAiStreamGenericError($e);
-
-                    return null;
-                }
-
+            try {
                 foreach ($stream as $response) {
-                    if (($response->event === 'response.output_text.delta') && isset($response->response->delta)) {
+                    if ($response->event === 'response.output_text.delta' && isset($response->response->delta)) {
                         $text = $response->response->delta;
-                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
-                        $output .= $messageFix;
+                        $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $text);
+
+                        $output        .= $messageFix;
                         $responsedText .= $text;
                         $total_used_tokens += countWords($text);
+
                         if (connection_aborted()) {
                             break;
                         }
-                        $this->emitStreamChunk($messageFix);
+
+                        echo PHP_EOL;
+                        echo "event: data\n";
+                        echo "data: " . $messageFix . "\n\n";
+                        $this->safeFlush();
+                    } elseif ($response->event === 'response.output_text.done' && $response->response instanceof OutputTextDone) {
+                        $full = $response->response->text;
+                        if ($full !== '' && trim($responsedText) === '') {
+                            $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $full);
+                            $output        = $messageFix;
+                            $responsedText = $full;
+                            $total_used_tokens += countWords($full);
+                            echo PHP_EOL;
+                            echo "event: data\n";
+                            echo "data: " . $messageFix . "\n\n";
+                            $this->safeFlush();
+                        }
+                    } elseif (
+                        ($response->event === 'response.completed' || $response->event === 'response.failed' || $response->event === 'response.incomplete')
+                        && $response->response instanceof CreateResponse
+                    ) {
+                        $cr = $response->response;
+                        if ($response->event === 'response.failed' && $cr->error !== null) {
+                            $failPlain = $cr->error->message;
+                            $failHtml  = str_replace(["\r\n", "\r", "\n"], '<br/>', $failPlain);
+                            if (trim($responsedText) === '') {
+                                $responsedText = $failPlain;
+                                $output        = $failHtml;
+                                $total_used_tokens += countWords($failPlain);
+                                echo PHP_EOL;
+                                echo "event: data\n";
+                                echo 'data: ' . $failHtml . "\n\n";
+                                $this->safeFlush();
+                            }
+                        } elseif (trim($responsedText) === '' && $cr->outputText !== null && $cr->outputText !== '') {
+                            $full = $cr->outputText;
+                            $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $full);
+                            $output        = $messageFix;
+                            $responsedText = $full;
+                            $total_used_tokens += countWords($full);
+                            echo PHP_EOL;
+                            echo "event: data\n";
+                            echo "data: " . $messageFix . "\n\n";
+                            $this->safeFlush();
+                        }
+                    } elseif ($response->event === 'error' && $response->response instanceof OpenAiStreamError) {
+                        $errPlain = $response->response->message;
+                        $errHtml  = str_replace(["\r\n", "\r", "\n"], '<br/>', $errPlain);
+                        $total_used_tokens += countWords($errPlain);
+                        $responsedText .= ($responsedText !== '' ? "\n" : '') . $errPlain;
+                        $output .= ($output !== '' ? '<br/>' : '') . $errHtml;
+                        echo PHP_EOL;
+                        echo "event: data\n";
+                        echo 'data: ' . $errHtml . "\n\n";
+                        $this->safeFlush();
                     }
                 }
-            } else {
-                if (empty($chat?->openai_vector_id)) {
+            } catch (\Throwable $streamErr) {
+                Log::error('openaiFileChat stream loop failed', [
+                    'chat_id' => $chat_id,
+                    'error'   => $streamErr->getMessage(),
+                ]);
+
+                if (trim($responsedText) === '') {
+                    $responsedText = __('Stream interrupted. Please try again.');
+                    $output        = str_replace(["\r\n", "\r", "\n"], '<br/>', $responsedText);
+                    $total_used_tokens = max($total_used_tokens, countWords($responsedText));
                     echo PHP_EOL;
                     echo "event: data\n";
-                    echo 'data: ' . __('File search is not ready. Please try attaching the document again.');
-                    echo "\n\n";
+                    echo 'data: ' . $output . "\n\n";
                     $this->safeFlush();
-                    echo "event: stop\n";
-                    echo 'data: [DONE]';
-                    echo "\n\n";
-                    $this->safeFlush();
-
-                    return null;
-                }
-
-                $model = $driver->enum()->value;
-                $historyString = $this->buildHistoryStringLimited($history, 12000);
-                $userQuestion = $main_message->input ?? $main_message->message ?? '';
-                $forcedInstruction = 'You must use the file_search tool and the vector store files to answer. Do NOT answer from internal knowledge. ';
-
-                $inputContent = [];
-                if ($historyString !== '') {
-                    $inputContent[] = [
-                        'type' => 'input_text',
-                        'text' => "Conversation context:\n" . $historyString,
-                    ];
-                }
-                $inputContent[] = [
-                    'type' => 'input_text',
-                    'text' => $forcedInstruction . "\n\nQuestion: " . $userQuestion,
-                ];
-
-                $options = [
-                    'model'  => $model,
-                    'stream' => true,
-                    'input'  => [
-                        [
-                            'role'    => 'user',
-                            'content' => $inputContent,
-                        ],
-                    ],
-                    'text'   => [
-                        'format' => [
-                            'type' => 'text',
-                        ],
-                    ],
-                ];
-
-                try {
-                    $fileSearchService = new FileSearchService;
-
-                    if (! empty($chat?->openai_vector_id)) {
-                        $vectorId = $chat->openai_vector_id;
-                        $vs = $fileSearchService->checkVectorStoreStatus($vectorId);
-
-                        $vectorReady = false;
-                        if (! empty($vs)) {
-                            $vsArr = json_decode(json_encode($vs), true);
-                            $status = $vs->status ?? $vsArr['status'] ?? null;
-                            $ingested = $vs->ingested_documents_count ?? $vsArr['ingested_documents_count'] ?? $vsArr['file_counts']['ingested'] ?? $vsArr['file_counts']['total'] ?? null;
-
-                            if (! empty($status) && in_array(strtolower((string) $status), ['ready', 'completed', 'processed'], true)) {
-                                $vectorReady = true;
-                            } elseif (! empty($ingested) && (int) $ingested > 0) {
-                                $vectorReady = true;
-                            }
-                        }
-
-                        if (! $vectorReady) {
-                            echo PHP_EOL;
-                            echo "event: vector_not_ready\n";
-                            echo "data: \n\n";
-                            $this->safeFlush();
-                            echo PHP_EOL;
-                            echo "event: stop\n";
-                            echo "data: \n\n";
-                            $this->safeFlush();
-
-                            return;
-                        }
-
-                        $options['tools'] = [
-                            [
-                                'type'             => 'file_search',
-                                'vector_store_ids' => [$vectorId],
-                                'max_num_results'  => 5,
-                            ],
-                        ];
-
-                        $options['tool_choice'] = [
-                            'type' => 'file_search',
-                        ];
-                    }
-                } catch (Throwable $e) {
-                    Log::warning('file/vector check failed', [
-                        'chat_id' => $chat_id,
-                        'err'     => $e->getMessage(),
-                    ]);
-                }
-
-                try {
-                    $stream = OpenAI::responses()->createStreamed($options);
-                } catch (GuzzleException $e) {
-                    $this->emitOpenAiStreamConnectionError($e);
-
-                    return null;
-                } catch (Exception|Throwable $e) {
-                    $this->emitOpenAiStreamGenericError($e);
-
-                    return null;
-                }
-
-                foreach ($stream as $response) {
-                    if (($response->event === 'response.output_text.delta') && isset($response->response->delta)) {
-                        $text = $response->response->delta;
-                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
-                        $output .= $messageFix;
-                        $responsedText .= $text;
-                        $total_used_tokens += countWords($text);
-                        if (connection_aborted()) {
-                            break;
-                        }
-                        $this->emitStreamChunk($messageFix);
-                    }
                 }
             }
 
-            $this->saveStreamResponse($main_message, $chat, $responsedText, $output, $total_used_tokens, $driver);
+            if (trim($responsedText) === '') {
+                $emptyMsg = __('The assistant did not return any text. Please try again.');
+                $responsedText = $emptyMsg;
+                $output        = str_replace(["\r\n", "\r", "\n"], '<br/>', $emptyMsg);
+                echo PHP_EOL;
+                echo "event: data\n";
+                echo 'data: ' . $output . "\n\n";
+                $this->safeFlush();
+                $total_used_tokens = max($total_used_tokens, countWords($emptyMsg));
+            }
+
+            echo "event: stop\n";
+            echo "data: [DONE]\n\n";
+            $this->safeFlush();
+
+            $this->saveStreamResponse(
+                $main_message,
+                $chat,
+                $responsedText,
+                $output,
+                $total_used_tokens,
+                $driver
+            );
         }, 200, [
             'Cache-Control'     => 'no-cache',
             'X-Accel-Buffering' => 'no',
             'Connection'        => 'keep-alive',
             'Content-Type'      => 'text/event-stream',
         ]);
+    }
+    /**
+     * Persist assistant-visible text for file-chat streams when the normal completion path is skipped
+     * (vector delay, connection errors, or early stream termination without saveStreamResponse).
+     */
+    private function persistOpenAiFileChatAssistantOutput(
+        UserOpenaiChatMessage $mainMessage,
+        ?UserOpenaiChat $chat,
+        string $plainText,
+        BaseDriver $driver,
+        int $wordCountOverride = -1,
+        bool $applyUsageBilling = true
+    ): void {
+        $html = str_replace(["\r\n", "\r", "\n"], '<br/>', $plainText);
+        $words = $wordCountOverride >= 0 ? $wordCountOverride : max(1, countWords($plainText));
+        $this->saveStreamResponse($mainMessage, $chat, $plainText, $html, $words, $driver, $applyUsageBilling);
     }
 
     private function emitOpenAiStreamConnectionError(GuzzleException $e): void
@@ -2016,43 +2389,41 @@ class StreamService
                 return null;
             }
 
-            $reasoningOptions = [];
-            if ($driver->enum()->isReasoningModel()) {
-                if (in_array($driver->enum(), [EntityEnum::GPT_5_PRO, EntityEnum::GPT_5_2_PRO])) {
-                    $effort = setting('openai_reasoning_models_effort', 'high');
-                    $reasoningOptions['reasoning']['effort'] = in_array($effort, ['medium', 'high', 'xhigh']) ? $effort : 'high';
-                } else {
-                    $reasoningOptions['reasoning']['effort'] = setting('openai_reasoning_models_effort', 'low');
-                }
-            }
-
-            $stream = OpenAI::responses()->createStreamed([
-                'model'             => $driver->enum()->value,
-                'input'             => $history,
-                ...$reasoningOptions,
-                ...(! in_array($driver->enum()->value, [EntityEnum::GPT_4_O_MINI_SEARCH_PREVIEW->value, EntityEnum::GPT_4_O_SEARCH_PREVIEW->value], true) ? [
+            try {
+                $stream = OpenAiParamHelper::createResponsesStream(array_merge([
+                    'model'  => $driver->enum()->value,
+                    'input'  => $history,
+                    'stream' => true,
+                ], OpenAiParamHelper::reasoningEffortOptions($driver->enum()), ! in_array($driver->enum()->value, [EntityEnum::GPT_4_O_MINI_SEARCH_PREVIEW->value, EntityEnum::GPT_4_O_SEARCH_PREVIEW->value], true) ? [
                     'temperature' => 1.0,
-                ] : []),
-                'stream'            => true,
-            ]);
+                ] : []));
 
-            foreach ($stream as $response) {
-                if (($response->event === 'response.output_text.delta') && isset($response->response->delta)) {
-                    $text = $response->response->delta;
-                    $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
-                    $output .= $messageFix;
-                    $responsedText .= $text;
-                    $total_used_tokens += countWords($text);
-                    if (connection_aborted()) {
-                        break;
+                foreach ($stream as $response) {
+                    if (($response->event === 'response.output_text.delta') && isset($response->response->delta)) {
+                        $text = $response->response->delta;
+                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
+                        $output .= $messageFix;
+                        $responsedText .= $text;
+                        $total_used_tokens += countWords($text);
+                        if (connection_aborted()) {
+                            break;
+                        }
+                        echo PHP_EOL;
+                        echo "event: data\n";
+                        echo 'data: ' . $messageFix;
+                        echo "\n\n";
+                        $this->safeFlush();
                     }
-                    echo PHP_EOL;
-                    echo "event: data\n";
-                    echo 'data: ' . $messageFix;
-                    echo "\n\n";
-                    $this->safeFlush();
                 }
+            } catch (Exception|Throwable $e) {
+                Log::error('AI Writer stream failed', ['error' => $e->getMessage()]);
+                echo PHP_EOL;
+                echo "event: data\n";
+                echo 'data: ' . __('Something went wrong. Please try again later.');
+                echo "\n\n";
+                $this->safeFlush();
             }
+
             echo "event: stop\n";
             echo 'data: [DONE]';
             echo "\n\n";
@@ -2140,18 +2511,97 @@ class StreamService
                         $total_used_tokens = $response['total_used_tokens'];
                     }
                 } else {
-                    // Add skill tools if available (skip when manual skills are already injected)
+                    // Add skill tools only for skills not already covered by preemptive instruction injection
                     $skillTools = [];
-                    if (empty($this->usedSkills) && $this->autoSkills->isNotEmpty() && class_exists(SkillToolService::class)) {
-                        $skillTools = SkillToolService::anthropicTools($this->autoSkills);
+                    $anthropicSkillsForTools = $this->skillsCollectionForToolCalls();
+                    if ($anthropicSkillsForTools->isNotEmpty() && class_exists(SkillToolService::class)) {
+                        $skillTools = SkillToolService::anthropicTools($anthropicSkillsForTools);
                     }
+
+                    $toolUseBlock = null;
+                    $toolUseInput = '';
 
                     $response = $client->setStream(true)
                         ->setModel(EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot)
                         ->setSystem($system)
                         ->setTools($skillTools)
                         ->setMessages(array_values($historyMessages))
-                        ->stream();
+                        ->streamEvents(function (object $jsonData) use ($client, $chat_bot, $system, $historyMessages, &$output, &$responsedText, &$total_used_tokens, &$toolUseBlock, &$toolUseInput) {
+                            // Detect tool_use blocks
+                            if (isset($jsonData->type) && $jsonData->type === 'content_block_start' && isset($jsonData->content_block->type) && $jsonData->content_block->type === 'tool_use') {
+                                $toolUseBlock = $jsonData->content_block;
+                                $toolUseInput = '';
+                            } elseif (isset($jsonData->type) && $jsonData->type === 'content_block_delta' && isset($jsonData->delta->type) && $jsonData->delta->type === 'input_json_delta') {
+                                $toolUseInput .= $jsonData->delta->partial_json ?? '';
+                            } elseif (isset($jsonData->type) && $jsonData->type === 'content_block_stop' && $toolUseBlock !== null) {
+                                // Tool use complete — handle skill call
+                                $functionName = $toolUseBlock->name ?? '';
+                                if (str_starts_with($functionName, 'use_skill_') && class_exists(SkillToolService::class)) {
+                                    $skillInstructions = SkillToolService::handleSkillCall($functionName, $this->autoSkills);
+                                    $skillMeta = SkillToolService::getSkillMeta($functionName, $this->autoSkills);
+                                    if ($skillMeta) {
+                                        $this->usedSkills[] = $skillMeta;
+                                    }
+
+                                    if ($skillInstructions) {
+                                        $this->emitUsedSkills();
+
+                                        $followUpMessages = array_values($historyMessages);
+                                        $followUpMessages[] = [
+                                            'role'    => 'assistant',
+                                            'content' => [
+                                                ['type' => 'tool_use', 'id' => $toolUseBlock->id, 'name' => $functionName, 'input' => json_decode($toolUseInput ?: '{}', true) ?: new stdClass],
+                                            ],
+                                        ];
+                                        $followUpMessages[] = [
+                                            'role'    => 'user',
+                                            'content' => [
+                                                ['type' => 'tool_result', 'tool_use_id' => $toolUseBlock->id, 'content' => $skillInstructions],
+                                            ],
+                                        ];
+
+                                        $followUpResponse = $client->setStream(true)
+                                            ->setModel(EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot)
+                                            ->setSystem($system)
+                                            ->setTools([])
+                                            ->setMessages($followUpMessages)
+                                            ->streamEvents(function (object $followJson) use (&$output, &$responsedText, &$total_used_tokens) {
+                                                if (isset($followJson->delta->text)) {
+                                                    $message = $followJson->delta->text;
+                                                    $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
+                                                    $output .= $messageFix;
+                                                    $responsedText .= $message;
+                                                    $total_used_tokens += countWords($message);
+                                                    $this->emitStreamChunk($messageFix);
+                                                }
+                                            });
+
+                                        if (! $followUpResponse->successful()) {
+                                            Log::warning('Anthropic follow-up stream request failed.', [
+                                                'status' => $followUpResponse->status(),
+                                                'type' => $followUpResponse->json('error.type'),
+                                                'message' => $followUpResponse->json('error.message'),
+                                                'model' => EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot,
+                                            ]);
+                                            $errorMessage = __('Unable to generate a response from the selected model. Please try another model.');
+                                            echo PHP_EOL;
+                                            echo "event: data\n";
+                                            echo 'data: ' . $errorMessage;
+                                            echo "\n\n";
+                                            $this->safeFlush();
+                                        }
+                                    }
+                                }
+                                $toolUseBlock = null;
+                            } elseif (isset($jsonData->delta->text)) {
+                                $message = $jsonData->delta->text;
+                                $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
+                                $output .= $messageFix;
+                                $responsedText .= $message;
+                                $total_used_tokens += countWords($message);
+                                $this->emitStreamChunk($messageFix);
+                            }
+                        });
 
                     if (! $response->successful()) {
                         Log::warning('Anthropic stream request failed.', [
@@ -2172,119 +2622,6 @@ class StreamService
                         $this->safeFlush();
 
                         return null;
-                    }
-
-                    $data = $response->body();
-
-                    $toolUseBlock = null;
-                    $toolUseInput = '';
-
-                    foreach (explode("\n", $data) as $chunk) {
-                        if (strlen($chunk) < 6) {
-                            continue;
-                        }
-                        if (! Str::contains($chunk, 'data: ')) {
-                            continue;
-                        }
-                        $chunk = str_replace('data: {', '{', $chunk);
-                        $jsonData = json_decode($chunk, false, 512, JSON_THROW_ON_ERROR);
-
-                        // Detect tool_use blocks
-                        if (isset($jsonData->type) && $jsonData->type === 'content_block_start' && isset($jsonData->content_block->type) && $jsonData->content_block->type === 'tool_use') {
-                            $toolUseBlock = $jsonData->content_block;
-                            $toolUseInput = '';
-                        } elseif (isset($jsonData->type) && $jsonData->type === 'content_block_delta' && isset($jsonData->delta->type) && $jsonData->delta->type === 'input_json_delta') {
-                            $toolUseInput .= $jsonData->delta->partial_json ?? '';
-                        } elseif (isset($jsonData->type) && $jsonData->type === 'content_block_stop' && $toolUseBlock !== null) {
-                            // Tool use complete — handle skill call
-                            $functionName = $toolUseBlock->name ?? '';
-                            if (str_starts_with($functionName, 'use_skill_') && class_exists(SkillToolService::class)) {
-                                $skillInstructions = SkillToolService::handleSkillCall($functionName, $this->autoSkills);
-                                $skillMeta = SkillToolService::getSkillMeta($functionName, $this->autoSkills);
-                                if ($skillMeta) {
-                                    $this->usedSkills[] = $skillMeta;
-                                }
-
-                                if ($skillInstructions) {
-                                    $this->emitUsedSkills();
-
-                                    // Build follow-up with tool result
-
-                                    $followUpMessages = array_values($historyMessages);
-                                    $followUpMessages[] = [
-                                        'role'    => 'assistant',
-                                        'content' => [
-                                            ['type' => 'tool_use', 'id' => $toolUseBlock->id, 'name' => $functionName, 'input' => json_decode($toolUseInput ?: '{}', true) ?: new stdClass],
-                                        ],
-                                    ];
-                                    $followUpMessages[] = [
-                                        'role'    => 'user',
-                                        'content' => [
-                                            ['type' => 'tool_result', 'tool_use_id' => $toolUseBlock->id, 'content' => $skillInstructions],
-                                        ],
-                                    ];
-
-                                    $followUpResponse = $client->setStream(true)
-                                        ->setModel(EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot)
-                                        ->setSystem($system)
-                                        ->setTools([])
-                                        ->setMessages($followUpMessages)
-                                        ->stream();
-
-                                    if (! $followUpResponse->successful()) {
-                                        Log::warning('Anthropic follow-up stream request failed.', [
-                                            'status' => $followUpResponse->status(),
-                                            'type' => $followUpResponse->json('error.type'),
-                                            'message' => $followUpResponse->json('error.message'),
-                                            'model' => EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot,
-                                        ]);
-                                        $errorMessage = __('Unable to generate a response from the selected model. Please try another model.');
-                                        echo PHP_EOL;
-                                        echo "event: data\n";
-                                        echo 'data: ' . $errorMessage;
-                                        echo "\n\n";
-                                        $this->safeFlush();
-                                        break;
-                                    }
-
-                                    $followUpData = $followUpResponse->body();
-
-                                    foreach (explode("\n", $followUpData) as $followChunk) {
-                                        if (strlen($followChunk) < 6) {
-                                            continue;
-                                        }
-                                        if (! Str::contains($followChunk, 'data: ')) {
-                                            continue;
-                                        }
-                                        $followChunk = str_replace('data: {', '{', $followChunk);
-                                        $followJson = json_decode($followChunk, false, 512, JSON_THROW_ON_ERROR);
-                                        if (isset($followJson->delta->text)) {
-                                            $message = $followJson->delta->text;
-                                            $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
-                                            $output .= $messageFix;
-                                            $responsedText .= $message;
-                                            $total_used_tokens += countWords($message);
-                                            $this->emitStreamChunk($messageFix);
-                                        }
-                                        if (connection_aborted()) {
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            $toolUseBlock = null;
-                        } elseif (isset($jsonData->delta->text)) {
-                            $message = $jsonData->delta->text;
-                            $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
-                            $output .= $messageFix;
-                            $responsedText .= $message;
-                            $total_used_tokens += countWords($message);
-                            $this->emitStreamChunk($messageFix);
-                        }
-
-                        if (connection_aborted()) {
-                            break;
-                        }
                     }
                 }
             } else {
@@ -2414,7 +2751,24 @@ class StreamService
                     ->setModel(EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot)
                     ->setSystem($system)
                     ->setMessages(array_values($historyMessages))
-                    ->stream();
+                    ->streamEvents(function (object $jsonData) use (&$output, &$responsedText, &$total_used_tokens) {
+                        if (! isset($jsonData->delta->text)) {
+                            return;
+                        }
+
+                        $message = $jsonData->delta->text;
+                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
+                        $output .= $messageFix;
+                        $responsedText .= $message;
+                        $total_used_tokens += countWords($message);
+
+                        echo PHP_EOL;
+                        echo "event: data\n";
+                        echo 'data: ' . $messageFix;
+                        echo "\n\n";
+                        $this->safeFlush();
+                    });
+
                 if (! $response->successful()) {
                     Log::warning('Anthropic other stream request failed.', [
                         'status' => $response->status(),
@@ -2435,32 +2789,7 @@ class StreamService
 
                     return null;
                 }
-                $data = $response->body();
-                foreach (explode("\n", $data) as $chunk) {
-                    if (strlen($chunk) < 6) {
-                        continue;
-                    }
-                    if (! Str::contains($chunk, 'data: ')) {
-                        continue;
-                    }
-                    $chunk = str_replace('data: {', '{', $chunk);
-                    if (isset(json_decode($chunk, false, 512, JSON_THROW_ON_ERROR)->delta->text)) {
-                        $message = json_decode($chunk, false, 512, JSON_THROW_ON_ERROR)->delta->text;
-                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
-                        $output .= $messageFix;
-                        $responsedText .= $message;
-                        $total_used_tokens += countWords($message);
 
-                        echo PHP_EOL;
-                        echo "event: data\n";
-                        echo 'data: ' . $messageFix;
-                        echo "\n\n";
-                        $this->safeFlush();
-                    }
-                    if (connection_aborted()) {
-                        break;
-                    }
-                }
                 echo "event: stop\n";
                 echo 'data: [DONE]';
                 echo "\n\n";
@@ -2528,10 +2857,11 @@ class StreamService
 
             $client = app(GeminiService::class);
 
-            // Add skill tools if available (skip when manual skills are already injected)
+            // Add skill tools only for skills not already covered by preemptive instruction injection
             $geminiSkillTools = [];
-            if (empty($this->usedSkills) && $this->autoSkills->isNotEmpty() && class_exists(SkillToolService::class)) {
-                $geminiSkillTools = SkillToolService::geminiTools($this->autoSkills);
+            $geminiSkillsForTools = $this->skillsCollectionForToolCalls();
+            if ($geminiSkillsForTools->isNotEmpty() && class_exists(SkillToolService::class)) {
+                $geminiSkillTools = SkillToolService::geminiTools($geminiSkillsForTools);
             }
 
             // Add smart image tool if enabled (only for chatPro, skip for council sub-requests)
@@ -2980,20 +3310,29 @@ class StreamService
         $cleaned = preg_replace('/\n```\s*$/', '', $cleaned);
         $cleaned = trim($cleaned);
 
-        if (preg_match('/^\s*(\{"title"\s*:\s*"[^"]*"[^}]*\})/', $cleaned, $matches)) {
+        if (preg_match('/(\{"title"\s*:\s*"[^"]*"[^}]*\})/', $cleaned, $matches)) {
             $decoded = json_decode($matches[1], true);
             if (json_last_error() === JSON_ERROR_NONE && ! empty($decoded['title']) && is_string($decoded['title'])) {
-                $remainder = trim(substr($cleaned, strlen($matches[0])));
+                $title = $this->normalizeStreamedChatTitle($decoded['title']);
+                $replaceCount = 0;
+                $remainder = trim(str_replace($matches[0], '', $cleaned, $replaceCount));
 
-                return [$decoded['title'], $remainder];
+                return [$title !== '' ? $title : null, $remainder];
             }
         }
 
         return [null, $buffer];
     }
 
+    private function normalizeStreamedChatTitle(string $title): string
+    {
+        return trim(trim($title), '*');
+    }
+
     private function emitChatTitle(?UserOpenaiChat $chat, string $title): void
     {
+        $title = $this->normalizeStreamedChatTitle($title);
+
         if (! $chat || $title === '') {
             return;
         }
@@ -3006,6 +3345,40 @@ class StreamService
         echo 'data: ' . json_encode(['chat_id' => $chat->id, 'title' => $title]);
         echo "\n\n";
         $this->safeFlush();
+    }
+
+    private function generateFallbackChatTitleFromPrompt(string $prompt): string
+    {
+        $prompt = trim(strip_tags($prompt));
+        if ($prompt === '') {
+            return '';
+        }
+
+        try {
+            $title = app(AiCompletionService::class)->complete(
+                'You are a chatbot. Generate a short, descriptive title (maximum 6 words) for an image generation chat based on the user prompt. Return only the title without quotation marks.',
+                'User prompt: ' . $prompt
+            );
+
+            $title = trim($title, " \t\n\r\0\x0B\"'");
+
+            return $title !== '' ? $title : $this->truncatePromptAsChatTitle($prompt);
+        } catch (\Throwable) {
+            return $this->truncatePromptAsChatTitle($prompt);
+        }
+    }
+
+    private function truncatePromptAsChatTitle(string $prompt): string
+    {
+        $words = preg_split('/\s+/', $prompt) ?: [];
+        $titleWords = array_slice($words, 0, 6);
+        $title = implode(' ', $titleWords);
+
+        if (count($words) > 6) {
+            $title .= '...';
+        }
+
+        return $title;
     }
 
     private function injectSmartImageInstruction(array $history): array
@@ -3089,6 +3462,26 @@ class StreamService
         return $history;
     }
 
+    private function injectGrok43QualityInstruction(array $history): array
+    {
+        $instruction = 'Response quality guidelines:'
+            . "\n" . '1) Start with a direct answer in 1-2 sentences.'
+            . "\n" . '2) Then provide a clear, structured breakdown (bullets or short paragraphs with enough detail to be useful).'
+            . "\n" . '3) Prefer practical and specific explanations over generic definitions.'
+            . "\n" . '4) Include a quick real-world example when it improves clarity.'
+            . "\n" . '5) For explanatory questions, target 250-500 words unless the user explicitly asks for a short answer.'
+            . "\n" . '6) End with one practical next step or use-case.'
+            . "\n" . '7) Avoid repetition and unnecessary disclaimers, but do not sacrifice depth for brevity.';
+
+        // Keep this as the last system message so it has highest priority.
+        $history[] = [
+            'role' => 'system',
+            'content' => $instruction,
+        ];
+
+        return $history;
+    }
+
     /**
      * Strip suggestions JSON block from saved output/response so it doesn't appear on reload or copy.
      */
@@ -3144,7 +3537,7 @@ class StreamService
         $main_message->save();
     }
 
-    public function saveStreamResponse($main_message, $chat, $responsedText, $output, $total_used_tokens, $driver): void
+    public function saveStreamResponse($main_message, $chat, $responsedText, $output, $total_used_tokens, $driver, bool $applyUsageBilling = true): void
     {
         if ($this->titleBuffer !== '') {
             echo PHP_EOL;
@@ -3163,6 +3556,11 @@ class StreamService
                 $output = (string) preg_replace('/^\s*(```[\w]*\s*(<br\s*\/?>|\s)*)?\{"title"\s*:\s*"[^"]*"[^}]*\}\s*(```\s*)?(<br\s*\/?>|\s)*/i', '', $output);
 
                 $this->emitChatTitle($chat, $title);
+            } elseif ($chat->shouldAutoGenerateTitleFromStreamMessage($main_message)) {
+                $fallbackTitle = $this->generateFallbackChatTitleFromPrompt((string) $main_message->input);
+                if ($fallbackTitle !== '') {
+                    $this->emitChatTitle($chat, $fallbackTitle);
+                }
             }
 
             $this->isFirstMessage = false;
@@ -3252,15 +3650,40 @@ class StreamService
             $main_message->used_skills = $this->usedSkills;
         }
 
-        $main_message->save();
-
-        if ($chat) {
-            $chat->total_credits += $total_used_tokens;
-            $chat->save();
+        if ($main_message instanceof UserOpenaiChatMessage
+            && Schema::hasColumn($main_message->getTable(), 'model_slug')
+            && trim((string) ($main_message->model_slug ?? '')) === ''
+            && $driver instanceof BaseDriver) {
+            try {
+                $main_message->model_slug = $driver->enum()->slug();
+            } catch (\Throwable) {
+                // keep null
+            }
         }
 
-        $driver?->input($responsedText)->calculateCredit()->decreaseCredit();
-        Usage::getSingle()->updateWordCounts($driver?->calculate());
+        $main_message->save();
+
+        $deferMultiModelBilling = $main_message instanceof UserOpenaiChatMessage
+            && MultiModelCreditService::shouldDeferCreditCharge($main_message);
+
+        if ($applyUsageBilling && ! $deferMultiModelBilling) {
+            if ($main_message instanceof UserOpenaiChatMessage
+                && MultiModelCreditService::isMultiModelCompareMessage($main_message)) {
+                MultiModelCreditService::chargeStreamResponse(
+                    $main_message,
+                    $responsedText,
+                    $main_message->user_id ? User::query()->find($main_message->user_id) : Auth::user()
+                );
+            } else {
+                if ($chat) {
+                    $chat->total_credits += $total_used_tokens;
+                    $chat->save();
+                }
+
+                $driver?->input($responsedText)->calculateCredit()->decreaseCredit();
+                Usage::getSingle()->updateWordCounts($driver?->calculate());
+            }
+        }
     }
 
     /**
@@ -3302,171 +3725,4 @@ class StreamService
         Usage::getSingle()->updateWordCounts($driver->calculate());
     }
 
-    /**
-     * Get temporary chat history from session
-     */
-    private function getTempChatHistory(string $chatId): array
-    {
-        if (! $this->tempChatActive) {
-            return [];
-        }
-
-        if (! auth()->check()) {
-            return [];
-        }
-
-        $sessionKey = auth()->user()->id . '_' . $this->tempChatSessionKey . $chatId;
-
-        return Session::get($sessionKey, []);
-    }
-
-    /**
-     * Store temporary chat history in session
-     */
-    private function storeTempChatHistory(string $chatId, array $history): void
-    {
-        if (! $this->tempChatActive) {
-
-            return;
-        }
-
-        if (! auth()->check()) {
-            return;
-        }
-
-        // Limit history to last 20 messages to prevent session bloat
-        $limitedHistory = array_slice($history, -20);
-
-        $sessionKey = auth()->user()->id . '_' . $this->tempChatSessionKey . $chatId;
-
-        Session::put($sessionKey, $limitedHistory);
-    }
-
-    /**
-     * Add message to temporary chat history
-     */
-    private function addToTempHistory(string $chatId, array $message): void
-    {
-        if (! $this->tempChatActive) {
-            return;
-        }
-
-        if (! auth()->check()) {
-            return;
-        }
-
-        $history = $this->getTempChatHistory($chatId);
-        $history[] = $message;
-
-        $this->storeTempChatHistory($chatId, $history);
-    }
-
-    /**
-     * Remove duplicate messages from history
-     */
-    private function removeDuplicateMessages(array $history): array
-    {
-        $seen = [];
-        $filtered = [];
-
-        foreach ($history as $message) {
-            $key = $message['role'] . '|' . (is_array($message['content']) ? json_encode($message['content']) : $message['content']);
-
-            if (! in_array($key, $seen)) {
-                $seen[] = $key;
-                $filtered[] = $message;
-            }
-        }
-
-        return $filtered;
-    }
-
-    /**
-     * Clear temporary chat history
-     */
-    public function clearTempChatHistory(bool $deleteConversations = true): void
-    {
-        if (! auth()->check()) {
-            return;
-        }
-
-        $userId = auth()->user()->id;
-        $sessionKeyPrefix = $userId . '_' . $this->tempChatSessionKey;
-
-        // Get all session keys
-        $allSessionKeys = array_keys(Session::all());
-
-        // Filter keys that match our temp chat pattern
-        $tempChatKeys = array_filter($allSessionKeys, static function ($key) use ($sessionKeyPrefix) {
-            return str_starts_with($key, $sessionKeyPrefix);
-        });
-
-        $deletedConversations = [];
-        $errors = [];
-
-        // Remove each temp chat session and optionally delete conversations
-        foreach ($tempChatKeys as $key) {
-            try {
-                // Extract chatId from the session key
-                $chatId = $this->extractChatIdFromSessionKey($key, $sessionKeyPrefix);
-
-                if ($chatId && $deleteConversations) {
-                    // Delete the conversation from database
-                    $deleted = $this->deleteConversation($chatId);
-                    if ($deleted) {
-                        $deletedConversations[] = $chatId;
-                    }
-                }
-
-                // Remove from session
-                Session::forget($key);
-            } catch (Exception $e) {
-                $errors[] = "Error with session {$key}: " . $e->getMessage();
-            }
-        }
-
-        if (! empty($errors)) {
-            Log::warning('Errors during temp chat cleanup: ' . json_encode($errors));
-        }
-    }
-
-    /**
-     * Extract chatId from session key
-     */
-    private function extractChatIdFromSessionKey(string $sessionKey, string $prefix): ?string
-    {
-        // Remove the prefix to get just the chatId
-        if (str_starts_with($sessionKey, $prefix)) {
-            $chatId = substr($sessionKey, strlen($prefix));
-
-            // Validate that it's a valid chat ID (numeric or UUID format)
-            if (is_numeric($chatId)) {
-                return $chatId;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Delete conversation from database
-     */
-    private function deleteConversation(string $chatId): bool
-    {
-        try {
-            $chat = UserOpenaiChat::find($chatId);
-            if (! $chat) {
-                return false;
-            }
-
-            // Delete the chat itself
-            $chat?->delete();
-
-            return true;
-        } catch (Exception $e) {
-            Log::error("Error deleting conversation {$chatId}: " . $e->getMessage());
-
-            return false;
-        }
-    }
 }

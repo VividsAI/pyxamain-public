@@ -28,6 +28,20 @@
 ])
 @section('title', __('AI Chat Image'))
 
+@push('css')
+    <style>
+        .lqd-chat-bubble-suggestions-charcoal .lqd-chat-suggestion-pill {
+            background-color: var(--lqd-gray, #36454f);
+            color: #fff;
+        }
+
+        .lqd-chat-bubble-suggestions-charcoal .lqd-chat-suggestion-pill:hover {
+            background-color: #4a5a66;
+            color: #fff;
+        }
+    </style>
+@endpush
+
 @push('after-body-open')
     <script>
         (() => {
@@ -348,25 +362,6 @@
                             ])
                         @endif
 
-                        <div class="chats-sidebar-links mt-auto hidden w-full flex-col items-start gap-y-5 px-7 pb-12 lg:flex">
-                            <x-button
-                                class="text-4xs uppercase tracking-widest text-heading-foreground/50 hover:text-heading-foreground"
-                                href="{{ url('/privacy-policy') }}"
-                                variant="link"
-                            >
-                                <x-tabler-chevron-right class="size-3.5 transition-all group-hover:translate-x-0.5" />
-                                {{ __('Privacy Policy') }}
-                            </x-button>
-
-                            <x-button
-                                class="text-4xs uppercase tracking-widest text-heading-foreground/50 hover:text-heading-foreground"
-                                href="{{ url('/terms') }}"
-                                variant="link"
-                            >
-                                <x-tabler-chevron-right class="size-3.5 transition-all group-hover:translate-x-0.5" />
-                                {{ __('Need Help?') }}
-                            </x-button>
-                        </div>
                     </div>
 
                     <x-card
@@ -579,7 +574,7 @@
             </div>
             <div class="lqd-chat-bubble-foot group-has-[.lqd-image-placeholder]:hidden">
                 <div
-                    class="lqd-chat-bubble-suggestions flex flex-wrap gap-2 empty:hidden"
+                    class="lqd-chat-bubble-suggestions lqd-chat-bubble-suggestions-charcoal flex flex-wrap gap-2 empty:hidden"
                     x-data="{ suggestions: [] }"
                 >
                     <template
@@ -587,7 +582,8 @@
                         x-key="index"
                     >
                         <x-button
-                            class="bg-primary/5 text-3xs font-semibold text-primary hover:bg-primary hover:text-primary-foreground"
+                            class="lqd-chat-suggestion-pill text-3xs font-semibold"
+                            variant="none"
                             type="button"
                             x-text="suggestion"
                             ::data-prompt="suggestion"
@@ -666,6 +662,7 @@
                     processedRecords: new Set(),
                     completedRecords: new Set(),
                     displayedImages: new Set(),
+                    lastGeneratedImageUrl: null,
 
                     init() {
                         Alpine.store('chatsV2', this);
@@ -691,6 +688,79 @@
                         window.addEventListener('beforeunload', () => {
                             this.cleanupImagePolls();
                         });
+
+                        this.$nextTick(() => {
+                            this.syncLastGeneratedImageFromDom();
+                            this.resumePendingImageGenerations();
+                        });
+
+                        document.addEventListener('chat-sidebar:set-active', () => {
+                            this.$nextTick(() => {
+                                this.syncLastGeneratedImageFromDom();
+                                this.resumePendingImageGenerations();
+                            });
+                        });
+
+                        document.addEventListener('image-generation-complete', (event) => {
+                            const responseObj = event.detail?.responseObj;
+                            if (responseObj) {
+                                this.finalizeImageGenerationUI(responseObj);
+                            }
+                        });
+                    },
+
+                    resumePendingImageGenerations() {
+                        document.querySelectorAll('[data-pending-image-record-id]').forEach(bubble => {
+                            const recordId = parseInt(bubble.getAttribute('data-pending-image-record-id'), 10);
+
+                            if (!recordId || Number.isNaN(recordId) || this.activeImagePolls.has(recordId)) {
+                                return;
+                            }
+
+                            const messageId = bubble.getAttribute('data-message-id');
+                            const aspectRatio = bubble.getAttribute('data-pending-aspect-ratio') || '1:1';
+                            const imageCount = parseInt(bubble.getAttribute('data-pending-image-count') || '1', 10);
+
+                            const responseObj = {
+                                responseId: messageId,
+                                response: [],
+                                bubbleEl: bubble,
+                                chatContentContainerEl: bubble.querySelector('.chat-content-container'),
+                                chatContentEl: bubble.querySelector('.chat-content'),
+                                placeholderEls: [],
+                            };
+
+                            bubble.classList.add('showing-status', 'generating-image');
+
+                            if (!bubble.querySelector('.lqd-image-placeholder')) {
+                                const formData = new FormData();
+                                formData.set('aspect_ratio', aspectRatio);
+                                formData.set('image_count', String(imageCount));
+                                responseObj.request = { formData };
+                                this.createImagePlaceholders(responseObj);
+                            }
+
+                            this.processedRecords.add(recordId);
+                            this.startImagePolling(recordId, responseObj);
+                        });
+                    },
+
+                    syncLastGeneratedImageFromDom() {
+                        const images = document.querySelectorAll('.lqd-chat-ai-bubble .chat-content img');
+                        if (!images.length) {
+                            this.lastGeneratedImageUrl = null;
+                            return;
+                        }
+
+                        for (let i = images.length - 1; i >= 0; i--) {
+                            const normalized = this.normalizeImagePath(images[i]?.currentSrc || images[i]?.src);
+                            if (normalized) {
+                                this.lastGeneratedImageUrl = normalized;
+                                return;
+                            }
+                        }
+
+                        this.lastGeneratedImageUrl = null;
                     },
 
                     // Existing UI methods
@@ -731,11 +801,111 @@
                         return false;
                     },
 
+                    resolveResponseBubble(responseObj) {
+                        if (! responseObj) {
+                            return null;
+                        }
+
+                        let bubble = responseObj.bubbleEl;
+                        const messageId = responseObj.responseId
+                            || bubble?.getAttribute?.('data-message-id')
+                            || null;
+                        const recordId = responseObj.pendingImageRecordId
+                            || bubble?.getAttribute?.('data-pending-image-record-id')
+                            || null;
+
+                        if (messageId) {
+                            const byMessage = document.querySelector(
+                                `.lqd-chat-ai-bubble[data-message-id="${messageId}"]`
+                            );
+                            if (byMessage) {
+                                bubble = byMessage;
+                            }
+                        }
+
+                        if ((! bubble || ! bubble.isConnected) && recordId) {
+                            const byRecord = document.querySelector(
+                                `[data-pending-image-record-id="${recordId}"]`
+                            );
+                            if (byRecord) {
+                                bubble = byRecord.classList?.contains('lqd-chat-ai-bubble')
+                                    ? byRecord
+                                    : byRecord.closest('.lqd-chat-ai-bubble');
+                            }
+                        }
+
+                        if (bubble) {
+                            responseObj.bubbleEl = bubble;
+                            responseObj.chatContentContainerEl = bubble.querySelector('.chat-content-container');
+                            responseObj.chatContentEl = bubble.querySelector('.chat-content');
+                        }
+
+                        return bubble ?? null;
+                    },
+
+                    collectBubblesToFinalize(responseObj) {
+                        const bubbles = new Set();
+                        const primary = this.resolveResponseBubble(responseObj);
+
+                        if (primary) {
+                            bubbles.add(primary);
+                        }
+
+                        const recordId = responseObj?.pendingImageRecordId
+                            || primary?.getAttribute('data-pending-image-record-id');
+
+                        if (recordId) {
+                            document.querySelectorAll(`[data-pending-image-record-id="${recordId}"]`).forEach(el => {
+                                const bubble = el.classList?.contains('lqd-chat-ai-bubble')
+                                    ? el
+                                    : el.closest('.lqd-chat-ai-bubble');
+                                if (bubble) {
+                                    bubbles.add(bubble);
+                                }
+                            });
+                        }
+
+                        document.querySelectorAll('.lqd-chat-ai-bubble.generating-image, .lqd-chat-ai-bubble.showing-status').forEach(bubble => {
+                            if (bubble.querySelector('.lqd-chat-image-grid img, .chat-content img[src]')) {
+                                bubbles.add(bubble);
+                            }
+                        });
+
+                        return bubbles;
+                    },
+
+                    syncSidebarTitleAfterImageCompletion(responseObj) {
+                        const chatId = parseInt(
+                            document.querySelector('#chat_id')?.value || window.chatid,
+                            10
+                        );
+
+                        if (isNaN(chatId) || ! responseObj?.responseId) {
+                            return;
+                        }
+
+                        if (typeof changeChatTitle === 'function') {
+                            changeChatTitle(responseObj.responseId);
+                        }
+                    },
+
                     // Handle image record received
                     handleImageRecordReceived(recordId, responseObj) {
-                        // Check if already processed or completed
-                        if (this.processedRecords.has(recordId) || this.completedRecords.has(recordId)) {
-                            console.log(`Record ${recordId} already handled, ignoring duplicate`);
+                        if (! recordId || ! responseObj) {
+                            return;
+                        }
+
+                        if (this.completedRecords.has(recordId)) {
+                            this.finalizeImageGenerationUI(responseObj);
+
+                            return;
+                        }
+
+                        this.resolveResponseBubble(responseObj);
+                        responseObj.pendingImageRecordId = recordId;
+                        responseObj.bubbleEl?.setAttribute('data-pending-image-record-id', String(recordId));
+
+                        if (this.activeImagePolls.has(recordId)) {
                             return;
                         }
 
@@ -743,16 +913,136 @@
                         this.startImagePolling(recordId, responseObj);
                     },
 
+                    ensureResponseElements(responseObj) {
+                        this.resolveResponseBubble(responseObj);
+                    },
+
+                    clearPendingImageUI(responseObj) {
+                        this.finalizeImageGenerationUI(responseObj);
+                    },
+
+                    finalizeImageGenerationUI(responseObj) {
+                        const bubbles = this.collectBubblesToFinalize(responseObj);
+
+                        if (! bubbles.size) {
+                            return;
+                        }
+
+                        bubbles.forEach(bubble => {
+                            bubble.classList.remove('showing-status', 'generating-image', 'generating-suggestions');
+                            bubble.removeAttribute('data-pending-image-record-id');
+                            bubble.querySelector('.lqd-image-generation-pending')?.remove();
+                            bubble.querySelector('.lqd-chat-bubble-foot')?.classList.remove('hidden');
+
+                            const senderName = bubble.querySelector('.lqd-chat-sender-name');
+                            if (senderName) {
+                                senderName.querySelectorAll('x-shimmer-text, [class*="shimmer"]').forEach(el => el.remove());
+                                senderName.querySelectorAll('span').forEach(label => {
+                                    label.classList.remove('invisible', 'opacity-0');
+                                });
+                            }
+                        });
+
+                        if (responseObj) {
+                            responseObj.placeholderEls?.forEach(el => el.remove());
+                            responseObj.placeholderEls = [];
+                            responseObj.pendingImageGeneration = false;
+                        }
+                    },
+
+                    async ensurePollingForResponse(responseObj) {
+                        this.ensureResponseElements(responseObj);
+
+                        const recordId = parseInt(
+                            responseObj?.pendingImageRecordId
+                            || responseObj?.bubbleEl?.getAttribute('data-pending-image-record-id'),
+                            10
+                        );
+
+                        if (recordId && ! Number.isNaN(recordId)) {
+                            if (this.completedRecords.has(recordId)) {
+                                this.finalizeImageGenerationUI(responseObj);
+
+                                return;
+                            }
+
+                            if (! this.activeImagePolls.has(recordId)) {
+                                this.handleImageRecordReceived(recordId, responseObj);
+                            }
+
+                            return;
+                        }
+
+                        if (! responseObj?.bubbleEl?.classList.contains('generating-image')) {
+                            return;
+                        }
+
+                        const messageId = responseObj.responseId
+                            || responseObj.bubbleEl?.getAttribute('data-message-id');
+
+                        if (! messageId) {
+                            return;
+                        }
+
+                        try {
+                            const response = await fetch(
+                                `/dashboard/user/generator/get-message-image-data/${messageId}`,
+                                {
+                                    headers: {
+                                        'Accept': 'application/json',
+                                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                                    },
+                                }
+                            );
+
+                            if (! response.ok) {
+                                return;
+                            }
+
+                            const data = await response.json();
+
+                            if (data.record_id) {
+                                responseObj.pendingImageRecordId = data.record_id;
+                                responseObj.bubbleEl?.setAttribute('data-pending-image-record-id', String(data.record_id));
+                            }
+
+                            if (data.status === 'completed' && data.paths?.length) {
+                                this.displayGeneratedImages(data.record_id, data, responseObj);
+
+                                return;
+                            }
+
+                            if (data.record_id && ['pending', 'processing'].includes(data.status)) {
+                                this.handleImageRecordReceived(data.record_id, responseObj);
+                            }
+                        } catch (error) {
+                            console.error('Failed to resolve message image status:', error);
+                        }
+                    },
+
+                    syncImageCreditsFromStatus(data) {
+                        if (typeof data?.user_image_credits !== 'number') {
+                            return;
+                        }
+
+                        window.dispatchEvent(new CustomEvent('ai-image-credits-updated', {
+                            detail: { credits: data.user_image_credits },
+                        }));
+                    },
+
                     // Image polling with better state management
                     startImagePolling(recordId, responseObj) {
-                        // Double-check to prevent duplicate polls
+                        this.ensureResponseElements(responseObj);
+
                         if (this.activeImagePolls.has(recordId)) {
                             clearInterval(this.activeImagePolls.get(recordId));
                             this.activeImagePolls.delete(recordId);
                         }
 
                         let pollAttempts = 0;
-                        const maxAttempts = 60; // 5 minutes max (60 * 5 seconds)
+                        const pollIntervalMs = 8000;
+                        const maxAttempts = 90; // ~12 minutes (90 × 8s)
+                        let pollInterval = null;
 
                         const checkStatus = async () => {
                             pollAttempts++;
@@ -788,18 +1078,16 @@
                                 }
 
                                 const data = await response.json();
+                                this.syncImageCreditsFromStatus(data);
 
                                 if (data.status === 'completed') {
-                                    // Immediately mark as completed and cleanup
-                                    this.completedRecords.add(recordId);
-                                    clearInterval(pollInterval);
+                                    if (pollInterval) {
+                                        clearInterval(pollInterval);
+                                    }
                                     this.activeImagePolls.delete(recordId);
-
-                                    // Display images WITH suggestions (now in data.suggestions_response)
-                                    this.displayGeneratedImages(recordId, data, responseObj);
-
-                                    // Cleanup processed records
                                     this.processedRecords.delete(recordId);
+
+                                    this.displayGeneratedImages(recordId, data, responseObj);
                                 } else if (data.status === 'failed') {
                                     console.error(`Record ${recordId} failed:`, data.error);
                                     clearInterval(pollInterval);
@@ -813,9 +1101,8 @@
                             }
                         };
 
-                        // Check immediately first, then poll every 5 seconds
                         checkStatus();
-                        const pollInterval = setInterval(checkStatus, 5000);
+                        pollInterval = setInterval(checkStatus, pollIntervalMs);
 
                         this.activeImagePolls.set(recordId, pollInterval);
                     },
@@ -856,42 +1143,61 @@
 
                     // Display generated images - only once
                     displayGeneratedImages(recordId, data, responseObj) {
-                        // Create unique key for this display operation
-                        const displayKey = `${data.paths?.[0]}-${responseObj.responseId}`;
+                        this.ensureResponseElements(responseObj);
 
-                        // Check if we've already displayed these images
+                        const paths = (data.paths || []).filter(Boolean);
+                        const displayKey = `${recordId}-${paths[0] || ''}-${responseObj.responseId || ''}`;
+
                         if (this.displayedImages.has(displayKey)) {
+                            this.finalizeImageGenerationUI(responseObj);
+
                             return;
                         }
 
-                        // Mark as displayed immediately
                         this.displayedImages.add(displayKey);
+                        this.completedRecords.add(recordId);
+                        this.finalizeImageGenerationUI(responseObj);
 
-                        responseObj.bubbleEl?.classList.remove('showing-status', 'generating-image');
+                        if (paths.length > 0) {
+                            const latestPath = paths[paths.length - 1];
+                            this.lastGeneratedImageUrl = this.normalizeImagePath(latestPath);
 
-                        // Add the generated images as markdown
-                        if (data.paths && data.paths.length > 0) {
-                            const imagesMD = `::: lqd-chat-image-grid \n
-${data.paths.map(imagePath => `![Generated Image](${imagePath})`)} \n
-::: \n`;
-                            responseObj.response.push(imagesMD);
-                        }
+                            const imagesMD = `::: lqd-chat-image-grid \n${paths.map(imagePath => `![Generated Image](${imagePath})`).join('\n')}\n:::\n`;
 
-                        if (responseObj.placeholderEls) {
-                            responseObj.placeholderEls.forEach(placeholderEl => placeholderEl.remove());
-                            responseObj.placeholderEls = [];
-                        }
+                            const existingText = (typeof getAiResponseString === 'function')
+                                ? getAiResponseString({ responseObj, withoutDone: true }).trim()
+                                : (responseObj.chatContentEl?.innerHTML || '').trim();
 
-                        const brief = data.suggestions_response?.brief ?? 'Nice — I generated that image for you. Want to make any changes?';
+                            if (! Array.isArray(responseObj.response)) {
+                                responseObj.response = [];
+                            }
 
-                        if (brief) {
-                            responseObj.response.push('\n\n');
-                            responseObj.response.push(brief);
-                        }
+                            const hasImageMarkdown = responseObj.response.some(chunk =>
+                                typeof chunk === 'string' && chunk.includes('lqd-chat-image-grid')
+                            );
 
-                        // Call onAiResponse to render images using existing chat system
-                        if (typeof onAiResponse === 'function') {
-                            onAiResponse(responseObj);
+                            if (! hasImageMarkdown) {
+                                responseObj.response = [imagesMD, ...(existingText ? ['\n\n', existingText] : [])];
+                            }
+
+                            const brief = data.suggestions_response?.brief;
+                            const responseText = responseObj.response.join('');
+                            if (brief && ! responseText.includes(brief)) {
+                                responseObj.response.push('\n\n', brief);
+                            }
+
+                            if (typeof onAiResponse === 'function' && responseObj.chatContentEl) {
+                                try {
+                                    onAiResponse(responseObj);
+                                } catch (error) {
+                                    console.error('Failed to render generated images:', error);
+                                    this.fallbackRenderImageGrid(responseObj, paths, brief);
+                                }
+                            } else {
+                                this.fallbackRenderImageGrid(responseObj, paths, brief);
+                            }
+
+                            this.finalizeImageGenerationUI(responseObj);
                         }
 
                         const activeChatId = parseInt(
@@ -920,6 +1226,76 @@ ${data.paths.map(imagePath => `![Generated Image](${imagePath})`)} \n
                                 });
                             }
                         });
+
+                        this.syncSidebarTitleAfterImageCompletion(responseObj);
+
+                        document.dispatchEvent(new CustomEvent('image-generation-complete', {
+                            detail: {
+                                recordId,
+                                messageId: responseObj.responseId,
+                                responseObj,
+                            },
+                        }));
+                    },
+
+                    fallbackRenderImageGrid(responseObj, paths, brief) {
+                        const container = responseObj.chatContentContainerEl;
+                        if (! container) {
+                            return;
+                        }
+
+                        const normalizedPaths = paths
+                            .map(path => this.normalizeImagePath(path))
+                            .filter(Boolean);
+
+                        if (! normalizedPaths.length) {
+                            return;
+                        }
+
+                        let grid = container.querySelector('.lqd-chat-image-grid');
+                        if (! grid) {
+                            grid = document.createElement('div');
+                            grid.className = 'lqd-chat-image-grid grid gap-2';
+                            if (normalizedPaths.length > 1) {
+                                grid.classList.add('grid-cols-2');
+                            } else {
+                                grid.classList.add('grid-cols-1');
+                            }
+
+                            normalizedPaths.forEach((src, index) => {
+                                const link = document.createElement('a');
+                                link.href = src;
+                                link.setAttribute('data-fslightbox', 'gallery');
+                                link.className = 'block overflow-hidden rounded-lg';
+
+                                const img = document.createElement('img');
+                                img.src = src;
+                                img.alt = @json(__('Generated Image'));
+                                img.className = 'w-full rounded-lg object-cover';
+                                img.loading = index === 0 ? 'eager' : 'lazy';
+
+                                link.appendChild(img);
+                                grid.appendChild(link);
+                            });
+
+                            const contentEl = responseObj.chatContentEl || container.querySelector('.chat-content');
+                            if (contentEl) {
+                                contentEl.insertAdjacentElement('afterbegin', grid);
+                            } else {
+                                container.insertAdjacentElement('afterbegin', grid);
+                            }
+                        }
+
+                        if (brief && responseObj.chatContentEl && ! responseObj.chatContentEl.textContent.includes(brief)) {
+                            const briefEl = document.createElement('p');
+                            briefEl.className = 'mt-3 text-xs';
+                            briefEl.textContent = brief;
+                            responseObj.chatContentEl.appendChild(briefEl);
+                        }
+
+                        if (typeof refreshFsLightbox === 'function') {
+                            refreshFsLightbox();
+                        }
                     },
 
                     normalizeImagePath(imagePath) {
@@ -1016,7 +1392,7 @@ ${data.paths.map(imagePath => `![Generated Image](${imagePath})`)} \n
                         const cleanedMessage = errorMessage.replace(/^\[DONE\]/, '').trim();
                         responseObj.response.push(cleanedMessage);
 
-                        responseObj.bubbleEl?.classList.remove('showing-status', 'generating-image');
+                        this.finalizeImageGenerationUI(responseObj);
 
                         if (typeof onAiResponse === 'function') {
                             onAiResponse(responseObj);
@@ -1032,16 +1408,29 @@ ${data.paths.map(imagePath => `![Generated Image](${imagePath})`)} \n
                         const aspectRatioWidth = aspectRatioArray.at(-2) && !isNaN(aspectRatioArray.at(-2)) ? aspectRatioArray.at(-2) : 1;
                         const aspectRatioHeight = aspectRatioArray.at(-1) && !isNaN(aspectRatioArray.at(-1)) ? aspectRatioArray.at(-1) : 1;
                         const CSSAspectRatioValue = `${aspectRatioWidth} / ${aspectRatioHeight}`;
-                        const placeholdersWrapper = document.createElement('div');
+                        const pendingWrap = document.createElement('div');
+                        pendingWrap.classList.add('lqd-image-generation-pending', 'mb-3', 'w-full');
 
-                        placeholdersWrapper.classList.add('lqd-image-placeholders-wrapper', 'grid', 'grid-cols-2', 'gap-1', 'w-full');
+                        const statusLabel = document.createElement('p');
+                        statusLabel.className = 'mb-2 text-2xs font-medium text-foreground/60';
+                        statusLabel.textContent = @json(__('Generating image...'));
+                        pendingWrap.appendChild(statusLabel);
+
+                        const placeholdersWrapper = document.createElement('div');
+                        placeholdersWrapper.classList.add('lqd-image-placeholders-wrapper', 'grid', 'gap-1', 'w-full');
+                        if (imageCount > 1) {
+                            placeholdersWrapper.classList.add('grid-cols-2');
+                        } else {
+                            placeholdersWrapper.classList.add('grid-cols-1');
+                        }
+                        pendingWrap.appendChild(placeholdersWrapper);
 
                         for (let i = 0; i < imageCount; i++) {
                             const placeholderEl = document.createElement('figure');
 
                             placeholderEl.classList.add(
-                                'lqd-image-placeholder', 'lqd-shimmer-effect', 'inline-block', 'rounded-lg', 'border', 'border-foreground/5', 'relative',
-                                'overflow-hidden'
+                                'lqd-image-placeholder', 'lqd-shimmer-effect', 'relative', 'w-full', 'min-h-[180px]', 'rounded-lg',
+                                'border', 'border-foreground/10', 'bg-foreground/[0.04]', 'overflow-hidden'
                             );
                             placeholderEl.style.aspectRatio = CSSAspectRatioValue;
                             placeholderEl.setAttribute('data-index', i);
@@ -1051,12 +1440,12 @@ ${data.paths.map(imagePath => `![Generated Image](${imagePath})`)} \n
 
                         responseObj.placeholderEls = [
                             ...responseObj.placeholderEls ?? [],
-                            placeholdersWrapper
+                            pendingWrap
                         ];
 
                         responseObj.bubbleEl?.classList?.remove('loading');
 
-                        responseObj.chatContentContainerEl?.insertAdjacentElement('afterbegin', placeholdersWrapper);
+                        responseObj.chatContentContainerEl?.insertAdjacentElement('afterbegin', pendingWrap);
 
                         this.$nextTick(() => {
                             if ('scrollConversationArea' in window) {
@@ -1070,6 +1459,11 @@ ${data.paths.map(imagePath => `![Generated Image](${imagePath})`)} \n
                     // Handle generation started
                     handleImageGenerationStarted(responseObj) {
                         responseObj.bubbleEl?.classList.add('showing-status', 'generating-image');
+                        responseObj.chatContentContainerEl?.classList.add('w-full', 'max-w-full');
+
+                        const suggestionsContainer = responseObj.bubbleEl?.querySelector('.lqd-chat-bubble-suggestions');
+                        suggestionsContainer?.closest('.lqd-chat-bubble-foot')?.classList.add('hidden');
+
                         this.createImagePlaceholders(responseObj);
                     },
 
@@ -1088,59 +1482,195 @@ ${data.paths.map(imagePath => `![Generated Image](${imagePath})`)} \n
                             null;
                     },
 
+                    normalizeDownloadImageSrc(src) {
+                        if (! src || typeof src !== 'string') {
+                            return '';
+                        }
+
+                        const trimmed = src.trim();
+
+                        if (
+                            trimmed.startsWith('http://') ||
+                            trimmed.startsWith('https://') ||
+                            trimmed.startsWith('data:') ||
+                            trimmed.startsWith('blob:')
+                        ) {
+                            return trimmed;
+                        }
+
+                        if (trimmed.startsWith('//')) {
+                            return `${window.location.protocol}${trimmed}`;
+                        }
+
+                        return `${window.location.origin}/${trimmed.replace(/^\/+/, '')}`;
+                    },
+
+                    getBubbleImageSources(bubble) {
+                        if (! bubble) {
+                            return [];
+                        }
+
+                        const sources = [];
+                        bubble.querySelectorAll(
+                            '.chat-content img, .lqd-chat-image-grid img, .chat-content a[data-fslightbox="gallery"]'
+                        ).forEach(element => {
+                            const src = element.tagName === 'IMG'
+                                ? (element.currentSrc || element.getAttribute('src'))
+                                : element.getAttribute('href');
+
+                            const normalized = this.normalizeDownloadImageSrc(src);
+
+                            if (normalized && ! sources.includes(normalized)) {
+                                sources.push(normalized);
+                            }
+                        });
+
+                        return sources;
+                    },
+
+                    getImageDownloadFilename(src, index = 0) {
+                        if (typeof getImageDownloadName === 'function') {
+                            return getImageDownloadName(src, index);
+                        }
+
+                        try {
+                            const parsed = new URL(src, window.location.origin);
+                            const fileName = parsed.pathname.split('/').pop();
+
+                            return fileName || `image-${Date.now()}-${index + 1}.png`;
+                        } catch (error) {
+                            return `image-${Date.now()}-${index + 1}.png`;
+                        }
+                    },
+
+                    async downloadViaBlobUrl(url, fallbackFileName = '') {
+                        if (! url) {
+                            return false;
+                        }
+
+                        if (typeof downloadViaProtectedRoute === 'function') {
+                            return downloadViaProtectedRoute(url, fallbackFileName);
+                        }
+
+                        try {
+                            const response = await fetch(url, {
+                                method: 'GET',
+                                credentials: 'same-origin',
+                            });
+
+                            if (! response.ok) {
+                                const errorText = (await response.text())?.trim();
+                                if (errorText) {
+                                    toastr.error(errorText);
+                                }
+
+                                return false;
+                            }
+
+                            const blob = await response.blob();
+                            const contentDisposition = response.headers.get('Content-Disposition') || '';
+                            const fileName = typeof getFilenameFromContentDisposition === 'function'
+                                ? getFilenameFromContentDisposition(contentDisposition, fallbackFileName)
+                                : fallbackFileName;
+                            const objectUrl = URL.createObjectURL(blob);
+                            const link = document.createElement('a');
+                            link.href = objectUrl;
+                            link.download = fileName || fallbackFileName || `image-${Date.now()}.png`;
+                            link.rel = 'noopener';
+                            document.body.appendChild(link);
+                            link.click();
+                            document.body.removeChild(link);
+                            URL.revokeObjectURL(objectUrl);
+
+                            return true;
+                        } catch (error) {
+                            console.error('Blob download failed:', error);
+
+                            return false;
+                        }
+                    },
+
+                    buildChatImageDownloadUrl(imageUrl, messageId) {
+                        const routeInput = document.getElementById('chatDownloadImageUrl');
+                        const baseUrl = routeInput?.value || '/dashboard/user/openai/chat/download-image';
+                        const separator = baseUrl.includes('?') ? '&' : '?';
+                        const params = new URLSearchParams({
+                            message_id: String(messageId || ''),
+                            image_url: String(imageUrl || ''),
+                        });
+
+                        return `${baseUrl}${separator}${params.toString()}`;
+                    },
+
                     async downloadBubbleImages(event, buttonEl) {
                         const bubble = buttonEl.closest('.lqd-chat-ai-bubble');
-                        if (!bubble) {
+                        if (! bubble) {
                             console.warn('Could not find parent bubble');
                             return;
                         }
 
-                        const images = bubble.querySelectorAll('.chat-content img');
-                        if (images.length === 0) {
+                        const messageId = bubble.getAttribute('data-message-id');
+                        const imageSources = this.getBubbleImageSources(bubble);
+
+                        if (! imageSources.length) {
                             toastr.info(@json(__('No images found in this message')));
+
                             return;
                         }
 
-                        // Get Alpine data for loading state
                         const buttonData = Alpine.$data(buttonEl);
                         if (buttonData) {
                             buttonData.downloading = true;
                         }
 
+                        const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+                        const downloadUrlTemplate = @json(route('dashboard.user.generator.download-message-image', ['messageId' => '__MESSAGE_ID__', 'index' => '__INDEX__']));
+                        let downloadedCount = 0;
+
                         try {
-                            for (let i = 0; i < images.length; i++) {
-                                const img = images[i];
-                                const imageUrl = img.src;
+                            for (let i = 0; i < imageSources.length; i++) {
+                                const src = imageSources[i];
+                                const fallbackName = this.getImageDownloadFilename(src, i);
+                                let downloaded = false;
 
-                                if (!imageUrl) continue;
+                                if (messageId) {
+                                    const recordUrl = downloadUrlTemplate
+                                        .replace('__MESSAGE_ID__', String(messageId))
+                                        .replace('__INDEX__', String(i));
 
-                                // Fetch the image as a blob
-                                const response = await fetch(imageUrl);
-                                const blob = await response.blob();
+                                    downloaded = await this.downloadViaBlobUrl(recordUrl, fallbackName);
 
-                                // Create download link
-                                const url = window.URL.createObjectURL(blob);
-                                const link = document.createElement('a');
-                                link.href = url;
+                                    if (! downloaded) {
+                                        const protectedUrl = this.buildChatImageDownloadUrl(src, messageId);
+                                        downloaded = await this.downloadViaBlobUrl(protectedUrl, fallbackName);
+                                    }
+                                }
 
-                                // Extract filename from URL or generate one
-                                const urlPath = new URL(imageUrl).pathname;
-                                const filename = urlPath.split('/').pop() || `image-${i + 1}.png`;
-                                link.download = filename;
+                                if (! downloaded) {
+                                    downloaded = await this.downloadViaBlobUrl(src, fallbackName);
+                                }
 
-                                // Trigger download
-                                document.body.appendChild(link);
-                                link.click();
-                                document.body.removeChild(link);
-                                window.URL.revokeObjectURL(url);
+                                if (! downloaded && typeof triggerBrowserDownload === 'function') {
+                                    triggerBrowserDownload(src);
+                                    downloaded = true;
+                                }
 
-                                // Small delay between downloads if multiple images
-                                if (images.length > 1 && i < images.length - 1) {
-                                    await new Promise(resolve => setTimeout(resolve, 300));
+                                if (downloaded) {
+                                    downloadedCount++;
+                                }
+
+                                if (imageSources.length > 1 && i < imageSources.length - 1) {
+                                    await sleep(300);
                                 }
                             }
 
-                            toastr.success(@json(__('Downloaded')) + ` ${images.length} ` + @json(__('image(s)')));
+                            if (downloadedCount > 0) {
+                                toastr.success(
+                                    @json(__('Download started')) + ` (${downloadedCount} ` + @json(__('image(s)')) + `)`
+                                );
+                            } else {
+                                toastr.error(@json(__('Failed to download images')));
+                            }
                         } catch (error) {
                             console.error('Error downloading images:', error);
                             toastr.error(@json(__('Failed to download images')));

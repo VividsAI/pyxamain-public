@@ -25,6 +25,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Http\UploadedFile;
 
 class ChatbotTrainController extends Controller
 {
@@ -214,7 +215,7 @@ class ChatbotTrainController extends Controller
 
         $this->authorize('train', $chatbot);
 
-        /** @var \Illuminate\Http\UploadedFile $file */
+        /** @var UploadedFile $file */
         $file = $request->file('file');
 
         $extension = $file->guessExtension();

@@ -23,19 +23,9 @@ class YoutubeController extends Controller
         return $this->redirect($request, PlatformEnum::youtube);
     }
 
-    public function redirectYoutubeShorts(Request $request): RedirectResponse
-    {
-        return $this->redirect($request, PlatformEnum::youtube_shorts);
-    }
-
     public function callbackYoutube(Request $request): RedirectResponse
     {
         return $this->callback($request, PlatformEnum::youtube);
-    }
-
-    public function callbackYoutubeShorts(Request $request): RedirectResponse
-    {
-        return $this->callback($request, PlatformEnum::youtube_shorts);
     }
 
     private function redirect(Request $request, PlatformEnum $platform): RedirectResponse

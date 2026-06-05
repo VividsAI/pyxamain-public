@@ -7,12 +7,12 @@
     "file": "assets/lib.modern-DJaFKjpz.js",
     "name": "lib.modern"
   },
-  "_livewire.esm-CvVQJolS.js": {
-    "file": "assets/livewire.esm-CvVQJolS.js",
+  "_livewire.esm-CJWicNdV.js": {
+    "file": "assets/livewire.esm-CJWicNdV.js",
     "name": "livewire.esm"
   },
-  "_pusher-C01l7B8j.js": {
-    "file": "assets/pusher-C01l7B8j.js",
+  "_pusher-BpJcPF68.js": {
+    "file": "assets/pusher-BpJcPF68.js",
     "name": "pusher",
     "isDynamicEntry": true,
     "imports": [
@@ -20,7 +20,7 @@
     ]
   },
   "app/Extensions/Chatbot/resources/assets/scss/external-chatbot.scss": {
-    "file": "assets/external-chatbot-IKFVT4Q5.css",
+    "file": "assets/external-chatbot-DFXYQFlj.css",
     "src": "app/Extensions/Chatbot/resources/assets/scss/external-chatbot.scss",
     "isEntry": true,
     "names": [
@@ -42,45 +42,45 @@
     "src": "public/themes/sleek/assets/img/bg/bg.png"
   },
   "resources/views/default/js/app.js": {
-    "file": "assets/app-7Q4MP2cf.js",
+    "file": "assets/app-C0T5Tmao.js",
     "name": "app",
     "src": "resources/views/default/js/app.js",
     "isEntry": true,
     "imports": [
-      "_livewire.esm-CvVQJolS.js",
+      "_livewire.esm-CJWicNdV.js",
       "_clipboard-BQX7ac_R.js",
       "_lib.modern-DJaFKjpz.js"
     ],
     "dynamicImports": [
       "node_modules/laravel-echo/dist/echo.js",
-      "_pusher-C01l7B8j.js"
+      "_pusher-BpJcPF68.js"
     ]
   },
   "resources/views/default/js/chatbotApp.js": {
-    "file": "assets/chatbotApp-QRDyfL7j.js",
+    "file": "assets/chatbotApp-DXmo8bHR.js",
     "name": "chatbotApp",
     "src": "resources/views/default/js/chatbotApp.js",
     "isEntry": true,
     "imports": [
-      "_livewire.esm-CvVQJolS.js",
+      "_livewire.esm-CJWicNdV.js",
       "_clipboard-BQX7ac_R.js"
     ],
     "css": [
-      "assets/chatbotApp-Cgn6ylCF.css"
+      "assets/chatbotApp-C96KlifF.css"
     ]
   },
   "resources/views/default/js/voiceChatbot.js": {
-    "file": "assets/voiceChatbot-BDtJUPel.js",
+    "file": "assets/voiceChatbot-U9bAetT4.js",
     "name": "voiceChatbot",
     "src": "resources/views/default/js/voiceChatbot.js",
     "isEntry": true,
     "imports": [
-      "_livewire.esm-CvVQJolS.js",
+      "_livewire.esm-CJWicNdV.js",
       "_lib.modern-DJaFKjpz.js"
     ]
   },
   "resources/views/default/scss/dashboard.scss": {
-    "file": "assets/dashboard-CC-z1_vc.css",
+    "file": "assets/dashboard-DCbI9war.css",
     "src": "resources/views/default/scss/dashboard.scss",
     "isEntry": true,
     "names": [
@@ -88,7 +88,7 @@
     ]
   },
   "resources/views/default/scss/landing-page.scss": {
-    "file": "assets/landing-page-CFp8hctJ.css",
+    "file": "assets/landing-page-DjPK6b9a.css",
     "src": "resources/views/default/scss/landing-page.scss",
     "isEntry": true,
     "names": [
@@ -105,30 +105,30 @@
     ]
   },
   "resources/views/sleek/js/app.js": {
-    "file": "assets/app-DPsBOb3s.js",
+    "file": "assets/app-BZ_-dAlC.js",
     "name": "app",
     "src": "resources/views/sleek/js/app.js",
     "isEntry": true,
     "imports": [
       "resources/views/default/js/app.js",
-      "_livewire.esm-CvVQJolS.js",
+      "_livewire.esm-CJWicNdV.js",
       "_clipboard-BQX7ac_R.js",
       "_lib.modern-DJaFKjpz.js"
     ]
   },
   "resources/views/sleek/js/chatbotApp.js": {
-    "file": "assets/chatbotApp-DdPJjmDT.js",
+    "file": "assets/chatbotApp-H0vUGIVv.js",
     "name": "chatbotApp",
     "src": "resources/views/sleek/js/chatbotApp.js",
     "isEntry": true,
     "imports": [
       "resources/views/default/js/chatbotApp.js",
-      "_livewire.esm-CvVQJolS.js",
+      "_livewire.esm-CJWicNdV.js",
       "_clipboard-BQX7ac_R.js"
     ]
   },
   "resources/views/sleek/scss/dashboard.scss": {
-    "file": "assets/dashboard-BDji7wCR.css",
+    "file": "assets/dashboard-xRKo7hod.css",
     "src": "resources/views/sleek/scss/dashboard.scss",
     "isEntry": true,
     "names": [
@@ -136,7 +136,7 @@
     ]
   },
   "resources/views/sleek/scss/landing-page.scss": {
-    "file": "assets/landing-page-CFp8hctJ.css",
+    "file": "assets/landing-page-DjPK6b9a.css",
     "src": "resources/views/default/scss/landing-page.scss",
     "isEntry": true,
     "names": [
@@ -145,30 +145,30 @@
     ]
   },
   "resources/views/social-media-dashboard/js/app.js": {
-    "file": "assets/app-CWwEQ9Je.js",
+    "file": "assets/app-CRD-QBJQ.js",
     "name": "app",
     "src": "resources/views/social-media-dashboard/js/app.js",
     "isEntry": true,
     "imports": [
       "resources/views/default/js/app.js",
-      "_livewire.esm-CvVQJolS.js",
+      "_livewire.esm-CJWicNdV.js",
       "_clipboard-BQX7ac_R.js",
       "_lib.modern-DJaFKjpz.js"
     ]
   },
   "resources/views/social-media-dashboard/js/chatbotApp.js": {
-    "file": "assets/chatbotApp-KqlEIDEb.js",
+    "file": "assets/chatbotApp-DANmRamr.js",
     "name": "chatbotApp",
     "src": "resources/views/social-media-dashboard/js/chatbotApp.js",
     "isEntry": true,
     "imports": [
       "resources/views/default/js/chatbotApp.js",
-      "_livewire.esm-CvVQJolS.js",
+      "_livewire.esm-CJWicNdV.js",
       "_clipboard-BQX7ac_R.js"
     ]
   },
   "resources/views/social-media-dashboard/scss/dashboard.scss": {
-    "file": "assets/dashboard-3ZbmlYyo.css",
+    "file": "assets/dashboard-BOLMibEA.css",
     "src": "resources/views/social-media-dashboard/scss/dashboard.scss",
     "isEntry": true,
     "names": [
@@ -176,7 +176,7 @@
     ]
   },
   "resources/views/social-media-dashboard/scss/landing-page.scss": {
-    "file": "assets/landing-page-LUYSuyYb.css",
+    "file": "assets/landing-page-DP9mQK3g.css",
     "src": "resources/views/social-media-dashboard/scss/landing-page.scss",
     "isEntry": true,
     "names": [

@@ -105,9 +105,16 @@
             document.querySelector('.total_percent span').innerText = percent;
         }
 
+        function getEditorContent() {
+            const contentScan = $("#content_scan");
+            return {
+                html: contentScan.html(),
+                text: contentScan.text().trim(),
+            };
+        }
+
         function updateWordCount() {
-            let contentScan = $("#content_scan");
-            let text = contentScan.text().trim();
+            const { text } = getEditorContent();
             $('#content_length').text(text.length + ' / 20000');
         }
         document.addEventListener("DOMContentLoaded", function() {
@@ -133,7 +140,8 @@
             var reanalyzSeoBtn = document.querySelector('#reanalys_btn');
             var seoReportSection = document.querySelector('#seo_report');
 
-            var resultText = $("#content_scan").html();
+            const editorContent = getEditorContent();
+            var resultText = editorContent.html;
             let topic = $("#keyword");
             let type = $("#type");
 
@@ -141,11 +149,11 @@
                 toastr.warning('Please enter the keyword/topic.');
                 return false;
             }
-            if (resultText.length == 0) {
+            if (editorContent.text.length == 0) {
                 toastr.warning('Please enter content.');
                 return false;
             }
-            if (resultText.length > 20000) {
+            if (editorContent.text.length > 20000) {
                 toastr.warning('The length of content should be 20000 characters or less.');
                 return false;
             }
@@ -184,8 +192,9 @@
                     improveSeoBtn.classList.remove('hidden');
                     reanalyzSeoBtn.classList.remove('hidden');
                 },
-                error: function(data) {
-                    console.log(data);
+                error: function(xhr) {
+                    const message = xhr.responseJSON?.message ?? '{{ __('Something went wrong. Please try again.') }}';
+                    toastr.error(message);
                     $('#analys_btn').prop('disabled', false);
                     spinner.classList.add('hidden');
                     Alpine.store('appLoadingIndicator').hide();

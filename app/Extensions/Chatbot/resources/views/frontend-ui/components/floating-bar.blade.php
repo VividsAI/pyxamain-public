@@ -16,7 +16,7 @@
         x-transition
     >
         <button
-            class="group flex flex-col items-center justify-center gap-2 px-3 py-1 text-center text-[12px]/none font-medium transition-all sm:px-4 [&.active]:underline [&.active]:underline-offset-2"
+            class="group flex flex-col items-center justify-center gap-1.5 border-0 bg-transparent px-3 py-1 text-center text-[12px] font-medium text-black/55 shadow-none outline-none transition-colors hover:text-black/85 sm:px-4 [&.active]:font-semibold [&.active]:text-[--lqd-ext-chat-primary]"
             :class="{ 'active': currentView === 'welcome' }"
             type="button"
             @click.prevent="toggleView('welcome')"
@@ -41,7 +41,7 @@
         </button>
 
         <button
-            class="group flex flex-col items-center justify-center gap-2 px-3 py-1 text-center text-[12px]/none font-medium transition-all sm:px-4 [&.active]:underline [&.active]:underline-offset-2"
+            class="group flex flex-col items-center justify-center gap-1.5 border-0 bg-transparent px-3 py-1 text-center text-[12px] font-medium text-black/55 shadow-none outline-none transition-colors hover:text-black/85 sm:px-4 [&.active]:font-semibold [&.active]:text-[--lqd-ext-chat-primary]"
             :class="{ 'active': currentView === 'conversations-list' }"
             type="button"
             @click.prevent="toggleView('conversations-list')"
@@ -65,7 +65,7 @@
 
         @if ($is_editor || (isset($chatbot) && $chatbot->is_articles))
             <button
-                class="group flex flex-col items-center justify-center gap-2 px-3 py-1 text-center text-[12px]/none font-medium transition-all sm:px-4 [&.active]:underline [&.active]:underline-offset-2"
+                class="group flex flex-col items-center justify-center gap-1.5 border-0 bg-transparent px-3 py-1 text-center text-[12px] font-medium text-black/55 shadow-none outline-none transition-colors hover:text-black/85 sm:px-4 [&.active]:font-semibold [&.active]:text-[--lqd-ext-chat-primary]"
                 @if ($is_editor) x-show="activeChatbot?.is_articles" @endif
                 :class="{ 'active': currentView === 'articles-list' }"
                 type="button"

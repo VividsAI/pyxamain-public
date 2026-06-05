@@ -69,6 +69,19 @@ class AiImageProModel extends Model
     ];
 
     /**
+     * Sum of model credits spent on completed AI Image Pro generations (non-unlimited). Credits are deducted
+     * when the job is queued; `image_credits_restored_at` is only set when a failed job refunds the user.
+     */
+    public static function getTotalImageCreditsUsedByUserId(int $userId): int
+    {
+        return (int) self::query()
+            ->where('user_id', $userId)
+            ->where('status', AiImageStatusEnum::COMPLETED)
+            ->where('is_unlimited_model', false)
+            ->sum('model_credit_cost');
+    }
+
+    /**
      * Get the user who created this image.
      */
     public function user(): BelongsTo
@@ -186,8 +199,9 @@ class AiImageProModel extends Model
                 'status'           => $isComplete
                     ? AiImageStatusEnum::COMPLETED
                     : AiImageStatusEnum::PROCESSING,
-                'metadata'     => array_merge($record->metadata ?? [], $metadata),
-                'completed_at' => $isComplete ? now() : null,
+                'error_message'    => $isComplete ? null : $record->error_message,
+                'metadata'         => array_merge($record->metadata ?? [], $metadata),
+                'completed_at'     => $isComplete ? now() : null,
             ]);
         });
     }

@@ -21,8 +21,9 @@
                         $ec = json_decode($ec, true) ?? [];
                     }
                     $fal = $ec['fal_ai'] ?? [];
+                    $piapi = $ec['piapi'] ?? [];
                     $fluxUnlimited = !empty($fal['flux/schnell']['isUnlimited']);
-                    $mjUnlimited = !empty($fal['features/mj-api-fast']['isUnlimited']);
+                    $mjUnlimited = !empty($piapi['midjourney']['isUnlimited']) || !empty($fal['features/mj-api-fast']['isUnlimited']);
                     if ($fluxUnlimited && $mjUnlimited) {
                         $imageCreditsUnlimitedNote = __('Flux & Midjourney are Unlimited.');
                     } elseif ($fluxUnlimited) {

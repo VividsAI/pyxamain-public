@@ -282,12 +282,23 @@
                             </div>
 
                             <p class="m-0 text-3xs font-medium opacity-60">
-                                @lang('Max :max files, :maxSize MB each.', [
+                                @lang('You can upload up to :max files at once, :maxSize MB each.', [
                                     'max' => setting('media_max_files', 5),
                                     'maxSize' => setting('media_max_size', 25),
                                 ])
-                                <br>
                             </p>
+                            @php
+                                $showAiChatReadableFormats =
+                                    request()->is('*dashboard/user/openai/chat/pro/chat*') ||
+                                    str_contains((string) url()->previous(), 'chat/pro/chat') ||
+                                    str_contains((string) request()->header('referer'), 'chat/pro/chat');
+                                $aiChatReadableFormatsLabel = strtoupper(str_replace(',', ', ', setting('media_allowed_types', 'png,jpg,jpeg,gif,webp,pdf,doc,docx,csv,xls,xlsx,txt,cpp,h')));
+                            @endphp
+                            @if ($showAiChatReadableFormats)
+                                <p class="m-0 text-3xs font-medium opacity-60">
+                                    {{ __('AI chat readable formats: :types.', ['types' => $aiChatReadableFormatsLabel]) }}
+                                </p>
+                            @endif
                         </div>
                     </div>
                 </div>
@@ -446,12 +457,14 @@
                     <div
                         class="grid grid-cols-2 items-center gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6"
                         wire:loading.class="opacity-50"
+                        wire:key="videos-grid-page-{{ $currentPage }}"
                     >
                         @forelse ($videos as $video)
                             @php
                                 $isDisabledVideo = $this->isCardDisabled('video', $this->allowedTypes);
                             @endphp
                             <div
+                                wire:key="video-card-{{ $currentPage }}-{{ md5((string) $video->id) }}"
                                 class="{{ in_array((string) $video->id, $selectedVideos ?? [], true) ? 'outline outline-[3px] outline-accent' : '' }} {{ $isDisabledVideo ? 'pointer-events-none opacity-30 bg-gray-50 border-gray-200 cursor-not-allowed filter grayscale' : 'cursor-pointer hover:bg-gray-100 hover:shadow-md hover:border-gray-300' }} group relative w-fit items-center justify-center overflow-hidden rounded-lg border p-2.5 transition-all duration-200"
                                 @if (!$isDisabledVideo && $allowMultipleSelection) wire:click="toggleSelect('video', '{{ $video->id }}')"
 								@elseif (!$isDisabledVideo)
@@ -611,7 +624,8 @@
                             <x-button
                                 variant="secondary"
                                 size="sm"
-                                wire:click="goToPage({{ $page - 1 }})"
+                                type="button"
+                                wire:click.prevent="goToPage({{ $page - 1 }})"
                                 :disabled="$page <= 1"
                             >
                                 @lang('Previous')
@@ -622,7 +636,8 @@
                             <x-button
                                 variant="secondary"
                                 size="sm"
-                                wire:click="goToPage({{ $page + 1 }})"
+                                type="button"
+                                wire:click.prevent="goToPage({{ $page + 1 }})"
                                 :disabled="$page >= $videosTotalPages"
                             >
                                 @lang('Next')
@@ -814,7 +829,7 @@
                     @if (!empty($searchTerm))
                         <div class="mb-4 text-sm text-gray-600">
                             @if ($stockImages->count() > 0)
-                                @lang('Found :count stock images for', ['count' => $stockImages->count()]) "<strong>{{ $searchTerm }}</strong>"
+                                @lang('Found :count stock images for', ['count' => $totalStockImagesCount ?? $stockImages->count()]) "<strong>{{ $searchTerm }}</strong>"
                             @else
                                 @lang('No stock images found for') "<strong>{{ $searchTerm }}</strong>"
                             @endif
@@ -883,6 +898,37 @@
                             </div>
                         @endforelse
                     </div>
+
+                    {{-- Pagination --}}
+                    @php
+                        $perPageSafe = max(1, (int) ($perPage ?? 1));
+                        $total = (int) ($totalStockImagesCount ?? $stockImages->count());
+                        $stockImagesTotalPages = (int) max(1, ceil($total / $perPageSafe));
+                        $page = max(1, (int) ($currentPage ?? 1));
+                    @endphp
+                    @if ($stockImagesTotalPages > 1)
+                        <div class="mt-4 flex flex-wrap items-center justify-center gap-2 border-t border-gray-200 pt-4">
+                            <x-button
+                                variant="secondary"
+                                size="sm"
+                                wire:click="goToPage({{ $page - 1 }})"
+                                :disabled="$page <= 1"
+                            >
+                                @lang('Previous')
+                            </x-button>
+                            <span class="px-2 text-sm text-gray-600">
+                                @lang('Page :current of :total', ['current' => $page, 'total' => $stockImagesTotalPages])
+                            </span>
+                            <x-button
+                                variant="secondary"
+                                size="sm"
+                                wire:click="goToPage({{ $page + 1 }})"
+                                :disabled="$page >= $stockImagesTotalPages"
+                            >
+                                @lang('Next')
+                            </x-button>
+                        </div>
+                    @endif
 
                     {{-- Loading spinner --}}
                     <div
@@ -953,7 +999,7 @@
                     @if (!empty($searchTerm))
                         <div class="mb-4 text-sm text-gray-600">
                             @if ($stockVideos->count() > 0)
-                                @lang('Found :count stock videos for', ['count' => $stockVideos->count()]) "<strong>{{ $searchTerm }}</strong>"
+                                @lang('Found :count stock videos for', ['count' => $totalStockVideosCount ?? $stockVideos->count()]) "<strong>{{ $searchTerm }}</strong>"
                             @else
                                 @lang('No stock videos found for') "<strong>{{ $searchTerm }}</strong>"
                             @endif
@@ -1101,6 +1147,37 @@
                             </div>
                         @endforelse
                     </div>
+
+                    {{-- Pagination --}}
+                    @php
+                        $perPageSafe = max(1, (int) ($perPage ?? 1));
+                        $total = (int) ($totalStockVideosCount ?? $stockVideos->count());
+                        $stockVideosTotalPages = (int) max(1, ceil($total / $perPageSafe));
+                        $page = max(1, (int) ($currentPage ?? 1));
+                    @endphp
+                    @if ($stockVideosTotalPages > 1)
+                        <div class="mt-4 flex flex-wrap items-center justify-center gap-2 border-t border-gray-200 pt-4">
+                            <x-button
+                                variant="secondary"
+                                size="sm"
+                                wire:click="goToPage({{ $page - 1 }})"
+                                :disabled="$page <= 1"
+                            >
+                                @lang('Previous')
+                            </x-button>
+                            <span class="px-2 text-sm text-gray-600">
+                                @lang('Page :current of :total', ['current' => $page, 'total' => $stockVideosTotalPages])
+                            </span>
+                            <x-button
+                                variant="secondary"
+                                size="sm"
+                                wire:click="goToPage({{ $page + 1 }})"
+                                :disabled="$page >= $stockVideosTotalPages"
+                            >
+                                @lang('Next')
+                            </x-button>
+                        </div>
+                    @endif
 
                     {{-- Loading spinner --}}
                     <div

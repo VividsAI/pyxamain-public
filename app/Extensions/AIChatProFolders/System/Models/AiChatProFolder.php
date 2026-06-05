@@ -11,6 +11,7 @@ class AiChatProFolder extends Model
     protected $fillable = [
         'created_by',
         'name',
+        'type',
     ];
 
     protected $casts = [

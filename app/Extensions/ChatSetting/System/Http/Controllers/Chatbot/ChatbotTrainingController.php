@@ -127,7 +127,19 @@ class ChatbotTrainingController extends Controller
         }
 
         $request->validate([
-            'file' => 'required|mimes:pdf,xls,xlsx,csv',
+            'file' => [
+                'required',
+                'file',
+                'max:25600',
+                function (string $attribute, $value, \Closure $fail): void {
+                    $allowed = ['pdf', 'xls', 'xlsx', 'csv'];
+                    $extension = strtolower($value->getClientOriginalExtension());
+
+                    if (! in_array($extension, $allowed, true)) {
+                        $fail(__('The file field must be a file of type: pdf, xls, xlsx, csv.'));
+                    }
+                },
+            ],
         ]);
 
         $file = $request->file('file');
@@ -243,6 +255,12 @@ class ChatbotTrainingController extends Controller
             $chatbot->trainingData()->pluck('id')->toArray()
         );
 
+        $targetedDataIds = array_keys($data);
+        $remainingWaitingCount = ChatBotData::query()
+            ->whereIn('id', $targetedDataIds)
+            ->where('status', '!=', 'trained')
+            ->count();
+
         $type = $request->get('type');
 
         $matchView = match ($type) {
@@ -257,10 +275,13 @@ class ChatbotTrainingController extends Controller
         ]);
 
         return response()->json([
+            'status'  => $remainingWaitingCount > 0 ? 'error' : 'success',
             'content' => view($matchView, [
                 'items' => $chatbot->data()->where('type', $request->get('type'))->get(),
             ])->render(),
-            'message' => trans('Training Completed successfully.'),
+            'message' => $remainingWaitingCount > 0
+                ? trans('Training completed, but some items are still waiting. Please retry those specific items.')
+                : trans('Training Completed successfully.'),
         ]);
     }
 

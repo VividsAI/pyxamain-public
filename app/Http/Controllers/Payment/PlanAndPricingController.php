@@ -102,6 +102,8 @@ class PlanAndPricingController extends Controller
                     'categories' => EntityStats::all(),
                     'plan'       => $plan,
                     'user'       => $plan ? null : $user,
+                    'video_credits' => $plan ? null : (int) ($user?->video_credits ?? 0),
+                    'image_credits' => $plan ? null : (int) ($user?->image_credits ?? 0),
                 ])->render();
             }
         );

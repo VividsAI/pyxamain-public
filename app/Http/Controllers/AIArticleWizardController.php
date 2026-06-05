@@ -272,10 +272,34 @@ class AIArticleWizardController extends Controller
     public function generateOutlines(Request $request)
     {
         try {
-            $prompt = "The keywords of article are $request->keywords.  Generate different outlines( Each outline must has only $request->subcount subtitles(Without number for order, subtitles are not keywords)) $request->count times. The depth is 1. in '$request->language' language. Must not write any description. Result must be json data, Every subtitle is sentence or phrase string. This is result format: [[subtitle1(string), subtitle2(string), subtitle3(string), ... , subtitle-$request->subcount(string)], [subtitle1(string), subtitle2(string), subtitle3(string), ... , subtitle-$request->subcount(string)], ... ,[subtitle1(string), subtitle2(string), subtitle3(string), ..., subtitle-$request->subcount (string)].  Must not write ```json";
-            if ($request->topic !== '') {
-                $prompt = "The subject of article is $request->topic. Generate different outlines( Each outline must has only $request->subcount subtitles(Without number for order, subtitles are not keywords)) $request->count times. The depth is 1" . ". in '$request->language' language. Must not write any description. Result must be json data, Every subtitle is sentence or phrase string. This is result format: [[subtitle1(string), subtitle2(string), subtitle3(string), ... , subtitle-$request->subcount(string)], [subtitle1(string), subtitle2(string), subtitle3(string), ... , subtitle-$request->subcount(string)], ... ,[subtitle1(string), subtitle2(string), subtitle3(string), ..., subtitle-$request->subcount (string)]].  Must not write ```json";
+            $topic = trim((string) $request->input('topic', ''));
+            $title = trim((string) $request->input('title', ''));
+            $keywords = trim((string) $request->input('keywords', ''));
+            $language = trim((string) $request->input('language', 'English'));
+            $outlineCount = max(1, (int) $request->input('count', 1));
+            $subtitleCount = max(1, (int) $request->input('subcount', 1));
+
+            $context = $topic !== ''
+                ? "topic: \"$topic\""
+                : ($title !== ''
+                    ? "title: \"$title\""
+                    : ($keywords !== ''
+                        ? "keywords: \"$keywords\""
+                        : null));
+
+            if ($context === null) {
+                return response()->json([
+                    'message' => 'Please provide a topic, title, or keywords to generate outlines.',
+                ], 422);
             }
+
+            $prompt = "Generate $outlineCount different article outlines for this context: $context. "
+                . "Each outline must contain exactly $subtitleCount subtitles. "
+                . "Every subtitle must be directly relevant to the provided context. "
+                . "Do not use numbering, bullet markers, or generic placeholders. "
+                . "Write in $language. "
+                . "Return only valid JSON in this exact shape: [[\"subtitle 1\", \"subtitle 2\"], [\"subtitle 1\", \"subtitle 2\"]]. "
+                . "Do not include markdown fences or any extra text.";
             $chatBot = $this->getDefaultOpenAiWordModel();
             $driver = Entity::driver($chatBot);
             $driver->redirectIfNoCreditBalance();
@@ -493,11 +517,15 @@ class AIArticleWizardController extends Controller
     {
         $driver = Entity::driver($defaultModel)->inputImageCount($count)->calculateCredit();
         $driver->redirectIfNoCreditBalance();
+        $requestedCount = $count;
+        // Pixabay API accepts per_page in range 3..200.
+        // Keep user-facing behavior (1-2 images) by fetching at least 3 then slicing locally.
+        $perPage = max(3, $count);
 
         $image_storage = $this->settings_two->ai_image_storage;
         $client = new Client;
         $apiKey = setting('pixabay_api_key');
-        $url = "https://pixabay.com/api/?key=$apiKey&q=$prompt&image_type=photo&per_page=$count";
+        $url = "https://pixabay.com/api/?key=$apiKey&q=$prompt&image_type=photo&per_page=$perPage";
         $response = $client->request('GET', $url, [
             'headers' => [
                 'Accept' => 'application/json',
@@ -527,8 +555,8 @@ class AIArticleWizardController extends Controller
                     $path = "/$path";
                 }
                 $paths[] = $path;
-                $count--;
-                if ($count === 0) {
+                $requestedCount--;
+                if ($requestedCount === 0) {
                     break;
                 }
             }

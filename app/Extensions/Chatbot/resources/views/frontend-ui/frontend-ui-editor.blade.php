@@ -1,5 +1,5 @@
 @push('before-head-close')
-    @vite('app/Extensions/Chatbot/resources/assets/scss/external-chatbot.scss')
+    @include('chatbot::frontend-ui.partials.styles')
     <link
         rel="stylesheet"
         href="{{ custom_theme_url('/assets/libs/picmo/picmo.min.css') }}"

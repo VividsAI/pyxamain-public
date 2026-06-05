@@ -14,6 +14,11 @@ class ChatbotConversationResource extends JsonResource
 {
     public function toArray(Request $request): array|Arrayable|JsonSerializable
     {
+        $chatbotUuid = $request->route('chatbot')?->getAttribute('uuid')
+            ?? ($this->relationLoaded('chatbot') ? $this->chatbot?->getAttribute('uuid') : null);
+
+        $sessionId = $request->route('sessionId') ?? $this->getAttribute('session_id');
+
         return [
             'id'                      => $this->getAttribute('id'),
             'ip_address'              => $this->getAttribute('ip_address'),
@@ -39,8 +44,8 @@ class ChatbotConversationResource extends JsonResource
             'created_at' => $this->getAttribute('created_at')->timezone($this->timezone()),
             'routes'     => [
                 'messages' => route('api.v2.chatbot.conversion.messages', [
-                    'chatbot'             => $request->route('chatbot')?->getAttribute('uuid'),
-                    'sessionId'           => $request->route('sessionId'),
+                    'chatbot'             => $chatbotUuid,
+                    'sessionId'           => $sessionId,
                     'chatbotConversation' => $this->getAttribute('id'),
                 ]),
             ],

@@ -475,6 +475,12 @@ export default (options = {}) => {
 						return;
 					}
 
+					if (typeof data.image_credits === 'number') {
+						window.dispatchEvent(new CustomEvent('image-credits-updated', {
+							detail: { image_credits: data.image_credits },
+						}));
+					}
+
 					if (data?.data?.status === 'CREATED' || data?.data?.status === 'IN_PROGRESS') {
 						this.task = true;
 
@@ -562,6 +568,12 @@ export default (options = {}) => {
 					this.task = false;
 					this.busy = false;
 					throw new Error(data.message);
+				}
+
+				if (typeof data.image_credits === 'number') {
+					window.dispatchEvent(new CustomEvent('image-credits-updated', {
+						detail: { image_credits: data.image_credits },
+					}));
 				}
 
 				if (data.data.status === 'COMPLETED') {
