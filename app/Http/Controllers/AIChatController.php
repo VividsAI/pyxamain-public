@@ -325,6 +325,8 @@ class AIChatController extends Controller
 
     public function openAIChat($slug = null)
     {
+        abort_if($slug === 'ai_vision', 404);
+
         if (MarketplaceHelper::isRegistered('ai-chat-pro')) {
             if (in_array(setting('ai_chat_display_type', 'menu'), ['ai_chat', 'both']) || str_contains(url()->previous(), 'chat/pro/chat')) {
                 return redirect()->route('dashboard.user.openai.chat.pro.index', ['slug' => $slug]);

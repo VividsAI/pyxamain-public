@@ -327,7 +327,7 @@
 					x-bind:data-active="activeGenerator === 'gpt-image-1.5'"
 					@click="changeActiveGenerator('gpt-image-1.5')"
 				>
-					{{ __('GPT Image') }}
+					{{ __('GPT Image (Image to Image)') }}
 				</x-button>
 				<x-button
 					class="lqd-image-generator-tabs-trigger px-3 py-1.5 text-xs font-semibold text-heading-foreground hover:shadow-none [&.active]:bg-foreground/10"
@@ -340,7 +340,7 @@
 					x-bind:data-active="activeGenerator === 'gpt-image-1.5-t2i'"
 					@click="changeActiveGenerator('gpt-image-1.5-t2i')"
 				>
-					{{ __('GPT Image (T2I)') }}
+					{{ __('GPT Image (Text to Image)') }}
 				</x-button>
 				<x-button
 					class="lqd-image-generator-tabs-trigger px-3 py-1.5 text-xs font-semibold text-heading-foreground hover:shadow-none [&.active]:bg-foreground/10"

@@ -35,6 +35,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use JsonException;
+use OpenAI\Exceptions\ErrorException as OpenAIErrorException;
 use OpenAI\Laravel\Facades\OpenAI as FacadesOpenAI;
 use Random\RandomException;
 use RuntimeException;
@@ -42,6 +43,9 @@ use Throwable;
 
 class AIController extends Controller
 {
+    /** OpenAI Whisper API max upload size (25 MB). */
+    private const WHISPER_MAX_FILE_SIZE_KB = 25600;
+
     protected $client;
 
     protected $settings;
@@ -786,6 +790,10 @@ class AIController extends Controller
 
     public function audioOutput($file, $post, $user)
     {
+        request()->validate([
+            'file' => 'required|file|max:' . self::WHISPER_MAX_FILE_SIZE_KB,
+        ]);
+
         $driver = Entity::driver(EntityEnum::WHISPER_1);
         $driver->redirectIfNoCreditBalance();
         $path = 'uploads/audio/';
@@ -804,11 +812,34 @@ class AIController extends Controller
         $file->move($path, $file_name);
         $fullPath = $path . $file_name;
 
-        $response = FacadesOpenAI::audio()->transcribe([
-            'file'            => fopen($fullPath, 'rb'),
-            'model'           => EntityEnum::WHISPER_1->value,
-            'response_format' => 'verbose_json',
-        ]);
+        try {
+            $response = FacadesOpenAI::audio()->transcribe([
+                'file'            => fopen($fullPath, 'rb'),
+                'model'           => EntityEnum::WHISPER_1->value,
+                'response_format' => 'verbose_json',
+            ]);
+        } catch (OpenAIErrorException $e) {
+            @unlink($fullPath);
+
+            $message = str_contains($e->getMessage(), 'Maximum content size limit')
+                ? __('Audio file exceeds the 25 MB limit. Please upload a smaller file.')
+                : __('Speech to text failed. Please try again.');
+
+            return response()->json([
+                'status'  => 'error',
+                'errors'  => [$message],
+                'message' => $message,
+            ], 413);
+        } catch (Throwable $e) {
+            @unlink($fullPath);
+            Log::error('Speech to text failed', ['exception' => $e]);
+
+            return response()->json([
+                'status'  => 'error',
+                'errors'  => [__('Speech to text failed. Please try again.')],
+                'message' => __('Speech to text failed. Please try again.'),
+            ], 500);
+        }
 
         $text = $response->text;
 

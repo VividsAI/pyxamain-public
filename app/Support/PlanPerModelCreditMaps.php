@@ -23,8 +23,10 @@ class PlanPerModelCreditMaps
             'gpt-5.4-mini'             => 50_000,
             'gpt-5.4'                  => 500_000,
             'deepseek-reasoner'        => 100_000,
+            'deepseek-v4-pro'          => 150_000,
             'claude-sonnet-4-6'        => 200_000,
             'gemini-3.1-pro-preview'   => 300_000,
+            'gemini-3.5-flash'         => 200_000,
             'elevenlabs'               => 75,
             'isolator'                 => 10_000,
             'serper'                   => 100_000,
@@ -79,6 +81,40 @@ class PlanPerModelCreditMaps
                 'google/imagen4-fast/2'               => 8,
                 'google/imagen4-fast/3'               => 12,
                 'google/imagen4-fast/4'               => 16,
+                'flux1-kontext-pro'                   => 4,
+                'flux1-kontext-max'                    => 8,
+                'wan/2-7-image-pro-1k'                => 5,
+                'wan/2-7-image-pro-2k'                => 5,
+                'wan/2-7-image-pro-4k'                => 12,
+            ],
+        ];
+    }
+
+    /**
+     * FLUX.1 Kontext + Wan 2.7 Image Pro credits (fal_ai engine).
+     * Used by plan/user maintenance commands to merge into existing records.
+     *
+     * @return array<string, array<string, float|int>>
+     */
+    public static function fluxKontextAndWan27ImageProCredits(): array
+    {
+        return [
+            'fal_ai' => [
+                'gpt-image-2-text-to-image-1k' => 3,
+                'gpt-image-2-text-to-image-2k' => 5,
+                'gpt-image-2-text-to-image-4k' => 8,
+                'gpt-image-2-image-to-image-1k' => 3,
+                'gpt-image-2-image-to-image-2k' => 5,
+                'gpt-image-2-image-to-image-4k' => 8,
+                'seedream/5-lite-text-to-image-basic' => 6,
+                'seedream/5-lite-text-to-image-high' => 6,
+                'seedream/5-lite-image-to-image-basic' => 6,
+                'seedream/5-lite-image-to-image-high' => 6,
+                'flux1-kontext-pro'    => 4,
+                'flux1-kontext-max'    => 8,
+                'wan/2-7-image-pro-1k' => 5,
+                'wan/2-7-image-pro-2k' => 5,
+                'wan/2-7-image-pro-4k' => 12,
             ],
         ];
     }
@@ -194,6 +230,49 @@ class PlanPerModelCreditMaps
                 'fal-ai/sora-2/text-to-video/pro-1080-4'       => 400,
                 'fal-ai/sora-2/text-to-video/pro-1080-8'       => 800,
                 'fal-ai/sora-2/text-to-video/pro-1080-12'      => 1200,
+                ...self::happyhorseWan27AndGeminiOmniVideoCredits()['fal_ai'],
+            ],
+        ];
+    }
+
+    /**
+     * HappyHorse, Wan 2.7 video, and Gemini Omni Video credits (fal_ai engine).
+     * Used by user/plan maintenance commands to merge into existing records.
+     *
+     * @return array<string, array<string, float|int>>
+     */
+    public static function happyhorseWan27AndGeminiOmniVideoCredits(): array
+    {
+        return [
+            'fal_ai' => [
+                'happyhorse/text-to-video-720p'       => 28,
+                'happyhorse/text-to-video-1080p'      => 48,
+                'happyhorse/image-to-video-720p'      => 28,
+                'happyhorse/image-to-video-1080p'     => 48,
+                'happyhorse/reference-to-video-720p'  => 28,
+                'happyhorse/reference-to-video-1080p' => 48,
+                'happyhorse/video-edit-720p'          => 28,
+                'happyhorse/video-edit-1080p'         => 48,
+                'wan/2-7-text-to-video-720p'          => 16,
+                'wan/2-7-text-to-video-1080p'         => 24,
+                'wan/2-7-image-to-video-720p'         => 16,
+                'wan/2-7-image-to-video-1080p'        => 24,
+                'wan/2-7-r2v-720p'                    => 16,
+                'wan/2-7-r2v-1080p'                   => 24,
+                'wan/2-7-videoedit-720p'              => 16,
+                'wan/2-7-videoedit-1080p'             => 24,
+                'gemini-omni-video-4s-720p'           => 120,
+                'gemini-omni-video-4s-1080p'          => 120,
+                'gemini-omni-video-6s-720p'           => 120,
+                'gemini-omni-video-6s-1080p'          => 120,
+                'gemini-omni-video-8s-720p'           => 120,
+                'gemini-omni-video-8s-1080p'          => 120,
+                'gemini-omni-video-10s-720p'          => 120,
+                'gemini-omni-video-10s-1080p'         => 120,
+                'gemini-omni-video-4s-4k'             => 180,
+                'gemini-omni-video-6s-4k'             => 180,
+                'gemini-omni-video-8s-4k'             => 180,
+                'gemini-omni-video-10s-4k'            => 180,
             ],
         ];
     }

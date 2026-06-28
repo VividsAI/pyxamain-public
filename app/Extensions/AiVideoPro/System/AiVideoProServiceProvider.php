@@ -6,6 +6,8 @@ namespace App\Extensions\AiVideoPro\System;
 
 use App\Extensions\AiVideoPro\System\Http\Controllers\AiVideoProController;
 use App\Extensions\AiVideoPro\System\Http\Controllers\FalAISettingController;
+use App\Extensions\AiVideoPro\System\Http\Controllers\GeminiOmniAudioController;
+use App\Extensions\AiVideoPro\System\Http\Controllers\GeminiOmniCharacterController;
 use App\Http\Middleware\CheckTemplateTypeAndPlan;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Routing\Router;
@@ -72,6 +74,12 @@ class AiVideoProServiceProvider extends ServiceProvider
                                 $router->get('ai-video-pro-delete/{id}', [AiVideoProController::class, 'delete'])->name('ai-video-pro.delete');
                                 $router->get('ai-video-pro-check', [AiVideoProController::class, 'checkVideoStatus'])->name('ai-video-pro.check');
                                 $router->get('ai-video-pro-download/{id}', [AiVideoProController::class, 'downloadVideo'])->name('ai-video-pro.download');
+                                $router->get('ai-video-pro/gemini-omni-audio', [GeminiOmniAudioController::class, 'index'])->name('ai-video-pro.gemini-omni-audio.index');
+                                $router->post('ai-video-pro/gemini-omni-audio', [GeminiOmniAudioController::class, 'store'])->name('ai-video-pro.gemini-omni-audio.store');
+                                $router->delete('ai-video-pro/gemini-omni-audio/{id}', [GeminiOmniAudioController::class, 'destroy'])->name('ai-video-pro.gemini-omni-audio.destroy');
+                                $router->get('ai-video-pro/gemini-omni-character', [GeminiOmniCharacterController::class, 'index'])->name('ai-video-pro.gemini-omni-character.index');
+                                $router->post('ai-video-pro/gemini-omni-character', [GeminiOmniCharacterController::class, 'store'])->name('ai-video-pro.gemini-omni-character.store');
+                                $router->delete('ai-video-pro/gemini-omni-character/{id}', [GeminiOmniCharacterController::class, 'destroy'])->name('ai-video-pro.gemini-omni-character.destroy');
                             });
 
                         $router->controller(FalAISettingController::class)

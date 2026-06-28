@@ -59,6 +59,8 @@ class AIChatProController extends Controller
      */
     public function index($slug = null)
     {
+        abort_if($slug === 'ai_vision', 404);
+
         if (! auth()->check()) {
             $category = $aiList = OpenaiGeneratorChatCategory::whereNotIn('slug', ['ai_vision', 'ai_webchat', 'ai_pdf'])
                 ->where('slug', 'like', '%ai-chat-bot%')
@@ -67,7 +69,7 @@ class AIChatProController extends Controller
                 OpenaiGeneratorChatCategory::whereNotIn('slug', ['ai_vision', 'ai_webchat', 'ai_pdf'])
                     ->first();
             $chat = $this->startNewGuestChat($category);
-            $list = [$chat];
+            $list = $chat ? [$chat] : [];
             $generators = $chat_completions = $lastThreeMessage = $apiUrl = $apiSearch = $apiSearchId = $apikeyPart1 = $apikeyPart2 = $apikeyPart3 = $chatbots = $models = null;
         } else {
             $activeSub = getCurrentActiveSubscription();
@@ -169,7 +171,9 @@ class AIChatProController extends Controller
                 $lastThreeMessageQuery = $chat->messages()->whereNot('input', null)->orderBy('created_at', 'desc')->take(2);
                 $lastThreeMessage = $lastThreeMessageQuery->get()->reverse();
                 $category = OpenaiGeneratorChatCategory::where('id', $chat->openai_chat_category_id)->first();
-                $chat_completions = str_replace(["\r", "\n"], '', $category->chat_completions);
+                $chat_completions = $category
+                    ? str_replace(["\r", "\n"], '', $category->chat_completions)
+                    : null;
 
                 if ($chat_completions) {
                     $chat_completions = json_decode($chat_completions, true, 512, JSON_THROW_ON_ERROR);
@@ -284,12 +288,16 @@ class AIChatProController extends Controller
         return $query;
     }
 
-    private function firstOpenaiGeneratorChatCategory(?string $slug = null)
+    private function firstOpenaiGeneratorChatCategory(?string $slug = null): ?OpenaiGeneratorChatCategory
     {
         if ($slug) {
-            return OpenaiGeneratorChatCategory::query()
+            $category = OpenaiGeneratorChatCategory::query()
                 ->where('slug', $slug)
                 ->first();
+
+            if ($category) {
+                return $category;
+            }
         }
 
         $userGenerator = OpenaiGeneratorChatCategory::query()
@@ -324,29 +332,53 @@ class AIChatProController extends Controller
 
   
 
-    private function startNewGuestChat($category)
+    private function resolveGuestChatCategory(?OpenaiGeneratorChatCategory $category = null): ?OpenaiGeneratorChatCategory
     {
+        if ($category) {
+            return $category;
+        }
+
+        return OpenaiGeneratorChatCategory::whereNotIn('slug', ['ai_vision', 'ai_webchat', 'ai_pdf'])
+            ->where('slug', 'like', '%ai-chat-bot%')
+            ->first()
+            ?? OpenaiGeneratorChatCategory::whereNotIn('slug', ['ai_vision', 'ai_webchat', 'ai_pdf'])
+                ->first();
+    }
+
+    private function startNewGuestChat(?OpenaiGeneratorChatCategory $category = null): ?UserOpenaiChat
+    {
+        $category = $this->resolveGuestChatCategory($category);
+
+        if (! $category) {
+            return null;
+        }
+
         $chat = new UserOpenaiChat;
         $chat->user_id = null;
         $chat->team_id = null;
         $chat->chatbot_id = $category->chatbot_id;
-        $chat->openai_chat_category_id = $category?->id;
+        $chat->openai_chat_category_id = $category->id;
         $chat->title = $category->name . ' Chat';
         $chat->total_credits = 0;
         $chat->total_words = 0;
-        $chat->thread_id = $thread['id'] ?? null;
+        $chat->thread_id = null;
         $chat->is_guest = true;
         $chat->save();
 
         return $chat;
     }
 
-    private function startNewChat($category)
+    private function startNewChat(?OpenaiGeneratorChatCategory $category = null): ?UserOpenaiChat
     {
+        $category ??= $this->firstOpenaiGeneratorChatCategory();
+
+        if (! $category) {
+            return null;
+        }
 
         $chat = new UserOpenaiChat;
         $chat->user_id = Auth::id();
-        $chat->openai_chat_category_id = $category?->id;
+        $chat->openai_chat_category_id = $category->id;
         $chat->title = $category->name . ' Chat';
         $chat->total_credits = 0;
         $chat->total_words = 0;

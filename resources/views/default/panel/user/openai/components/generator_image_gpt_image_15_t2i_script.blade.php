@@ -85,7 +85,7 @@
                     node.querySelector('.image-result').setAttribute('data-generator', 'gi');
                     node.querySelector('.lqd-image-result-img').setAttribute('src', image.output || '');
                     node.querySelector('.lqd-image-result-img').setAttribute('id', image.img_id || ('img-GI-' + image.id));
-                    node.querySelector('.lqd-image-result-type').innerHTML = 'GPT Image T2I';
+                    node.querySelector('.lqd-image-result-type').innerHTML = 'GPT Image Text to Image';
                     node.querySelector('.lqd-image-result-view').setAttribute('data-payload', JSON.stringify(image));
                     node.querySelector('.lqd-image-result-view').setAttribute('id', (image.img_id || ('img-GI-' + image.id)) + '-payload');
                     node.querySelector('.lqd-image-result-delete').setAttribute('href', deleteUrl);

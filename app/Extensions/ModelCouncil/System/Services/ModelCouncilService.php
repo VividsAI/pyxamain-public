@@ -626,8 +626,8 @@ class ModelCouncilService
     }
 
     /**
-     * Default UI labels for the council card. Used as a fallback when the
-     * synthesis AI does not provide its own labels (e.g. AI call failed).
+     * UI labels for the council card, resolved via Laravel translations so they
+     * match the active app locale (not the synthesis model's output language).
      *
      * @return array<string, string>
      */
@@ -652,34 +652,16 @@ class ModelCouncilService
     }
 
     /**
-     * Merge AI-supplied labels (in user's language) over localized defaults.
-     * Any blank/missing AI value falls back to its __() default.
+     * Resolve council UI labels from Laravel translations.
+     *
+     * Synthesis AI labels are intentionally ignored — the model can return
+     * headers in the wrong language (e.g. German labels for an English question).
      *
      * @return array<string, string>
      */
     private function mergeCouncilLabels(array $synthesisPayload): array
     {
-        $defaults = $this->councilLabelDefaults();
-        $aiLabels = $synthesisPayload['labels'] ?? null;
-
-        if (! is_array($aiLabels)) {
-            return $defaults;
-        }
-
-        $merged = $defaults;
-        foreach ($defaults as $key => $default) {
-            $candidate = $aiLabels[$key] ?? null;
-            if (! is_string($candidate)) {
-                continue;
-            }
-            $candidate = trim($candidate);
-            if ($candidate === '') {
-                continue;
-            }
-            $merged[$key] = $candidate;
-        }
-
-        return $merged;
+        return $this->councilLabelDefaults();
     }
 
     /**

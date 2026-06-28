@@ -245,13 +245,19 @@ class StreamService
                 }
                 $messageFix = $clean;
             }
-            // Check if buffer ends with potential suggestions/entities heading, partial JSON, or ::: block — keep buffering
+            // Check if buffer ends with potential suggestions/entities heading, partial metadata JSON, or ::: block — keep buffering
             elseif (preg_match('/(?:^|<br\s*\/?>|\n)\s*(?:#{1,3}\s*)?(?:\*{0,2})Entit(?:y|ies)\s*\S*\s*$/i', $this->suggestionsBuffer)
-                || preg_match('/\{\s*"?\s*$/s', $this->suggestionsBuffer)
-                || preg_match('/\[\s*"?\s*$/s', $this->suggestionsBuffer)
+                || $this->shouldHoldSuggestionsMetadataBuffer($this->suggestionsBuffer)
                 || preg_match('/:::\s*$/s', $this->suggestionsBuffer)
-                || (str_contains($this->suggestionsBuffer, '{"') && ! str_contains($this->suggestionsBuffer, '}'))
                 || preg_match('/:::(?!.*:::)[\s\S]{0,500}$/s', $this->suggestionsBuffer)) {
+                [$prefix, $suffix] = $this->splitSuggestionsMetadataBuffer($this->suggestionsBuffer);
+                if ($prefix !== '') {
+                    $this->suggestionsBuffer = $suffix;
+                    $this->emitStreamChunkPayload($prefix);
+
+                    return;
+                }
+
                 return;
             }
             // No suggestions pattern detected — flush buffer as normal content
@@ -268,6 +274,63 @@ class StreamService
         $this->safeFlush();
     }
 
+    private function emitStreamChunkPayload(string $messageFix): void
+    {
+        if ($messageFix === '') {
+            return;
+        }
+
+        echo PHP_EOL;
+        echo "event: data\n";
+        echo 'data: ' . $messageFix;
+        echo "\n\n";
+        $this->safeFlush();
+    }
+
+    /**
+     * Hold only when the tail looks like machine-parsed title/suggestions metadata, not any lone "{".
+     */
+    private function shouldHoldSuggestionsMetadataBuffer(string $buffer): bool
+    {
+        if (! preg_match('/\{\s*"(?:suggestions|title)"\s*:/s', $buffer)) {
+            return false;
+        }
+
+        return ! preg_match('/\{\s*"(?:suggestions|title)"\s*:[\s\S]*\}\s*$/s', $buffer);
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function splitSuggestionsMetadataBuffer(string $buffer): array
+    {
+        if (preg_match('/^(.*?)(\{\s*"(?:suggestions|title)"\s*:[\s\S]*)$/s', $buffer, $matches)) {
+            return [$matches[1], $matches[2]];
+        }
+
+        return [$buffer, ''];
+    }
+
+    /**
+     * Extract text from Anthropic SSE content_block_delta events.
+     */
+    private function extractAnthropicStreamText(object $jsonData): ?string
+    {
+        if (isset($jsonData->delta->text) && is_string($jsonData->delta->text) && $jsonData->delta->text !== '') {
+            return $jsonData->delta->text;
+        }
+
+        return null;
+    }
+
+    /**
+     * Chat replies need a higher floor than workbook/short tasks; admin setting is often set too low.
+     */
+    private function anthropicChatMaxTokens(): int
+    {
+        return max(4096, (int) setting('anthropic_max_output_length', 4096));
+    }
+
     /**
      * Stream a chat data chunk with first-message title JSON filtering.
      */
@@ -280,6 +343,8 @@ class StreamService
     {
         $this->titleEmitted = false;
         $this->titleBuffer = '';
+        $this->suggestionsBuffer = '';
+        $this->entityBlockSuppressed = false;
     }
 
     /**
@@ -668,7 +733,7 @@ class StreamService
         $responsedText = '';
 
         if ($contain_images) {
-            $driver = $this->createDriver(EntityEnum::GPT_5_MINI);
+            $driver = $this->createDriver(EntityEnum::GPT_5_4_MINI);
         } else {
             $driver = $this->createDriver(EntityEnum::fromSlug($openRouter));
         }
@@ -734,11 +799,10 @@ class StreamService
                 }
             } else {
                 ApiHelper::setOpenAiKey();
-                $chat_bot = EntityEnum::GPT_5_MINI->value;
+                $chat_bot = EntityEnum::GPT_5_4_MINI->value;
                 $stream = OpenAI::responses()->createStreamed([
                     'model'             => $chat_bot,
                     'input'             => $history,
-                    'max_output_tokens' => 2000,
                     'temperature'       => 1.0,
                     'stream'            => true,
                 ]);
@@ -795,21 +859,138 @@ class StreamService
         return $fixedHistory;
     }
 
+    private function shouldExposeDeepseekReasoning(string $chatBot): bool
+    {
+        return $chatBot === EntityEnum::DEEPSEEK_REASONER->value;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildDeepseekChatRequestBody(string $chatBot, array $history): array
+    {
+        $body = [
+            'messages'        => $history,
+            'model'           => $chatBot,
+            'max_tokens'      => (int) setting('deepseek_max_output_length', 200),
+            'response_format' => [
+                'type' => 'text',
+            ],
+            'stop'           => null,
+            'stream'         => true,
+            'stream_options' => null,
+            'temperature'    => 1,
+            'top_p'          => 1,
+            'tools'          => null,
+            'tool_choice'    => 'none',
+            'logprobs'       => false,
+            'top_logprobs'   => null,
+        ];
+
+        if (! $this->shouldExposeDeepseekReasoning($chatBot)) {
+            $body['thinking'] = ['type' => 'disabled'];
+        }
+
+        return $body;
+    }
+
+    private function prepareDeepseekStreamLimits(): void
+    {
+        ini_set('max_execution_time', '3000');
+        set_time_limit(3000);
+    }
+
+    private function createDeepseekStreamClient(): Client
+    {
+        $streamTimeout = config('deepseek.stream_timeout', 0);
+
+        return new Client([
+            'connect_timeout' => 30,
+            // 0 disables the transfer timeout so long streamed replies are not cut off.
+            'timeout'         => $streamTimeout === '' || $streamTimeout === null ? 0.0 : (float) $streamTimeout,
+        ]);
+    }
+
+    /**
+     * DeepSeek chat/completions is text-only — keep prompts from multimodal history, drop images.
+     */
+    private function stripImagesFromHistoryForDeepseek(array $history): array
+    {
+        return array_values(array_map(static function (array $message): array {
+            $content = $message['content'] ?? '';
+
+            if (! is_array($content)) {
+                return $message;
+            }
+
+            $textParts = [];
+
+            foreach ($content as $part) {
+                if (! is_array($part)) {
+                    continue;
+                }
+
+                $type = (string) ($part['type'] ?? '');
+
+                if (in_array($type, ['input_text', 'text'], true)) {
+                    $text = trim((string) ($part['text'] ?? ''));
+
+                    if ($text !== '') {
+                        $textParts[] = $text;
+                    }
+                }
+            }
+
+            $message['content'] = $textParts !== [] ? implode("\n", $textParts) : '';
+
+            return $message;
+        }, $history));
+    }
+
+    private function emitDeepseekStreamError(Throwable $e): void
+    {
+        Log::error('[deepseekChatStream] Request failed', [
+            'exception' => $e::class,
+            'message'   => $e->getMessage(),
+        ]);
+
+        $userMessage = match (true) {
+            str_contains($e->getMessage(), 'Could not resolve host') => __('Could not reach the DeepSeek API. Please check your internet connection and try again.'),
+            str_contains($e->getMessage(), 'unknown variant `image_url`') => __('DeepSeek does not support images. A vision model was required but the request could not be completed.'),
+            str_contains($e->getMessage(), 'timed out') || str_contains($e->getMessage(), 'Operation timed out') => __('The DeepSeek response took too long and was interrupted. Please try again or use a shorter prompt.'),
+            default => __('Something went wrong. Please try again later.'),
+        };
+
+        echo PHP_EOL;
+        echo "event: data\n";
+        echo 'data: ' . $userMessage;
+        echo "\n\n";
+        $this->safeFlush();
+        echo "event: stop\n";
+        echo 'data: [DONE]';
+        echo "\n\n";
+        $this->safeFlush();
+    }
+
     private function deepseekChatStream($chat_bot, $history, $main_message, $contain_images): StreamedResponse
     {
-        ini_set('max_execution_time', 440);
-        set_time_limit(0);
+        $this->prepareDeepseekStreamLimits();
 
-        $history = $this->fixMessageHistory($history);
+        // DeepSeek API is text-only; vision fallback only when the user uploads an image now.
+        if ($contain_images) {
+           
+            $history = $this->fixMessageHistory($history);
+            $driver = $this->createDriver(EntityEnum::GPT_5_4_MINI);
+        } else {
+          
+            $history = $this->fixMessageHistory($this->stripImagesFromHistoryForDeepseek($history));
+            $driver = $this->createDriver(EntityEnum::fromSlug($chat_bot));
+        }
+
         $total_used_tokens = 0;
         $output = '';
         $responsedText = '';
 
-        if ($contain_images) {
-            $driver = $this->createDriver(EntityEnum::GPT_5_MINI);
-        } else {
-            $driver = $this->createDriver(EntityEnum::fromSlug($chat_bot));
-        }
         $this->prepareStreamEnvironment();
 
         return response()->stream(
@@ -831,11 +1012,44 @@ class StreamService
 
                     return null;
                 }
-                if (! $contain_images) {
-                    ini_set('max_execution_time', 3000);
-                    set_time_limit(3000);
-                    $client = new Client;
+
+                $this->prepareDeepseekStreamLimits();
+
+                if ($contain_images) {
+                    try {
+                        ApiHelper::setOpenAiKey();
+                        $stream = OpenAI::responses()->createStreamed([
+                            'model'       => EntityEnum::GPT_5_4_MINI->value,
+                            'input'       => $history,
+                            'temperature' => 1.0,
+                            'stream'      => true,
+                        ]);
+
+                        foreach ($stream as $response) {
+                            if (($response->event === 'response.output_text.delta') && isset($response->response->delta)) {
+                                $text = $response->response->delta;
+                                $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
+                                $output .= $messageFix;
+                                $responsedText .= $text;
+                                $total_used_tokens += countWords($text);
+                                if (connection_aborted()) {
+                                    break;
+                                }
+                                $this->emitStreamChunk($messageFix);
+                            }
+                        }
+
+                        $this->saveStreamResponse($main_message, $chat, $responsedText, $output, $total_used_tokens, $driver);
+                    } catch (Throwable $e) {
+                        $this->emitDeepseekStreamError($e);
+                    }
+
+                    return null;
+                }
+
+                try {
                     ApiHelper::setDeepseekKey();
+                    $client = $this->createDeepseekStreamClient();
                     $url = 'https://api.deepseek.com/chat/completions';
                     $apikey = config('deepseek.api_key');
                     $headers = [
@@ -844,139 +1058,103 @@ class StreamService
                         'Authorization' => "Bearer $apikey",
                     ];
 
-                    $body = [
-                        'messages'          => $history,
-                        'model'             => $chat_bot,
-                        'max_tokens'        => (int) setting('deepseek_max_output_length', 200),
-                        'response_format'   => [
-                            'type' => 'text',
-                        ],
-                        'stop'           => null,
-                        'stream'         => true,
-                        'stream_options' => null,
-                        'temperature'    => 1,
-                        'top_p'          => 1,
-                        'tools'          => null,
-                        'tool_choice'    => 'none',
-                        'logprobs'       => false,
-                        'top_logprobs'   => null,
-                    ];
+                    $body = $this->buildDeepseekChatRequestBody($chat_bot, $history);
+                    $exposeReasoning = $this->shouldExposeDeepseekReasoning($chat_bot);
                     $response = $client->post($url, [
                         'headers' => $headers,
                         'json'    => $body,
                     ]);
-                    $bodyStream = $response->getBody();
-                    $buffer = '';
-                    $emptyLinesAdded = false;
-                    while (! $bodyStream->eof()) {
-                        $chunk = $bodyStream->read(1024);
-                        $buffer .= $chunk;
+                $bodyStream = $response->getBody();
+                $buffer = '';
+                $emptyLinesAdded = false;
+                while (! $bodyStream->eof()) {
+                    $chunk = $bodyStream->read(1024);
+                    $buffer .= $chunk;
 
-                        while (($pos = strpos($buffer, "\n")) !== false) {
-                            $line = substr($buffer, 0, $pos);
-                            $buffer = substr($buffer, $pos + 1);
+                    while (($pos = strpos($buffer, "\n")) !== false) {
+                        $line = substr($buffer, 0, $pos);
+                        $buffer = substr($buffer, $pos + 1);
 
-                            if (str_starts_with(trim($line), 'data: ')) {
-                                $json = trim(substr($line, 5)); // Remove "data: "
-                                if (! empty($json)) {
-                                    $decoded = json_decode($json, true);
-                                    if (json_last_error() === JSON_ERROR_NONE) {
-                                        $delta = $decoded['choices'][0]['delta'] ?? [];
+                        if (str_starts_with(trim($line), 'data: ')) {
+                            $json = trim(substr($line, 5)); // Remove "data: "
+                            if (! empty($json)) {
+                                $decoded = json_decode($json, true);
+                                if (json_last_error() === JSON_ERROR_NONE) {
+                                    $delta = $decoded['choices'][0]['delta'] ?? [];
 
-                                        // Handle reasoning content
-                                        if (isset($delta['reasoning_content']) && $delta['reasoning_content'] !== null) {
-                                            // Add start signal if this is the first reasoning content
-                                            if (! isset($reasoningStarted)) {
-                                                $reasoningStarted = true;
-                                                $startSignal = '[START_REASONING]';
-                                                $output .= $startSignal;
-                                                $responsedText .= '[START_REASONING]';
-
-                                                echo PHP_EOL;
-                                                echo "event: data\n";
-                                                echo 'data: ' . $startSignal;
-                                                echo "\n\n";
-                                                $this->safeFlush();
-                                            }
-
-                                            $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $delta['reasoning_content']);
-                                            $output .= $messageFix;
-                                            $responsedText .= $messageFix;
-                                            // $total_used_tokens += countWords($messageFix); do we calculate reasoning content?
+                                    // Handle reasoning content (only expose for deepseek-reasoner)
+                                    if ($exposeReasoning && isset($delta['reasoning_content']) && $delta['reasoning_content'] !== null) {
+                                        // Add start signal if this is the first reasoning content
+                                        if (! isset($reasoningStarted)) {
+                                            $reasoningStarted = true;
+                                            $startSignal = '[START_REASONING]';
+                                            $output .= $startSignal;
+                                            $responsedText .= '[START_REASONING]';
 
                                             echo PHP_EOL;
                                             echo "event: data\n";
-                                            echo 'data: ' . $messageFix;
+                                            echo 'data: ' . $startSignal;
                                             echo "\n\n";
                                             $this->safeFlush();
                                         }
 
-                                        // Handle regular content
-                                        if (isset($delta['content']) && $delta['content'] !== null) {
-                                            // Add end signal if we were in reasoning mode
-                                            if (isset($reasoningStarted)) {
-                                                $endSignal = '[END_REASONING]<br/><br/>';
-                                                $output .= $endSignal;
-                                                $responsedText .= "[END_REASONING]\n\n";
+                                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $delta['reasoning_content']);
+                                        $output .= $messageFix;
+                                        $responsedText .= $messageFix;
+                                        // $total_used_tokens += countWords($messageFix); do we calculate reasoning content?
 
-                                                echo PHP_EOL;
-                                                echo "event: data\n";
-                                                echo 'data: ' . $endSignal;
-                                                echo "\n\n";
-                                                $this->safeFlush();
+                                        echo PHP_EOL;
+                                        echo "event: data\n";
+                                        echo 'data: ' . $messageFix;
+                                        echo "\n\n";
+                                        $this->safeFlush();
+                                    }
 
-                                                unset($reasoningStarted);
-                                            }
+                                    // Handle regular content
+                                    if (isset($delta['content']) && $delta['content'] !== null) {
+                                        // Add end signal if we were in reasoning mode
+                                        if (isset($reasoningStarted)) {
+                                            $endSignal = '[END_REASONING]<br/><br/>';
+                                            $output .= $endSignal;
+                                            $responsedText .= "[END_REASONING]\n\n";
 
-                                            if (! $emptyLinesAdded) {
-                                                echo "event: data\n";
-                                                echo 'data: <br/><br/><br/>';
-                                                echo "\n\n";
-                                                $this->safeFlush();
-                                                $emptyLinesAdded = true;
-                                            }
+                                            echo PHP_EOL;
+                                            echo "event: data\n";
+                                            echo 'data: ' . $endSignal;
+                                            echo "\n\n";
+                                            $this->safeFlush();
 
-                                            $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $delta['content']);
-                                            $output .= $messageFix;
-                                            $responsedText .= $messageFix;
-                                            $total_used_tokens += countWords($messageFix);
-                                            $this->emitStreamChunk($messageFix);
+                                            unset($reasoningStarted);
                                         }
+
+                                        if (! $emptyLinesAdded) {
+                                            echo "event: data\n";
+                                            echo 'data: <br/><br/><br/>';
+                                            echo "\n\n";
+                                            $this->safeFlush();
+                                            $emptyLinesAdded = true;
+                                        }
+
+                                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $delta['content']);
+                                        $output .= $messageFix;
+                                        $responsedText .= $messageFix;
+                                        $total_used_tokens += countWords($messageFix);
+                                        $this->emitStreamChunk($messageFix);
                                     }
                                 }
                             }
                         }
-
-                        if (connection_aborted()) {
-                            break;
-                        }
                     }
 
-                } else {
-                    ApiHelper::setOpenAiKey();
-                    $chat_bot = EntityEnum::GPT_5_MINI->value;
-                    $stream = OpenAI::responses()->createStreamed([
-                        'model'                    => $chat_bot,
-                        'input'                    => $history,
-                        'max_output_tokens'        => 2000,
-                        'temperature'              => 1.0,
-                        'stream'                   => true,
-                    ]);
-                    foreach ($stream as $response) {
-                        if (($response->event === 'response.output_text.delta') && isset($response->response->delta)) {
-                            $text = $response->response->delta;
-                            $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
-                            $output .= $messageFix;
-                            $responsedText .= $text;
-                            $total_used_tokens += countWords($text);
-                            if (connection_aborted()) {
-                                break;
-                            }
-                            $this->emitStreamChunk($messageFix);
-                        }
+                    if (connection_aborted()) {
+                        break;
                     }
                 }
-                $this->saveStreamResponse($main_message, $chat, $responsedText, $output, $total_used_tokens, $driver);
+
+                    $this->saveStreamResponse($main_message, $chat, $responsedText, $output, $total_used_tokens, $driver);
+                } catch (Throwable $e) {
+                    $this->emitDeepseekStreamError($e);
+                }
             },
             200,
             [
@@ -990,8 +1168,7 @@ class StreamService
 
     private function deepseekOtherStream(Request $request, $chat_bot)
     {
-        ini_set('max_execution_time', 440);
-        set_time_limit(0);
+        $this->prepareDeepseekStreamLimits();
 
         $total_used_tokens = 0;
         $output = '';
@@ -1041,9 +1218,8 @@ class StreamService
                 return null;
             }
 
-            $client = new Client;
-
             ApiHelper::setDeepseekKey();
+            $client = $this->createDeepseekStreamClient();
 
             $url = 'https://api.deepseek.com/chat/completions';
             $apikey = config('deepseek.api_key');
@@ -1053,23 +1229,8 @@ class StreamService
                 'Authorization' => "Bearer $apikey",
             ];
 
-            $body = [
-                'messages'          => $history,
-                'model'             => $chat_bot,
-                'max_tokens'        => (int) setting('deepseek_max_output_length', 200),
-                'response_format'   => [
-                    'type' => 'text',
-                ],
-                'stop'           => null,
-                'stream'         => true,
-                'stream_options' => null,
-                'temperature'    => 1,
-                'top_p'          => 1,
-                'tools'          => null,
-                'tool_choice'    => 'none',
-                'logprobs'       => false,
-                'top_logprobs'   => null,
-            ];
+            $body = $this->buildDeepseekChatRequestBody($chat_bot, $history);
+            $exposeReasoning = $this->shouldExposeDeepseekReasoning($chat_bot);
 
             $response = $client->post($url, [
                 'headers' => $headers,
@@ -1093,7 +1254,7 @@ class StreamService
                             $decoded = json_decode($json, true);
                             if (json_last_error() === JSON_ERROR_NONE) {
                                 $delta = $decoded['choices'][0]['delta'] ?? [];
-                                if (isset($delta['reasoning_content']) && $delta['reasoning_content'] !== null) {
+                                if ($exposeReasoning && isset($delta['reasoning_content']) && $delta['reasoning_content'] !== null) {
                                     $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $delta['reasoning_content']);
                                     $output .= $messageFix;
                                     $responsedText .= $messageFix;
@@ -1304,7 +1465,7 @@ class StreamService
             $total_used_tokens = countWords($streamed_text);
             if (! empty($message_id)) {
                 if ($type === 'writer') {
-                    $model = Helper::setting('openai_default_model') ?: EntityEnum::GPT_5_MINI->value;
+                    $model = Helper::setting('openai_default_model') ?: EntityEnum::GPT_5_4_MINI->value;
                     $this->createDriver(EntityEnum::fromSlug($model))->input($streamed_text)->calculateCredit()->decreaseCredit();
 
                     $entry = UserOpenai::find($message_id);
@@ -1336,7 +1497,7 @@ class StreamService
                             );
                         } else {
                             $model = trim((string) ($main_message->model_slug ?? ''))
-                                ?: (Helper::setting('openai_default_model') ?: EntityEnum::GPT_5_MINI->value);
+                                ?: (Helper::setting('openai_default_model') ?: EntityEnum::GPT_5_4_MINI->value);
                             $this->createDriver(EntityEnum::fromSlug($model))->input($streamed_text)->calculateCredit()->decreaseCredit();
 
                             $chat = UserOpenaiChat::find($main_message->user_openai_chat_id);
@@ -1362,7 +1523,7 @@ class StreamService
         $responsedText = '';
 
         if ($contain_images) {
-            $driver = $this->createDriver(EntityEnum::GPT_5_MINI);
+            $driver = $this->createDriver(EntityEnum::GPT_5_4_MINI);
         } else {
             $driver = $this->createDriver(EntityEnum::fromSlug($chat_bot));
         }
@@ -1395,15 +1556,15 @@ class StreamService
             }
 
             $model = $driver->enum()->value;
+          ;
             if ($contain_images) {
-                $options = OpenAiParamHelper::sanitizeChatParams([
-                    'model'                       => EntityEnum::GPT_5_MINI->value,
-                    'messages'                    => $history,
-                    'temperature'                 => 1.0,
-                    'stream'                      => true,
-                    'max_output_tokens'           => 2000,
+                ApiHelper::setOpenAiKey();
+                $stream = OpenAI::responses()->createStreamed([
+                    'model'       => EntityEnum::GPT_5_4_MINI->value,
+                    'input'       => $history,
+                    'temperature' => 1.0,
+                    'stream'      => true,
                 ]);
-                $stream = OpenAI::chat()->createStreamed($options);
             } else {
                 $api = ApiHelper::setXAiKey();
 
@@ -1416,6 +1577,10 @@ class StreamService
                         $this->buildXAiStreamOptions($model, $history)
                     );
                 } catch (Exception|Throwable $e) {
+                    Log::error('[xAiChatStream] Request failed', [
+                        'model'   => $model,
+                        'message' => $e->getMessage(),
+                    ]);
                     echo PHP_EOL;
                     echo "event: data\n";
                     echo 'data: ' . __('Something went wrong. Please try again later.');
@@ -1431,6 +1596,22 @@ class StreamService
             }
 
             foreach ($stream as $response) {
+                if ($contain_images) {
+                    if (($response->event ?? null) === 'response.output_text.delta' && isset($response->response->delta)) {
+                        $text = $response->response->delta;
+                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
+                        $output .= $messageFix;
+                        $responsedText .= $text;
+                        $total_used_tokens += countWords($text);
+                        if (connection_aborted()) {
+                            break;
+                        }
+                        $this->emitStreamChunk($messageFix);
+                    }
+
+                    continue;
+                }
+
                 if (isset($response->choices[0]->delta->content)) {
                     $text = $response->choices[0]->delta->content;
                     $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
@@ -1558,11 +1739,133 @@ class StreamService
         ]);
     }
 
+   
+    /**
+     * @param  array<string, mixed>  $part
+     * @return array<string, mixed>|null
+     */
+    private function anthropicImageBlockFromPart(array $part): ?array
+    {
+        $imageUrl = $part['image_url'] ?? '';
+        if (is_array($imageUrl)) {
+            $imageUrl = $imageUrl['url'] ?? '';
+        }
+
+        $imageUrl = (string) $imageUrl;
+
+        if ($imageUrl === '') {
+            return null;
+        }
+
+        if (str_starts_with($imageUrl, 'data:') && preg_match('#^data:([^;]+);base64,(.+)$#', $imageUrl, $matches)) {
+            return [
+                'type'   => 'image',
+                'source' => [
+                    'type'       => 'base64',
+                    'media_type' => $matches[1],
+                    'data'       => $matches[2],
+                ],
+            ];
+        }
+
+        if (str_starts_with($imageUrl, 'http://') || str_starts_with($imageUrl, 'https://')) {
+            return [
+                'type'   => 'image',
+                'source' => [
+                    'type' => 'url',
+                    'url'  => $imageUrl,
+                ],
+            ];
+        }
+
+        $path = ltrim($imageUrl, '/');
+        if ($path !== '' && is_readable($path)) {
+            $imageData = file_get_contents($path);
+            if ($imageData !== false) {
+                $mediaType = 'image/png';
+                if (function_exists('mime_content_type')) {
+                    $detected = mime_content_type($path);
+                    if (is_string($detected) && $detected !== '') {
+                        $mediaType = $detected;
+                    }
+                }
+
+                return [
+                    'type'   => 'image',
+                    'source' => [
+                        'type'       => 'base64',
+                        'media_type' => $mediaType,
+                        'data'       => base64_encode($imageData),
+                    ],
+                ];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Responses API history uses input_text/input_image; Chat Completions expects text/image_url.
+     */
+    private function convertHistoryForChatCompletions(array $history): array
+    {
+        return array_values(array_map(static function (array $message): array {
+            $content = $message['content'] ?? '';
+
+            if (! is_array($content)) {
+                return $message;
+            }
+
+            $converted = [];
+
+            foreach ($content as $part) {
+                if (! is_array($part)) {
+                    continue;
+                }
+
+                $type = (string) ($part['type'] ?? '');
+
+                if (in_array($type, ['input_text', 'text'], true)) {
+                    $converted[] = [
+                        'type' => 'text',
+                        'text' => (string) ($part['text'] ?? ''),
+                    ];
+
+                    continue;
+                }
+
+                if (in_array($type, ['input_image', 'image_url'], true)) {
+                    $imageUrl = $part['image_url'] ?? '';
+                    if (is_array($imageUrl)) {
+                        $imageUrl = $imageUrl['url'] ?? '';
+                    }
+
+                    if ($imageUrl === '') {
+                        continue;
+                    }
+
+                    $converted[] = [
+                        'type'       => 'image_url',
+                        'image_url'  => ['url' => (string) $imageUrl],
+                    ];
+                }
+            }
+
+            if ($converted !== []) {
+                $message['content'] = $converted;
+            }
+
+            return $message;
+        }, $history));
+    }
+
     /**
      * Grok 4.3 stream tuning — higher temperature for fuller, less terse replies.
      */
     private function buildXAiStreamOptions(string $model, array $history): array
     {
+        $history = $this->fixMessageHistory($this->convertHistoryForChatCompletions($history));
+
         $options = [
             'model'       => $model,
             'messages'    => $history,
@@ -1593,6 +1896,7 @@ class StreamService
         bool $generateImageButton = false
     ): ?StreamedResponse
     {
+       
         // Drop use_skill_* tools preempted by injected instructions; preserve other entries as-is.
         $toolsList = [];
         foreach ($tools ?? [] as $t) {
@@ -1617,7 +1921,7 @@ class StreamService
         $output = '';
         $responsedText = '';
         if ($contain_images) {
-            $driver = $this->createDriver(EntityEnum::GPT_5_MINI);
+            $driver = $this->createDriver(EntityEnum::GPT_5_4_MINI);
         } else {
         
             if ($tools && EntityEnum::fromSlug($chat_bot) === EntityEnum::GPT_5_CHAT) {
@@ -1668,7 +1972,7 @@ class StreamService
 
                 if ($contain_images) {
                     $options['max_tokens'] = 2000;
-                    $options['model'] = EntityEnum::GPT_5_MINI->value;
+                    $options['model'] = EntityEnum::GPT_5_4_MINI->value;
                 }
 
                 $options = OpenAiParamHelper::sanitizeChatParams($options);
@@ -1697,8 +2001,7 @@ class StreamService
                 ];
 
                 if ($contain_images) {
-                    $options['max_output_tokens'] = 2000;
-                    $options['model'] = EntityEnum::GPT_5_MINI->value;
+                    $options['model'] = EntityEnum::GPT_5_4_MINI->value;
                 }
 
                 // Extract system-role messages (skills, base prompt) into the
@@ -1956,13 +2259,14 @@ class StreamService
     /**
      * @throws Exception
      */
-    private function openaiFileChat($history, $main_message): ?StreamedResponse
+     private function openaiFileChat($history, $main_message): ?StreamedResponse
     {
+        
         $total_used_tokens = 0;
         $output            = '';
         $responsedText     = '';
 
-        $driver = $this->createDriver(EntityEnum::GPT_5_MINI);
+        $driver = $this->createDriver(EntityEnum::GPT_4_O);
         $this->prepareStreamEnvironment();
 
         return response()->stream(function () use (
@@ -2040,10 +2344,6 @@ class StreamService
             try {
                 $fileSearchService = new FileSearchService();
 
-                Log::info('Checking vector store status for chat', [
-                    'chat_id' => $chat_id,
-                    'vector_id' => $chat?->openai_vector_id,
-                ]);
                 // Prefer vector search when vector id exists (for xlsx use-case)
                 if (!empty($chat?->openai_vector_id)) {
                     $vectorId = $chat->openai_vector_id;
@@ -2055,14 +2355,6 @@ class StreamService
                     // file_search often returns no chunks on the first turn right after upload.
                     $vectorReady = $fileSearchService->isVectorStoreReadyForFileSearch($vs);
 
-                    Log::info('Vector store status for chat', [
-                        'chat_id' => $chat_id,
-                        'vector_id' => $vectorId,
-                        'vector_ready' => $vectorReady,
-                        'vector_status' => $vs?->status ?? null,
-                        'files_completed_count' => $vs?->files_completed_count ?? null,
-                        'files_in_progress_count' => $vs?->files_in_progress_count ?? null,
-                    ]);
                     if (! $vectorReady) {
                         $vectorMsg = __(
                             'Your file is still being indexed for search. Please wait a few seconds and send your message again.'
@@ -2167,89 +2459,72 @@ class StreamService
                 return;
             }
 
-            try {
-                foreach ($stream as $response) {
-                    if ($response->event === 'response.output_text.delta' && isset($response->response->delta)) {
-                        $text = $response->response->delta;
-                        $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $text);
+            foreach ($stream as $response) {
+                if ($response->event === 'response.output_text.delta' && isset($response->response->delta)) {
+                    $text = $response->response->delta;
+                    $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $text);
 
-                        $output        .= $messageFix;
-                        $responsedText .= $text;
-                        $total_used_tokens += countWords($text);
+                    $output        .= $messageFix;
+                    $responsedText .= $text;
+                    $total_used_tokens += countWords($text);
 
-                        if (connection_aborted()) {
-                            break;
-                        }
+                    if (connection_aborted()) {
+                        break;
+                    }
 
+                    echo PHP_EOL;
+                    echo "event: data\n";
+                    echo "data: " . $messageFix . "\n\n";
+                    $this->safeFlush();
+                } elseif ($response->event === 'response.output_text.done' && $response->response instanceof OutputTextDone) {
+                    $full = $response->response->text;
+                    if ($full !== '' && trim($responsedText) === '') {
+                        $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $full);
+                        $output        = $messageFix;
+                        $responsedText = $full;
+                        $total_used_tokens += countWords($full);
                         echo PHP_EOL;
                         echo "event: data\n";
                         echo "data: " . $messageFix . "\n\n";
                         $this->safeFlush();
-                    } elseif ($response->event === 'response.output_text.done' && $response->response instanceof OutputTextDone) {
-                        $full = $response->response->text;
-                        if ($full !== '' && trim($responsedText) === '') {
-                            $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $full);
-                            $output        = $messageFix;
-                            $responsedText = $full;
-                            $total_used_tokens += countWords($full);
+                    }
+                } elseif (
+                    ($response->event === 'response.completed' || $response->event === 'response.failed' || $response->event === 'response.incomplete')
+                    && $response->response instanceof CreateResponse
+                ) {
+                    $cr = $response->response;
+                    if ($response->event === 'response.failed' && $cr->error !== null) {
+                        $failPlain = $cr->error->message;
+                        $failHtml  = str_replace(["\r\n", "\r", "\n"], '<br/>', $failPlain);
+                        if (trim($responsedText) === '') {
+                            $responsedText = $failPlain;
+                            $output        = $failHtml;
+                            $total_used_tokens += countWords($failPlain);
                             echo PHP_EOL;
                             echo "event: data\n";
-                            echo "data: " . $messageFix . "\n\n";
+                            echo 'data: ' . $failHtml . "\n\n";
                             $this->safeFlush();
                         }
-                    } elseif (
-                        ($response->event === 'response.completed' || $response->event === 'response.failed' || $response->event === 'response.incomplete')
-                        && $response->response instanceof CreateResponse
-                    ) {
-                        $cr = $response->response;
-                        if ($response->event === 'response.failed' && $cr->error !== null) {
-                            $failPlain = $cr->error->message;
-                            $failHtml  = str_replace(["\r\n", "\r", "\n"], '<br/>', $failPlain);
-                            if (trim($responsedText) === '') {
-                                $responsedText = $failPlain;
-                                $output        = $failHtml;
-                                $total_used_tokens += countWords($failPlain);
-                                echo PHP_EOL;
-                                echo "event: data\n";
-                                echo 'data: ' . $failHtml . "\n\n";
-                                $this->safeFlush();
-                            }
-                        } elseif (trim($responsedText) === '' && $cr->outputText !== null && $cr->outputText !== '') {
-                            $full = $cr->outputText;
-                            $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $full);
-                            $output        = $messageFix;
-                            $responsedText = $full;
-                            $total_used_tokens += countWords($full);
-                            echo PHP_EOL;
-                            echo "event: data\n";
-                            echo "data: " . $messageFix . "\n\n";
-                            $this->safeFlush();
-                        }
-                    } elseif ($response->event === 'error' && $response->response instanceof OpenAiStreamError) {
-                        $errPlain = $response->response->message;
-                        $errHtml  = str_replace(["\r\n", "\r", "\n"], '<br/>', $errPlain);
-                        $total_used_tokens += countWords($errPlain);
-                        $responsedText .= ($responsedText !== '' ? "\n" : '') . $errPlain;
-                        $output .= ($output !== '' ? '<br/>' : '') . $errHtml;
+                    } elseif (trim($responsedText) === '' && $cr->outputText !== null && $cr->outputText !== '') {
+                        $full = $cr->outputText;
+                        $messageFix = str_replace(["\r\n", "\r", "\n"], "<br/>", $full);
+                        $output        = $messageFix;
+                        $responsedText = $full;
+                        $total_used_tokens += countWords($full);
                         echo PHP_EOL;
                         echo "event: data\n";
-                        echo 'data: ' . $errHtml . "\n\n";
+                        echo "data: " . $messageFix . "\n\n";
                         $this->safeFlush();
                     }
-                }
-            } catch (\Throwable $streamErr) {
-                Log::error('openaiFileChat stream loop failed', [
-                    'chat_id' => $chat_id,
-                    'error'   => $streamErr->getMessage(),
-                ]);
-
-                if (trim($responsedText) === '') {
-                    $responsedText = __('Stream interrupted. Please try again.');
-                    $output        = str_replace(["\r\n", "\r", "\n"], '<br/>', $responsedText);
-                    $total_used_tokens = max($total_used_tokens, countWords($responsedText));
+                } elseif ($response->event === 'error' && $response->response instanceof OpenAiStreamError) {
+                    $errPlain = $response->response->message;
+                    $errHtml  = str_replace(["\r\n", "\r", "\n"], '<br/>', $errPlain);
+                    $total_used_tokens += countWords($errPlain);
+                    $responsedText .= ($responsedText !== '' ? "\n" : '') . $errPlain;
+                    $output .= ($output !== '' ? '<br/>' : '') . $errHtml;
                     echo PHP_EOL;
                     echo "event: data\n";
-                    echo 'data: ' . $output . "\n\n";
+                    echo 'data: ' . $errHtml . "\n\n";
                     $this->safeFlush();
                 }
             }
@@ -2269,6 +2544,7 @@ class StreamService
             echo "data: [DONE]\n\n";
             $this->safeFlush();
 
+            // Save chat message to DB
             $this->saveStreamResponse(
                 $main_message,
                 $chat,
@@ -2470,184 +2746,161 @@ class StreamService
                 return null;
             }
 
-            if (! $contain_images) {
-                $historyMessages = array_filter($history, function ($item) {
-                    return $item['role'] !== 'system';
-                });
-                $system = Arr::first(array_filter($history, function ($item) {
-                    return $item['role'] === 'system';
-                }));
-                $system = data_get($system, 'content');
+            $historyMessages = array_values(array_filter($history, function ($item) {
+                return $item['role'] !== 'system';
+            }));
+            $historyMessages = $this->normalizeMessagesForAnthropic($historyMessages);
+            $system = Arr::first(array_filter($history, function ($item) {
+                return $item['role'] === 'system';
+            }));
+            $system = data_get($system, 'content');
 
-                if (setting('anthropic_default_model') === BedrockEngine::BEDROCK->value) {
-                    $bedrockService = new BedrockRuntimeService([
-                        'region'      => config('filesystems.disks.s3.region'),
-                        'version'     => 'latest',
-                        'credentials' => [
-                            'key'    => config('filesystems.disks.s3.key'),
-                            'secret' => config('filesystems.disks.s3.secret'),
-                        ],
-                    ]);
-                    $responseBody = $bedrockService->invokeClaude($main_message->input);
-                    $driver = $this->createDriver(EntityEnum::CLAUDE_2_1);
-                    if (! $driver->hasCreditBalance()) {
-                        echo PHP_EOL;
-                        echo "event: data\n";
-                        echo 'data: ' . __('You have no credits left. Please buy more credits to continue.');
-                        echo "\n\n";
-                        $this->safeFlush();
-                        echo "event: stop\n";
-                        echo 'data: [DONE]';
-                        echo "\n\n";
-                        $this->safeFlush();
+            if (setting('anthropic_default_model') === BedrockEngine::BEDROCK->value) {
+                $bedrockService = new BedrockRuntimeService([
+                    'region'      => config('filesystems.disks.s3.region'),
+                    'version'     => 'latest',
+                    'credentials' => [
+                        'key'    => config('filesystems.disks.s3.key'),
+                        'secret' => config('filesystems.disks.s3.secret'),
+                    ],
+                ]);
+                $responseBody = $bedrockService->invokeClaude($main_message->input);
+                $driver = $this->createDriver(EntityEnum::CLAUDE_2_1);
+                if (! $driver->hasCreditBalance()) {
+                    echo PHP_EOL;
+                    echo "event: data\n";
+                    echo 'data: ' . __('You have no credits left. Please buy more credits to continue.');
+                    echo "\n\n";
+                    $this->safeFlush();
+                    echo "event: stop\n";
+                    echo 'data: [DONE]';
+                    echo "\n\n";
+                    $this->safeFlush();
 
-                        return null;
-                    }
+                    return null;
+                }
 
-                    if ($responseBody) {
-                        $response = $this->anthropicBedrockResponse($responseBody);
-                        $output = $response['output'];
-                        $responsedText = $response['responsedText'];
-                        $total_used_tokens = $response['total_used_tokens'];
-                    }
-                } else {
-                    // Add skill tools only for skills not already covered by preemptive instruction injection
-                    $skillTools = [];
-                    $anthropicSkillsForTools = $this->skillsCollectionForToolCalls();
-                    if ($anthropicSkillsForTools->isNotEmpty() && class_exists(SkillToolService::class)) {
-                        $skillTools = SkillToolService::anthropicTools($anthropicSkillsForTools);
-                    }
-
-                    $toolUseBlock = null;
-                    $toolUseInput = '';
-
-                    $response = $client->setStream(true)
-                        ->setModel(EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot)
-                        ->setSystem($system)
-                        ->setTools($skillTools)
-                        ->setMessages(array_values($historyMessages))
-                        ->streamEvents(function (object $jsonData) use ($client, $chat_bot, $system, $historyMessages, &$output, &$responsedText, &$total_used_tokens, &$toolUseBlock, &$toolUseInput) {
-                            // Detect tool_use blocks
-                            if (isset($jsonData->type) && $jsonData->type === 'content_block_start' && isset($jsonData->content_block->type) && $jsonData->content_block->type === 'tool_use') {
-                                $toolUseBlock = $jsonData->content_block;
-                                $toolUseInput = '';
-                            } elseif (isset($jsonData->type) && $jsonData->type === 'content_block_delta' && isset($jsonData->delta->type) && $jsonData->delta->type === 'input_json_delta') {
-                                $toolUseInput .= $jsonData->delta->partial_json ?? '';
-                            } elseif (isset($jsonData->type) && $jsonData->type === 'content_block_stop' && $toolUseBlock !== null) {
-                                // Tool use complete — handle skill call
-                                $functionName = $toolUseBlock->name ?? '';
-                                if (str_starts_with($functionName, 'use_skill_') && class_exists(SkillToolService::class)) {
-                                    $skillInstructions = SkillToolService::handleSkillCall($functionName, $this->autoSkills);
-                                    $skillMeta = SkillToolService::getSkillMeta($functionName, $this->autoSkills);
-                                    if ($skillMeta) {
-                                        $this->usedSkills[] = $skillMeta;
-                                    }
-
-                                    if ($skillInstructions) {
-                                        $this->emitUsedSkills();
-
-                                        $followUpMessages = array_values($historyMessages);
-                                        $followUpMessages[] = [
-                                            'role'    => 'assistant',
-                                            'content' => [
-                                                ['type' => 'tool_use', 'id' => $toolUseBlock->id, 'name' => $functionName, 'input' => json_decode($toolUseInput ?: '{}', true) ?: new stdClass],
-                                            ],
-                                        ];
-                                        $followUpMessages[] = [
-                                            'role'    => 'user',
-                                            'content' => [
-                                                ['type' => 'tool_result', 'tool_use_id' => $toolUseBlock->id, 'content' => $skillInstructions],
-                                            ],
-                                        ];
-
-                                        $followUpResponse = $client->setStream(true)
-                                            ->setModel(EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot)
-                                            ->setSystem($system)
-                                            ->setTools([])
-                                            ->setMessages($followUpMessages)
-                                            ->streamEvents(function (object $followJson) use (&$output, &$responsedText, &$total_used_tokens) {
-                                                if (isset($followJson->delta->text)) {
-                                                    $message = $followJson->delta->text;
-                                                    $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
-                                                    $output .= $messageFix;
-                                                    $responsedText .= $message;
-                                                    $total_used_tokens += countWords($message);
-                                                    $this->emitStreamChunk($messageFix);
-                                                }
-                                            });
-
-                                        if (! $followUpResponse->successful()) {
-                                            Log::warning('Anthropic follow-up stream request failed.', [
-                                                'status' => $followUpResponse->status(),
-                                                'type' => $followUpResponse->json('error.type'),
-                                                'message' => $followUpResponse->json('error.message'),
-                                                'model' => EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot,
-                                            ]);
-                                            $errorMessage = __('Unable to generate a response from the selected model. Please try another model.');
-                                            echo PHP_EOL;
-                                            echo "event: data\n";
-                                            echo 'data: ' . $errorMessage;
-                                            echo "\n\n";
-                                            $this->safeFlush();
-                                        }
-                                    }
-                                }
-                                $toolUseBlock = null;
-                            } elseif (isset($jsonData->delta->text)) {
-                                $message = $jsonData->delta->text;
-                                $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
-                                $output .= $messageFix;
-                                $responsedText .= $message;
-                                $total_used_tokens += countWords($message);
-                                $this->emitStreamChunk($messageFix);
-                            }
-                        });
-
-                    if (! $response->successful()) {
-                        Log::warning('Anthropic stream request failed.', [
-                            'status' => $response->status(),
-                            'type' => $response->json('error.type'),
-                            'message' => $response->json('error.message'),
-                            'model' => EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot,
-                        ]);
-                        $errorMessage = __('Unable to generate a response from the selected model. Please try another model.');
-                        echo PHP_EOL;
-                        echo "event: data\n";
-                        echo 'data: ' . $errorMessage;
-                        echo "\n\n";
-                        $this->safeFlush();
-                        echo "event: stop\n";
-                        echo 'data: [DONE]';
-                        echo "\n\n";
-                        $this->safeFlush();
-
-                        return null;
-                    }
+                if ($responseBody) {
+                    $response = $this->anthropicBedrockResponse($responseBody);
+                    $output = $response['output'];
+                    $responsedText = $response['responsedText'];
+                    $total_used_tokens = $response['total_used_tokens'];
                 }
             } else {
-                ApiHelper::setOpenAiKey();
-                $driver = $this->createDriver(EntityEnum::GPT_5_MINI);
-                $stream = OpenAI::responses()->createStreamed([
-                    'model'                    => $driver->enum()->value,
-                    'input'                    => $history,
-                    'max_output_tokens'        => 2000,
-                    'temperature'              => 1.0,
-                    'stream'                   => true,
-                ]);
-                foreach ($stream as $response) {
-                    if (($response->event === 'response.output_text.delta') && isset($response->response->delta)) {
-                        $text = $response->response->delta;
-                        $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $text);
-                        $output .= $messageFix;
-                        $responsedText .= $text;
-                        $total_used_tokens += countWords($text);
-                        if (connection_aborted()) {
-                            break;
+                // Add skill tools only for skills not already covered by preemptive instruction injection
+                $skillTools = [];
+                $anthropicSkillsForTools = $this->skillsCollectionForToolCalls();
+                if ($anthropicSkillsForTools->isNotEmpty() && class_exists(SkillToolService::class)) {
+                    $skillTools = SkillToolService::anthropicTools($anthropicSkillsForTools);
+                }
+
+                $toolUseBlock = null;
+                $toolUseInput = '';
+
+                $response = $client->setStream(true)
+                    ->setModel(EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot)
+                    ->setSystem($system)
+                    ->setTools($skillTools)
+                    ->setMessages(array_values($historyMessages))
+                    ->streamEvents(function (object $jsonData) use ($client, $chat_bot, $system, $historyMessages, &$output, &$responsedText, &$total_used_tokens, &$toolUseBlock, &$toolUseInput) {
+                        // Detect tool_use blocks
+                        if (isset($jsonData->type) && $jsonData->type === 'content_block_start' && isset($jsonData->content_block->type) && $jsonData->content_block->type === 'tool_use') {
+                            $toolUseBlock = $jsonData->content_block;
+                            $toolUseInput = '';
+                        } elseif (isset($jsonData->type) && $jsonData->type === 'content_block_delta' && isset($jsonData->delta->type) && $jsonData->delta->type === 'input_json_delta') {
+                            $toolUseInput .= $jsonData->delta->partial_json ?? '';
+                        } elseif (isset($jsonData->type) && $jsonData->type === 'content_block_stop' && $toolUseBlock !== null) {
+                            // Tool use complete — handle skill call
+                            $functionName = $toolUseBlock->name ?? '';
+                            if (str_starts_with($functionName, 'use_skill_') && class_exists(SkillToolService::class)) {
+                                $skillInstructions = SkillToolService::handleSkillCall($functionName, $this->autoSkills);
+                                $skillMeta = SkillToolService::getSkillMeta($functionName, $this->autoSkills);
+                                if ($skillMeta) {
+                                    $this->usedSkills[] = $skillMeta;
+                                }
+
+                                if ($skillInstructions) {
+                                    $this->emitUsedSkills();
+
+                                    $followUpMessages = array_values($historyMessages);
+                                    $followUpMessages[] = [
+                                        'role'    => 'assistant',
+                                        'content' => [
+                                            ['type' => 'tool_use', 'id' => $toolUseBlock->id, 'name' => $functionName, 'input' => json_decode($toolUseInput ?: '{}', true) ?: new stdClass],
+                                        ],
+                                    ];
+                                    $followUpMessages[] = [
+                                        'role'    => 'user',
+                                        'content' => [
+                                            ['type' => 'tool_result', 'tool_use_id' => $toolUseBlock->id, 'content' => $skillInstructions],
+                                        ],
+                                    ];
+
+                                    $followUpResponse = $client->setStream(true)
+                                        ->setModel(EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot)
+                                        ->setSystem($system)
+                                        ->setTools([])
+                                        ->setMessages($followUpMessages)
+                                        ->streamEvents(function (object $followJson) use (&$output, &$responsedText, &$total_used_tokens) {
+                                            if (isset($followJson->delta->text)) {
+                                                $message = $followJson->delta->text;
+                                                $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
+                                                $output .= $messageFix;
+                                                $responsedText .= $message;
+                                                $total_used_tokens += countWords($message);
+                                                $this->emitStreamChunk($messageFix);
+                                            }
+                                        });
+
+                                    if (! $followUpResponse->successful()) {
+                                        Log::warning('Anthropic follow-up stream request failed.', [
+                                            'status' => $followUpResponse->status(),
+                                            'type' => $followUpResponse->json('error.type'),
+                                            'message' => $followUpResponse->json('error.message'),
+                                            'model' => EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot,
+                                        ]);
+                                        $errorMessage = __('Unable to generate a response from the selected model. Please try another model.');
+                                        echo PHP_EOL;
+                                        echo "event: data\n";
+                                        echo 'data: ' . $errorMessage;
+                                        echo "\n\n";
+                                        $this->safeFlush();
+                                    }
+                                }
+                            }
+                            $toolUseBlock = null;
+                        } elseif (isset($jsonData->delta->text)) {
+                            $message = $jsonData->delta->text;
+                            $messageFix = str_replace(["\r\n", "\r", "\n"], '<br/>', $message);
+                            $output .= $messageFix;
+                            $responsedText .= $message;
+                            $total_used_tokens += countWords($message);
+                            $this->emitStreamChunk($messageFix);
                         }
-                        $this->emitStreamChunk($messageFix);
-                    }
+                    });
+
+                if (! $response->successful()) {
+                    Log::warning('Anthropic stream request failed.', [
+                        'status' => $response->status(),
+                        'type' => $response->json('error.type'),
+                        'message' => $response->json('error.message'),
+                        'model' => EntityEnum::fromSlug($chat_bot)?->value ?? $chat_bot,
+                    ]);
+                    $errorMessage = __('Unable to generate a response from the selected model. Please try another model.');
+                    echo PHP_EOL;
+                    echo "event: data\n";
+                    echo 'data: ' . $errorMessage;
+                    echo "\n\n";
+                    $this->safeFlush();
+                    echo "event: stop\n";
+                    echo 'data: [DONE]';
+                    echo "\n\n";
+                    $this->safeFlush();
+
+                    return null;
                 }
             }
+            
 
             $this->saveStreamResponse($main_message, $chat, $responsedText, $output, $total_used_tokens, $driver);
         }, 200, [
@@ -2656,6 +2909,188 @@ class StreamService
             'Connection'        => 'keep-alive',
             'Content-Type'      => 'text/event-stream',
         ]);
+    }
+
+    /**
+     * Convert OpenAI Responses API content blocks (input_text, input_image) to Anthropic message format.
+     *
+     * @param  array<int, array<string, mixed>>  $messages
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeMessagesForAnthropic(array $messages): array
+    {
+        return array_map(function (array $message): array {
+            $content = $message['content'] ?? '';
+
+            if (! is_array($content)) {
+                return $message;
+            }
+
+            $needsConversion = false;
+            foreach ($content as $block) {
+                if (! is_array($block)) {
+                    continue;
+                }
+
+                $type = (string) ($block['type'] ?? '');
+                if (in_array($type, ['input_text', 'input_image', 'image_url'], true)) {
+                    $needsConversion = true;
+                    break;
+                }
+            }
+
+            if (! $needsConversion) {
+                return $message;
+            }
+
+            $converted = [];
+            foreach ($content as $block) {
+                if (! is_array($block)) {
+                    $converted[] = ['type' => 'text', 'text' => (string) $block];
+
+                    continue;
+                }
+
+                $type = (string) ($block['type'] ?? '');
+                switch ($type) {
+                    case 'input_text':
+                    case 'text':
+                        $converted[] = ['type' => 'text', 'text' => (string) ($block['text'] ?? '')];
+                        break;
+                    case 'input_image':
+                    case 'image_url':
+                        $imageBlock = $this->convertImageContentBlockToAnthropic($block);
+                        if ($imageBlock !== null) {
+                            $converted[] = $imageBlock;
+                        }
+                        break;
+                    default:
+                        if (in_array($type, ['image', 'tool_use', 'tool_result', 'thinking'], true)) {
+                            $converted[] = $block;
+                        } elseif (isset($block['text'])) {
+                            $converted[] = ['type' => 'text', 'text' => (string) $block['text']];
+                        }
+                        break;
+                }
+            }
+
+            if ($converted === []) {
+                return $message;
+            }
+
+            $message['content'] = $converted;
+
+            return $message;
+        }, $messages);
+    }
+
+    /**
+     * @param  array<string, mixed>  $block
+     */
+    private function convertImageContentBlockToAnthropic(array $block): ?array
+    {
+        $imageUrl = $block['image_url'] ?? null;
+        if (is_array($imageUrl)) {
+            $imageUrl = $imageUrl['url'] ?? null;
+        }
+
+        if (! is_string($imageUrl) || $imageUrl === '') {
+            return null;
+        }
+
+        if (str_starts_with($imageUrl, 'data:')) {
+            if (! preg_match('/^data:([^;]+);base64,(.+)$/', $imageUrl, $matches)) {
+                return null;
+            }
+
+            $binaryData = base64_decode($matches[2], true);
+            if ($binaryData === false || $binaryData === '') {
+                return null;
+            }
+
+            return [
+                'type'   => 'image',
+                'source' => [
+                    'type'       => 'base64',
+                    'media_type' => $this->detectImageMimeType($binaryData, $matches[1]),
+                    'data'       => $matches[2],
+                ],
+            ];
+        }
+
+        if (Str::startsWith($imageUrl, 'http')) {
+            return [
+                'type'   => 'image',
+                'source' => [
+                    'type' => 'url',
+                    'url'  => $imageUrl,
+                ],
+            ];
+        }
+
+        $path = ltrim($imageUrl, '/');
+        if (! is_file($path)) {
+            $publicPath = public_path($path);
+            if (is_file($publicPath)) {
+                $path = $publicPath;
+            }
+        }
+
+        if (! is_file($path)) {
+            return null;
+        }
+
+        $imageData = @file_get_contents($path);
+        if ($imageData === false) {
+            return null;
+        }
+
+        return [
+            'type'   => 'image',
+            'source' => [
+                'type'       => 'base64',
+                'media_type' => $this->detectImageMimeType($imageData, mime_content_type($path) ?: null),
+                'data'       => base64_encode($imageData),
+            ],
+        ];
+    }
+
+    private function detectImageMimeType(string $binaryData, ?string $declaredMimeType = null): string
+    {
+        $allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+
+        if (function_exists('finfo_open')) {
+            $finfo = finfo_open(FILEINFO_MIME_TYPE);
+            if ($finfo !== false) {
+                $detected = finfo_buffer($finfo, $binaryData);
+                finfo_close($finfo);
+                if (is_string($detected) && in_array($detected, $allowed, true)) {
+                    return $detected;
+                }
+            }
+        }
+
+        if (str_starts_with($binaryData, "\xFF\xD8\xFF")) {
+            return 'image/jpeg';
+        }
+
+        if (str_starts_with($binaryData, "\x89PNG\r\n\x1a\n")) {
+            return 'image/png';
+        }
+
+        if (str_starts_with($binaryData, 'GIF87a') || str_starts_with($binaryData, 'GIF89a')) {
+            return 'image/gif';
+        }
+
+        if (str_starts_with($binaryData, 'RIFF') && substr($binaryData, 8, 4) === 'WEBP') {
+            return 'image/webp';
+        }
+
+        if ($declaredMimeType !== null && in_array($declaredMimeType, $allowed, true)) {
+            return $declaredMimeType;
+        }
+
+        return 'image/jpeg';
     }
 
     private function anthropicOtherStream(Request $request, $chat_bot): StreamedResponse
@@ -3414,7 +3849,7 @@ class StreamService
     /**
      * Parse, persist, and strip entity highlight annotations from the stream output.
      */
-    private function persistEntityHighlights(string $output, int $messageId, int $userId): string
+    private function persistEntityHighlights(string $output, int $messageId, $main_message): string
     {
         if (! MarketplaceHelper::isRegistered('ai-chat-pro-entity-highlight')) {
             return $output;
@@ -3423,11 +3858,25 @@ class StreamService
         $entities = EntityHighlightService::parseAnnotations($output);
 
         if (! empty($entities)) {
-            EntityHighlightService::saveForMessage(
-                $userId,
-                $messageId,
-                $entities
-            );
+            $userId = $main_message->user_id ?? Auth::id();
+
+            if (! $userId && ! empty($main_message->user_openai_chat_id)) {
+                $userId = UserOpenaiChat::whereId($main_message->user_openai_chat_id)->value('user_id');
+            }
+
+            try {
+                EntityHighlightService::saveForMessage(
+                    $userId ? (int) $userId : null,
+                    $messageId,
+                    $entities
+                );
+            } catch (Throwable $e) {
+                Log::warning('Failed to persist entity highlights', [
+                    'message_id' => $messageId,
+                    'user_id'    => $userId,
+                    'error'      => $e->getMessage(),
+                ]);
+            }
 
             // Emit entity highlights as SSE event so frontend can apply them
             echo PHP_EOL;
@@ -3451,8 +3900,16 @@ class StreamService
             . "\n"
             . "\n" . 'This JSON is machine-parsed metadata. Your visible answer must NOT mention, introduce, or reference it in any way. End your answer naturally, then blank line, then the raw JSON with no headings, labels, or code fences around it.';
 
+        for ($index = count($history) - 1; $index >= 0; $index--) {
+            if (($history[$index]['role'] ?? '') === 'user' && is_string($history[$index]['content'] ?? null)) {
+                $history[$index]['content'] = $history[$index]['content'] . "\n\n" . $instruction;
+
+                return $history;
+            }
+        }
+
         foreach ($history as $index => $message) {
-            if (in_array($message['role'], ['system', 'user']) && is_string($message['content'] ?? null)) {
+            if (($message['role'] ?? '') === 'system' && is_string($message['content'] ?? null)) {
                 $history[$index]['content'] = $message['content'] . "\n\n" . $instruction;
 
                 break;
@@ -3607,7 +4064,7 @@ class StreamService
 
         // Persist and emit entity highlights BEFORE [DONE] so frontend receives them
         if (! $this->tempChatActive && ! $this->isCouncilSubRequest && MarketplaceHelper::isRegistered('ai-chat-pro-entity-highlight')) {
-            $output = $this->persistEntityHighlights($output, (int) $main_message->id, (int) $main_message->user_id);
+            $output = $this->persistEntityHighlights($output, (int) $main_message->id, $main_message);
             $responsedText = EntityHighlightService::stripAnnotationBlock($responsedText);
             $this->entityHighlightsEnabled = false;
         }

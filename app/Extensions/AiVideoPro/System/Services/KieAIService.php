@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Extensions\AiVideoPro\System\Services;
 
+use App\Extensions\AiVideoPro\System\Support\VideoGenerationUserMessages;
 use App\Helpers\Classes\ApiHelper;
 use App\Helpers\Classes\Helper;
 use Illuminate\Http\UploadedFile;
@@ -23,13 +24,32 @@ class KieAIService
     /** Wan V2V source video limit per KIE docs (10MB). */
     private const WAN_V2V_MAX_VIDEO_BYTES = 10 * 1024 * 1024;
 
+    public const LONG_RUNNING_MAX_EXECUTION_SECONDS = 540;
+
+    /**
+     * Prevent PHP max_execution_time from aborting multi-upload + API generation flows.
+     */
+    public static function prepareLongRunningRequest(): void
+    {
+        @set_time_limit(0);
+        @ini_set('max_execution_time', (string) self::LONG_RUNNING_MAX_EXECUTION_SECONDS);
+        @ignore_user_abort(true);
+    }
+
+    /**
+     * Map known Kie.ai provider errors to user-facing messages.
+     */
+    public static function mapUserFacingError(?string $message): string
+    {
+        return VideoGenerationUserMessages::map($message);
+    }
+
     /**
      * Generate video using Kie.ai API for Sora models
      */
     public static function generateSora(array $params): array
     {
-        set_time_limit(0);
-        ini_set('max_execution_time', 540);
+        self::prepareLongRunningRequest();
 
         // Model should already be mapped in controller, but keep fallback logic
         $model = $params['model'] ?? 'sora-2-pro-text-to-video';
@@ -166,6 +186,1098 @@ class KieAIService
         }
 
         return $response->json();
+    }
+
+    /**
+     * Generate video using Kie.ai API for Wan 2.7 Text-to-Video.
+     * Model: wan/2-7-text-to-video. Input: prompt, resolution, ratio, duration, optional audio_url, etc.
+     */
+    public static function generateWan27TextToVideo(array $params): array
+    {
+        set_time_limit(0);
+        ini_set('max_execution_time', 540);
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $model = ModelConfigurationService::getWan27KieModel($params['feature'] ?? 'wan/2-7-text-to-video');
+        $input = self::buildWan27TextToVideoInput($params);
+
+        if (empty($input['prompt']) || trim($input['prompt']) === '') {
+            throw new RuntimeException(__('Prompt is required for Wan 2.7 Text to Video.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai Wan 2.7 Text to Video request failed');
+            Log::error('Kie.ai Wan 2.7 Text to Video request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Build input for Wan 2.7 Text-to-Video.
+     */
+    private static function buildWan27TextToVideoInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+
+        $seconds = (int) ($params['wan27_duration'] ?? $params['duration'] ?? 5);
+        if ($seconds < 2) {
+            $seconds = 2;
+        }
+        if ($seconds > 15) {
+            $seconds = 15;
+        }
+
+        $resolution = $params['wan27_resolution'] ?? $params['resolution'] ?? '1080p';
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            $resolution = '1080p';
+        }
+
+        $ratio = $params['wan27_ratio'] ?? $params['ratio'] ?? '16:9';
+        $validRatios = ['16:9', '9:16', '1:1', '4:3', '3:4'];
+        if (! in_array($ratio, $validRatios, true)) {
+            $ratio = '16:9';
+        }
+
+        $input = [
+            'prompt'        => $prompt,
+            'resolution'    => $resolution,
+            'ratio'         => $ratio,
+            'duration'      => $seconds,
+            'watermark'     => filter_var($params['wan27_watermark'] ?? false, FILTER_VALIDATE_BOOLEAN),
+        ];
+
+        $negativePrompt = trim($params['wan27_negative_prompt'] ?? '');
+        if ($negativePrompt !== '') {
+            $input['negative_prompt'] = mb_substr($negativePrompt, 0, 500);
+        }
+
+        if (! empty($params['wan27_audio_url']) && is_string($params['wan27_audio_url'])) {
+            $input['audio_url'] = self::resolveWanMediaUrl(
+                $params['wan27_audio_url'],
+                'audio/wan-2-7-text-to-video',
+                __('Your audio file is unavailable, please replace it.')
+            );
+        }
+
+        if (isset($params['wan27_seed']) && $params['wan27_seed'] !== '' && $params['wan27_seed'] !== null) {
+            $seed = (int) $params['wan27_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * Generate video using Kie.ai API for Wan 2.7 Image-to-Video.
+     * Model: wan/2-7-image-to-video. Input: prompt, optional frames/clip/audio, resolution, duration, etc.
+     */
+    public static function generateWan27ImageToVideo(array $params): array
+    {
+        set_time_limit(0);
+        ini_set('max_execution_time', 540);
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $model = ModelConfigurationService::getWan27KieModel($params['feature'] ?? 'wan/2-7-image-to-video');
+        $input = self::buildWan27ImageToVideoInput($params);
+
+        if (empty($input['prompt']) || trim($input['prompt']) === '') {
+            throw new RuntimeException(__('Prompt is required for Wan 2.7 Image to Video.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai Wan 2.7 Image to Video request failed');
+            Log::error('Kie.ai Wan 2.7 Image to Video request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Build input for Wan 2.7 Image-to-Video.
+     */
+    private static function buildWan27ImageToVideoInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+
+        $seconds = (int) ($params['wan27_duration'] ?? $params['duration'] ?? 5);
+        if ($seconds < 2) {
+            $seconds = 2;
+        }
+        if ($seconds > 15) {
+            $seconds = 15;
+        }
+
+        $resolution = $params['wan27_resolution'] ?? $params['resolution'] ?? '1080p';
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            $resolution = '1080p';
+        }
+
+        $input = [
+            'prompt'     => mb_substr($prompt, 0, 5000),
+            'resolution' => $resolution,
+            'duration'   => $seconds,
+            'watermark'  => filter_var($params['wan27_watermark'] ?? false, FILTER_VALIDATE_BOOLEAN),
+        ];
+
+        $negativePrompt = trim($params['wan27_negative_prompt'] ?? '');
+        if ($negativePrompt !== '') {
+            $input['negative_prompt'] = mb_substr($negativePrompt, 0, 500);
+        }
+
+        if (! empty($params['wan27_first_frame_url']) && is_string($params['wan27_first_frame_url'])) {
+            $input['first_frame_url'] = self::resolveWanMediaUrl(
+                $params['wan27_first_frame_url'],
+                'images/wan-2-7-image-to-video',
+                __('Your first frame image is unavailable, please replace it.')
+            );
+        }
+
+        if (! empty($params['wan27_last_frame_url']) && is_string($params['wan27_last_frame_url'])) {
+            $input['last_frame_url'] = self::resolveWanMediaUrl(
+                $params['wan27_last_frame_url'],
+                'images/wan-2-7-image-to-video',
+                __('Your last frame image is unavailable, please replace it.')
+            );
+        }
+
+        if (! empty($params['wan27_first_clip_url']) && is_string($params['wan27_first_clip_url'])) {
+            $input['first_clip_url'] = self::resolveWanMediaUrl(
+                $params['wan27_first_clip_url'],
+                'videos/wan-2-7-image-to-video',
+                __('Your video clip is unavailable, please replace it.')
+            );
+        }
+
+        if (! empty($params['wan27_driving_audio_url']) && is_string($params['wan27_driving_audio_url'])) {
+            $input['driving_audio_url'] = self::resolveWanMediaUrl(
+                $params['wan27_driving_audio_url'],
+                'audio/wan-2-7-image-to-video',
+                __('Your driving audio file is unavailable, please replace it.')
+            );
+        }
+
+        if (isset($params['wan27_seed']) && $params['wan27_seed'] !== '' && $params['wan27_seed'] !== null) {
+            $seed = (int) $params['wan27_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * Generate video using Kie.ai API for Wan 2.7 Reference-to-Video.
+     * Model: wan/2-7-r2v.
+     */
+    public static function generateWan27R2v(array $params): array
+    {
+        set_time_limit(0);
+        ini_set('max_execution_time', 540);
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $model = ModelConfigurationService::getWan27KieModel($params['feature'] ?? 'wan/2-7-r2v');
+        $input = self::buildWan27R2vInput($params);
+
+        if (empty($input['prompt']) || trim($input['prompt']) === '') {
+            throw new RuntimeException(__('Prompt is required for Wan 2.7 Reference to Video.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai Wan 2.7 Reference to Video request failed');
+            Log::error('Kie.ai Wan 2.7 Reference to Video request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Build input for Wan 2.7 Reference-to-Video.
+     */
+    private static function buildWan27R2vInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+
+        $seconds = (int) ($params['wan27_duration'] ?? $params['duration'] ?? 5);
+        if ($seconds < 2) {
+            $seconds = 2;
+        }
+        if ($seconds > 10) {
+            $seconds = 10;
+        }
+
+        $resolution = $params['wan27_resolution'] ?? $params['resolution'] ?? '1080p';
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            $resolution = '1080p';
+        }
+
+        $ratio = $params['wan27_ratio'] ?? $params['aspect_ratio'] ?? '16:9';
+        $validRatios = ['16:9', '9:16', '1:1', '4:3', '3:4'];
+        if (! in_array($ratio, $validRatios, true)) {
+            $ratio = '16:9';
+        }
+
+        $referenceImages = [];
+        $rawImages = $params['wan27_reference_image'] ?? [];
+        if (! is_array($rawImages)) {
+            $rawImages = $rawImages ? [$rawImages] : [];
+        }
+        foreach (array_slice($rawImages, 0, 5) as $url) {
+            if (! is_string($url) || trim($url) === '') {
+                continue;
+            }
+            $referenceImages[] = self::resolveWanMediaUrl(
+                $url,
+                'images/wan-2-7-r2v',
+                __('Your reference image is unavailable, please replace it.')
+            );
+        }
+
+        $referenceVideos = [];
+        $rawVideos = $params['wan27_reference_video'] ?? [];
+        if (! is_array($rawVideos)) {
+            $rawVideos = $rawVideos ? [$rawVideos] : [];
+        }
+        foreach (array_slice($rawVideos, 0, 5) as $url) {
+            if (! is_string($url) || trim($url) === '') {
+                continue;
+            }
+            $referenceVideos[] = self::resolveWanMediaUrl(
+                $url,
+                'videos/wan-2-7-r2v',
+                __('Your reference video is unavailable, please replace it.')
+            );
+        }
+
+        $input = [
+            'prompt'     => mb_substr($prompt, 0, 5000),
+            'resolution' => $resolution,
+            'aspect_ratio' => $ratio,
+            'duration'   => $seconds,
+            'watermark'  => filter_var($params['wan27_watermark'] ?? false, FILTER_VALIDATE_BOOLEAN),
+        ];
+
+        if ($referenceImages !== []) {
+            $input['reference_image'] = $referenceImages;
+        }
+
+        if ($referenceVideos !== []) {
+            $input['reference_video'] = $referenceVideos;
+        }
+
+        $negativePrompt = trim($params['wan27_negative_prompt'] ?? '');
+        if ($negativePrompt !== '') {
+            $input['negative_prompt'] = mb_substr($negativePrompt, 0, 500);
+        }
+
+        if (! empty($params['wan27_first_frame']) && is_string($params['wan27_first_frame'])) {
+            $input['first_frame'] = self::resolveWanMediaUrl(
+                $params['wan27_first_frame'],
+                'images/wan-2-7-r2v',
+                __('Your first frame image is unavailable, please replace it.')
+            );
+        }
+
+        if (! empty($params['wan27_reference_voice']) && is_string($params['wan27_reference_voice'])) {
+            $input['reference_voice'] = self::resolveWanMediaUrl(
+                $params['wan27_reference_voice'],
+                'audio/wan-2-7-r2v',
+                __('Your reference voice file is unavailable, please replace it.')
+            );
+        }
+
+        if (isset($params['wan27_seed']) && $params['wan27_seed'] !== '' && $params['wan27_seed'] !== null) {
+            $seed = (int) $params['wan27_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * Generate video using Kie.ai API for Wan 2.7 Video Edit.
+     * Model: wan/2-7-videoedit.
+     */
+    public static function generateWan27VideoEdit(array $params): array
+    {
+        self::prepareLongRunningRequest();
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $model = ModelConfigurationService::getWan27KieModel($params['feature'] ?? 'wan/2-7-videoedit');
+        $input = self::buildWan27VideoEditInput($params);
+
+        if (empty($input['video_url']) || ! is_string($input['video_url'])) {
+            throw new RuntimeException(__('Source video is required for Wan 2.7 Video Edit.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai Wan 2.7 Video Edit request failed');
+            Log::error('Kie.ai Wan 2.7 Video Edit request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Build input for Wan 2.7 Video Edit.
+     */
+    private static function buildWan27VideoEditInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+
+        $resolution = $params['wan27_resolution'] ?? $params['resolution'] ?? '1080p';
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            $resolution = '1080p';
+        }
+
+        $ratio = $params['wan27_ratio'] ?? $params['aspect_ratio'] ?? '16:9';
+        $validRatios = ['16:9', '9:16', '1:1', '4:3', '3:4'];
+        if (! in_array($ratio, $validRatios, true)) {
+            $ratio = '16:9';
+        }
+
+        $audioSetting = $params['wan27_audio_setting'] ?? 'auto';
+        if (! in_array($audioSetting, ['auto', 'origin'], true)) {
+            $audioSetting = 'auto';
+        }
+
+        $duration = (int) ($params['wan27_duration'] ?? 5);
+        if ($duration < 0) {
+            $duration = 0;
+        }
+        if ($duration > 10) {
+            $duration = 10;
+        }
+        if ($duration > 0 && $duration < 2) {
+            $duration = 2;
+        }
+
+        $videoUrl = null;
+        if (! empty($params['wan27_video_url']) && is_string($params['wan27_video_url'])) {
+            $videoUrl = self::resolveWanMediaUrl(
+                $params['wan27_video_url'],
+                'videos/wan-2-7-videoedit',
+                __('Your source video is unavailable, please replace it.')
+            );
+        }
+
+        $input = [
+            'resolution'    => $resolution,
+            'aspect_ratio'  => $ratio,
+            'duration'      => $duration,
+            'audio_setting' => $audioSetting,
+            'watermark'     => filter_var($params['wan27_watermark'] ?? false, FILTER_VALIDATE_BOOLEAN),
+        ];
+
+        if ($videoUrl !== null) {
+            $input['video_url'] = $videoUrl;
+        }
+
+        if ($prompt !== '') {
+            $input['prompt'] = mb_substr($prompt, 0, 5000);
+        }
+
+        $negativePrompt = trim($params['wan27_negative_prompt'] ?? '');
+        if ($negativePrompt !== '') {
+            $input['negative_prompt'] = mb_substr($negativePrompt, 0, 500);
+        }
+
+        if (! empty($params['wan27_reference_image']) && is_string($params['wan27_reference_image'])) {
+            $input['reference_image'] = self::resolveWanMediaUrl(
+                $params['wan27_reference_image'],
+                'images/wan-2-7-videoedit',
+                __('Your reference image is unavailable, please replace it.')
+            );
+        }
+
+        if (isset($params['wan27_seed']) && $params['wan27_seed'] !== '' && $params['wan27_seed'] !== null) {
+            $seed = (int) $params['wan27_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * Create a Gemini Omni Audio voice profile (synchronous).
+     * POST /api/v1/omni/audio/create — returns kieAudioId for use in video audio_ids.
+     */
+    public static function createGeminiOmniAudio(array $params): array
+    {
+        self::prepareLongRunningRequest();
+
+        $presetVoice = trim((string) ($params['preset_voice'] ?? $params['audio_id'] ?? ''));
+        $name = trim((string) ($params['name'] ?? ''));
+        if ($presetVoice === '' || $name === '') {
+            throw new RuntimeException(__('Preset voice and name are required for Gemini Omni Audio.'));
+        }
+
+        $payload = [
+            'audio_id' => $presetVoice,
+            'name'     => mb_substr($name, 0, 210),
+        ];
+
+        $voiceDescription = trim((string) ($params['voice_description'] ?? ''));
+        if ($voiceDescription !== '') {
+            $payload['voice_description'] = mb_substr($voiceDescription, 0, 20000);
+        }
+
+        $exampleDialogue = trim((string) ($params['example_dialogue'] ?? ''));
+        if ($exampleDialogue !== '') {
+            $payload['example_dialogue'] = mb_substr($exampleDialogue, 0, 120);
+        }
+
+        $endpoint = self::BASE_URL . '/api/v1/omni/audio/create';
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(120)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai Gemini Omni Audio request failed');
+            Log::error('Kie.ai Gemini Omni Audio request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'payload'  => $payload,
+                'response' => $responseData,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        $apiCode = $responseData['code'] ?? null;
+        if ($apiCode !== null && ! in_array((int) $apiCode, [0, 200], true)) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? __('Kie.ai Gemini Omni Audio request failed');
+            Log::error('Kie.ai Gemini Omni Audio API error code', [
+                'code'     => $apiCode,
+                'endpoint' => $endpoint,
+                'payload'  => $payload,
+                'response' => $responseData,
+            ]);
+            throw new RuntimeException((string) $errorMessage);
+        }
+
+        $data = is_array($responseData['data'] ?? null) ? $responseData['data'] : [];
+        $kieAudioId = self::extractGeminiOmniAudioId($data, $presetVoice);
+
+        if ($kieAudioId === null) {
+            $taskId = $data['taskId'] ?? $responseData['taskId'] ?? null;
+            if (is_string($taskId) && $taskId !== '') {
+                return self::waitForGeminiOmniAudioResult($taskId, $payload['name']);
+            }
+
+            Log::error('Kie.ai Gemini Omni Audio missing audio ID in response', [
+                'endpoint' => $endpoint,
+                'payload'  => $payload,
+                'response' => $responseData,
+            ]);
+
+            $errorMessage = $responseData['msg'] ?? __('Gemini Omni Audio did not return an audio ID.');
+            throw new RuntimeException((string) $errorMessage);
+        }
+
+        return [
+            'kie_audio_id' => $kieAudioId,
+            'name'         => $data['name'] ?? $payload['name'],
+            'raw'          => $responseData,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function extractGeminiOmniAudioId(array $payload, ?string $presetVoice = null): ?string
+    {
+        foreach (['kieAudioId', 'kie_audio_id', 'audioId', 'id'] as $key) {
+            $value = $payload[$key] ?? null;
+            if (is_string($value) && $value !== '') {
+                return $value;
+            }
+        }
+
+        $audioId = $payload['audio_id'] ?? null;
+        if (is_string($audioId) && $audioId !== '' && ($presetVoice === null || strcasecmp($audioId, $presetVoice) !== 0)) {
+            return $audioId;
+        }
+
+        if (isset($payload['resultJson'])) {
+            $resultJson = is_string($payload['resultJson']) ? json_decode($payload['resultJson'], true) : $payload['resultJson'];
+            if (is_array($resultJson)) {
+                return self::extractGeminiOmniAudioId($resultJson, $presetVoice);
+            }
+        }
+
+        foreach (['result', 'response', 'output', 'data'] as $nestedKey) {
+            if (isset($payload[$nestedKey]) && is_array($payload[$nestedKey])) {
+                $nested = self::extractGeminiOmniAudioId($payload[$nestedKey], $presetVoice);
+                if ($nested !== null) {
+                    return $nested;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{kie_audio_id: string, name: string, raw: array<string, mixed>}
+     */
+    private static function waitForGeminiOmniAudioResult(string $taskId, string $fallbackName): array
+    {
+        $maxAttempts = 45;
+        $lastStatus = [];
+
+        for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
+            if ($attempt > 0) {
+                sleep(2);
+            }
+
+            try {
+                $lastStatus = self::getStatus($taskId, null, 'gemini-omni-audio');
+            } catch (Exception $e) {
+                if ($attempt >= $maxAttempts - 1) {
+                    throw new RuntimeException($e->getMessage());
+                }
+
+                continue;
+            }
+
+            $kieAudioId = self::extractGeminiOmniAudioId($lastStatus);
+            if ($kieAudioId !== null) {
+                return [
+                    'kie_audio_id' => $kieAudioId,
+                    'name'         => is_string($lastStatus['name'] ?? null) ? $lastStatus['name'] : $fallbackName,
+                    'raw'          => $lastStatus,
+                ];
+            }
+
+            $state = strtolower((string) ($lastStatus['state'] ?? $lastStatus['status'] ?? ''));
+            $successFlag = $lastStatus['successFlag'] ?? $lastStatus['data']['successFlag'] ?? null;
+
+            if (in_array($state, ['failed', 'error', 'failure', 'fail'], true)
+                || (isset($successFlag) && (string) $successFlag === '3')) {
+                $failMsg = $lastStatus['failMsg']
+                    ?? $lastStatus['fail_msg']
+                    ?? $lastStatus['errorMessage']
+                    ?? $lastStatus['msg']
+                    ?? __('Gemini Omni Audio generation failed.');
+
+                throw new RuntimeException((string) $failMsg);
+            }
+        }
+
+        Log::error('Kie.ai Gemini Omni Audio polling timed out', [
+            'task_id'     => $taskId,
+            'last_status' => $lastStatus,
+        ]);
+
+        throw new RuntimeException(__('Gemini Omni Audio timed out while waiting for the audio ID.'));
+    }
+
+    /**
+     * Create a Gemini Omni Character profile.
+     * POST /api/v1/omni/character/create — returns characterId for use in video character_ids.
+     */
+    public static function createGeminiOmniCharacter(array $params): array
+    {
+        self::prepareLongRunningRequest();
+
+        $descriptions = trim((string) ($params['descriptions'] ?? ''));
+        if ($descriptions === '') {
+            throw new RuntimeException(__('Character description is required for Gemini Omni Character.'));
+        }
+
+        $imageUrls = $params['image_urls'] ?? [];
+        if (! is_array($imageUrls)) {
+            $imageUrls = $imageUrls ? [$imageUrls] : [];
+        }
+        $imageUrls = array_values(array_filter(array_map('strval', $imageUrls)));
+        if (count($imageUrls) !== 1) {
+            throw new RuntimeException(__('Exactly one reference image URL is required for Gemini Omni Character.'));
+        }
+
+        $payload = [
+            'descriptions' => mb_substr($descriptions, 0, 20000),
+            'image_urls'   => [$imageUrls[0]],
+        ];
+
+        $characterName = trim((string) ($params['character_name'] ?? ''));
+        if ($characterName !== '') {
+            $payload['character_name'] = mb_substr($characterName, 0, 210);
+        }
+
+        $audioIds = $params['audio_ids'] ?? [];
+        if (! is_array($audioIds)) {
+            $audioIds = self::parseGeminiOmniIdList($audioIds);
+        }
+        $audioIds = array_values(array_filter(array_map('strval', $audioIds)));
+        if ($audioIds !== []) {
+            $payload['audio_ids'] = array_slice($audioIds, 0, 3);
+        }
+
+        $endpoint = self::BASE_URL . '/api/v1/omni/character/create';
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(120)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai Gemini Omni Character request failed');
+            Log::error('Kie.ai Gemini Omni Character request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'payload'  => $payload,
+                'response' => $responseData,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        $apiCode = $responseData['code'] ?? null;
+        if ($apiCode !== null && ! in_array((int) $apiCode, [0, 200], true)) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? __('Kie.ai Gemini Omni Character request failed');
+            Log::error('Kie.ai Gemini Omni Character API error code', [
+                'code'     => $apiCode,
+                'endpoint' => $endpoint,
+                'payload'  => $payload,
+                'response' => $responseData,
+            ]);
+            throw new RuntimeException((string) $errorMessage);
+        }
+
+        $data = is_array($responseData['data'] ?? null) ? $responseData['data'] : [];
+        $characterId = self::extractGeminiOmniCharacterId($data);
+
+        if ($characterId === null) {
+            $taskId = $data['taskId'] ?? $responseData['taskId'] ?? null;
+            if (is_string($taskId) && $taskId !== '') {
+                return self::waitForGeminiOmniCharacterResult($taskId, $characterName !== '' ? $characterName : $descriptions);
+            }
+
+            Log::error('Kie.ai Gemini Omni Character missing character ID in response', [
+                'endpoint' => $endpoint,
+                'payload'  => $payload,
+                'response' => $responseData,
+            ]);
+
+            $errorMessage = $responseData['msg'] ?? __('Gemini Omni Character did not return a character ID.');
+            throw new RuntimeException((string) $errorMessage);
+        }
+
+        return [
+            'kie_character_id' => $characterId,
+            'character_name'   => $data['characterName'] ?? $data['character_name'] ?? ($payload['character_name'] ?? null),
+            'image_url'        => $data['imageUrl'] ?? $data['image_url'] ?? $imageUrls[0],
+            'raw'              => $responseData,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private static function extractGeminiOmniCharacterId(array $payload): ?string
+    {
+        foreach (['characterId', 'character_id', 'kieCharacterId', 'kie_character_id', 'id'] as $key) {
+            $value = $payload[$key] ?? null;
+            if (is_string($value) && $value !== '') {
+                return $value;
+            }
+        }
+
+        if (isset($payload['resultJson'])) {
+            $resultJson = is_string($payload['resultJson']) ? json_decode($payload['resultJson'], true) : $payload['resultJson'];
+            if (is_array($resultJson)) {
+                return self::extractGeminiOmniCharacterId($resultJson);
+            }
+        }
+
+        foreach (['result', 'response', 'output', 'data'] as $nestedKey) {
+            if (isset($payload[$nestedKey]) && is_array($payload[$nestedKey])) {
+                $nested = self::extractGeminiOmniCharacterId($payload[$nestedKey]);
+                if ($nested !== null) {
+                    return $nested;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{kie_character_id: string, character_name: string, image_url: ?string, raw: array<string, mixed>}
+     */
+    private static function waitForGeminiOmniCharacterResult(string $taskId, string $fallbackName): array
+    {
+        $maxAttempts = 45;
+        $lastStatus = [];
+
+        for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
+            if ($attempt > 0) {
+                sleep(2);
+            }
+
+            try {
+                $lastStatus = self::getStatus($taskId, null, 'gemini-omni-character');
+            } catch (Exception $e) {
+                if ($attempt >= $maxAttempts - 1) {
+                    throw new RuntimeException($e->getMessage());
+                }
+
+                continue;
+            }
+
+            $characterId = self::extractGeminiOmniCharacterId($lastStatus);
+            if ($characterId !== null) {
+                return [
+                    'kie_character_id' => $characterId,
+                    'character_name'   => is_string($lastStatus['characterName'] ?? $lastStatus['character_name'] ?? null)
+                        ? ($lastStatus['characterName'] ?? $lastStatus['character_name'])
+                        : $fallbackName,
+                    'image_url'        => $lastStatus['imageUrl'] ?? $lastStatus['image_url'] ?? null,
+                    'raw'              => $lastStatus,
+                ];
+            }
+
+            $state = strtolower((string) ($lastStatus['state'] ?? $lastStatus['status'] ?? ''));
+            $successFlag = $lastStatus['successFlag'] ?? $lastStatus['data']['successFlag'] ?? null;
+
+            if (in_array($state, ['failed', 'error', 'failure', 'fail'], true)
+                || (isset($successFlag) && (string) $successFlag === '3')) {
+                $failMsg = $lastStatus['failMsg']
+                    ?? $lastStatus['fail_msg']
+                    ?? $lastStatus['errorMessage']
+                    ?? $lastStatus['msg']
+                    ?? __('Gemini Omni Character generation failed.');
+
+                throw new RuntimeException((string) $failMsg);
+            }
+        }
+
+        Log::error('Kie.ai Gemini Omni Character polling timed out', [
+            'task_id'     => $taskId,
+            'last_status' => $lastStatus,
+        ]);
+
+        throw new RuntimeException(__('Gemini Omni Character timed out while waiting for the character ID.'));
+    }
+
+    /**
+     * Generate video using Kie.ai API for Gemini Omni Video.
+     * Model: gemini-omni-video.
+     */
+    public static function generateGeminiOmniVideo(array $params): array
+    {
+        self::prepareLongRunningRequest();
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $model = 'gemini-omni-video';
+        $input = self::buildGeminiOmniVideoInput($params);
+
+        if (empty($input['prompt']) || ! is_string($input['prompt'])) {
+            throw new RuntimeException(__('Prompt is required for Gemini Omni Video.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai Gemini Omni Video request failed');
+            Log::error('Kie.ai Gemini Omni Video request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Build input for Gemini Omni Video.
+     */
+    private static function buildGeminiOmniVideoInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+        if ($prompt !== '') {
+            $prompt = mb_substr($prompt, 0, 20000);
+        }
+
+        $duration = (string) ($params['gemini_omni_duration'] ?? '8');
+        if (! in_array($duration, ['4', '6', '8', '10'], true)) {
+            $duration = '8';
+        }
+
+        $resolution = strtolower((string) ($params['gemini_omni_resolution'] ?? '720p'));
+        if (! in_array($resolution, ['720p', '1080p', '4k'], true)) {
+            $resolution = '720p';
+        }
+
+        $aspectRatio = (string) ($params['gemini_omni_aspect_ratio'] ?? '16:9');
+        if (! in_array($aspectRatio, ['16:9', '9:16'], true)) {
+            $aspectRatio = '16:9';
+        }
+
+        $input = [
+            'prompt'       => $prompt,
+            'duration'     => $duration,
+            'resolution'   => $resolution,
+            'aspect_ratio' => $aspectRatio,
+        ];
+
+        if (! empty($params['gemini_omni_image_urls']) && is_array($params['gemini_omni_image_urls'])) {
+            $imageUrls = [];
+            foreach ($params['gemini_omni_image_urls'] as $url) {
+                if (is_string($url) && $url !== '') {
+                    $imageUrls[] = self::resolveWanMediaUrl(
+                        $url,
+                        'images/gemini-omni-video',
+                        __('Your reference image is unavailable, please replace it.')
+                    );
+                }
+            }
+            if ($imageUrls !== []) {
+                $input['image_urls'] = array_slice($imageUrls, 0, 7);
+            }
+        }
+
+        $audioIds = self::parseGeminiOmniIdList($params['gemini_omni_audio_ids'] ?? null);
+        if ($audioIds !== []) {
+            $input['audio_ids'] = array_slice($audioIds, 0, 3);
+        }
+
+        $characterIds = self::parseGeminiOmniIdList($params['gemini_omni_character_ids'] ?? null);
+        if ($characterIds !== []) {
+            $input['character_ids'] = array_slice($characterIds, 0, 3);
+        }
+
+        if (! empty($params['gemini_omni_video_url']) && is_string($params['gemini_omni_video_url'])) {
+            $videoUrl = self::resolveWanMediaUrl(
+                $params['gemini_omni_video_url'],
+                'videos/gemini-omni-video',
+                __('Your source video is unavailable, please replace it.')
+            );
+            $start = (float) ($params['gemini_omni_video_start'] ?? 0);
+            $end = (float) ($params['gemini_omni_video_end'] ?? 10);
+            if ($end <= $start) {
+                $end = $start + 1;
+            }
+            if (($end - $start) > 10) {
+                $end = $start + 10;
+            }
+            $input['video_list'] = [[
+                'url'   => $videoUrl,
+                'start' => $start,
+                'ends'  => $end,
+            ]];
+        }
+
+        if (isset($params['gemini_omni_seed']) && $params['gemini_omni_seed'] !== '' && $params['gemini_omni_seed'] !== null) {
+            $seed = (int) $params['gemini_omni_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private static function parseGeminiOmniIdList(mixed $value): array
+    {
+        if ($value === null || $value === '') {
+            return [];
+        }
+
+        if (is_array($value)) {
+            return array_values(array_filter(array_map('trim', array_map('strval', $value))));
+        }
+
+        $lines = preg_split('/\r\n|\r|\n|,/', (string) $value) ?: [];
+
+        return array_values(array_filter(array_map('trim', $lines)));
     }
 
     /**
@@ -850,6 +1962,458 @@ class KieAIService
         }
 
         return $response->json();
+    }
+
+    /**
+     * Generate video using Kie.ai API for HappyHorse Text-to-Video.
+     * Model: happyhorse/text-to-video (resolution 720p|1080p is passed in input).
+     */
+    public static function generateHappyhorseTextToVideo(array $params): array
+    {
+        set_time_limit(0);
+        ini_set('max_execution_time', 540);
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $feature = $params['feature'] ?? 'happyhorse/text-to-video';
+        $model = ModelConfigurationService::getHappyhorseKieModel($feature);
+        $input = self::buildHappyhorseTextToVideoInput($params);
+
+        if (empty($input['prompt']) || trim($input['prompt']) === '') {
+            throw new RuntimeException(__('Prompt is required for HappyHorse Text to Video.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai HappyHorse Text to Video request failed');
+            Log::error('Kie.ai HappyHorse Text to Video request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Generate video using Kie.ai API for HappyHorse Image-to-Video.
+     * Model: happyhorse/image-to-video (resolution 720p|1080p is passed in input).
+     */
+    public static function generateHappyhorseImageToVideo(array $params): array
+    {
+        set_time_limit(0);
+        ini_set('max_execution_time', 540);
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $feature = $params['feature'] ?? 'happyhorse/image-to-video';
+        $model = ModelConfigurationService::getHappyhorseKieModel($feature);
+        $input = self::buildHappyhorseImageToVideoInput($params);
+
+        if (empty($input['image_urls']) || ! is_array($input['image_urls'])) {
+            throw new RuntimeException(__('Image is required for HappyHorse Image to Video.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai HappyHorse Image to Video request failed');
+            Log::error('Kie.ai HappyHorse Image to Video request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Build input for HappyHorse Text-to-Video.
+     */
+    private static function buildHappyhorseTextToVideoInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+
+        $aspectRatio = $params['aspect_ratio'] ?? '16:9';
+        $validAr = ['16:9', '9:16', '1:1', '4:3', '3:4'];
+        if (! in_array($aspectRatio, $validAr, true)) {
+            $aspectRatio = '16:9';
+        }
+
+        $seconds = (int) ($params['happyhorse_duration'] ?? $params['duration'] ?? 5);
+        if ($seconds < 3) {
+            $seconds = 3;
+        }
+        if ($seconds > 15) {
+            $seconds = 15;
+        }
+
+        $resolution = $params['happyhorse_resolution'] ?? $params['resolution'] ?? '1080p';
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            $resolution = '1080p';
+        }
+
+        $input = [
+            'prompt'       => $prompt,
+            'resolution'   => $resolution,
+            'aspect_ratio' => $aspectRatio,
+            'duration'     => $seconds,
+        ];
+
+        if (isset($params['happyhorse_seed']) && $params['happyhorse_seed'] !== '' && $params['happyhorse_seed'] !== null) {
+            $seed = (int) $params['happyhorse_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * Build input for HappyHorse Image-to-Video.
+     */
+    private static function buildHappyhorseImageToVideoInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+
+        $seconds = (int) ($params['happyhorse_duration'] ?? $params['duration'] ?? 5);
+        if ($seconds < 3) {
+            $seconds = 3;
+        }
+        if ($seconds > 15) {
+            $seconds = 15;
+        }
+
+        $resolution = $params['happyhorse_resolution'] ?? $params['resolution'] ?? '1080p';
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            $resolution = '1080p';
+        }
+
+        $imageUrls = [];
+        if (! empty($params['image_url'])) {
+            $imageUrl = self::handleImageUpload($params['image_url']);
+            if ($imageUrl) {
+                $imageUrls[] = self::resolveWanMediaUrl(
+                    $imageUrl,
+                    'images/happyhorse-image-to-video',
+                    __('Your image file is unavailable, please replace it.')
+                );
+            }
+        }
+
+        $input = [
+            'image_urls' => $imageUrls,
+            'resolution' => $resolution,
+            'duration'   => $seconds,
+        ];
+
+        if ($prompt !== '') {
+            $input['prompt'] = $prompt;
+        }
+
+        if (isset($params['happyhorse_seed']) && $params['happyhorse_seed'] !== '' && $params['happyhorse_seed'] !== null) {
+            $seed = (int) $params['happyhorse_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * Generate video using Kie.ai API for HappyHorse Reference-to-Video.
+     * Model: happyhorse/reference-to-video (resolution 720p|1080p is passed in input).
+     */
+    public static function generateHappyhorseReferenceToVideo(array $params): array
+    {
+        set_time_limit(0);
+        ini_set('max_execution_time', 540);
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $feature = $params['feature'] ?? 'happyhorse/reference-to-video';
+        $model = ModelConfigurationService::getHappyhorseKieModel($feature);
+        $input = self::buildHappyhorseReferenceToVideoInput($params);
+
+        if (empty($input['prompt']) || trim($input['prompt']) === '') {
+            throw new RuntimeException(__('Prompt is required for HappyHorse Reference to Video.'));
+        }
+        if (empty($input['reference_image']) || ! is_array($input['reference_image'])) {
+            throw new RuntimeException(__('At least one reference image is required for HappyHorse Reference to Video.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai HappyHorse Reference to Video request failed');
+            Log::error('Kie.ai HappyHorse Reference to Video request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Build input for HappyHorse Reference-to-Video.
+     */
+    private static function buildHappyhorseReferenceToVideoInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+
+        $aspectRatio = $params['aspect_ratio'] ?? '16:9';
+        $validAr = ['16:9', '9:16', '1:1', '4:3', '3:4'];
+        if (! in_array($aspectRatio, $validAr, true)) {
+            $aspectRatio = '16:9';
+        }
+
+        $seconds = (int) ($params['happyhorse_duration'] ?? $params['duration'] ?? 5);
+        if ($seconds < 3) {
+            $seconds = 3;
+        }
+        if ($seconds > 15) {
+            $seconds = 15;
+        }
+
+        $resolution = $params['happyhorse_resolution'] ?? $params['resolution'] ?? '1080p';
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            $resolution = '1080p';
+        }
+
+        $referenceImages = [];
+        $rawImages = $params['happyhorse_reference_image'] ?? [];
+        if (! is_array($rawImages)) {
+            $rawImages = [$rawImages];
+        }
+        foreach (array_slice($rawImages, 0, 9) as $url) {
+            if (! is_string($url) || ! self::isHttpUrl($url)) {
+                continue;
+            }
+            $referenceImages[] = self::resolveWanMediaUrl(
+                $url,
+                'images/happyhorse-reference-to-video',
+                __('Your reference image is unavailable, please replace it.')
+            );
+        }
+
+        $input = [
+            'prompt'          => $prompt,
+            'reference_image' => $referenceImages,
+            'resolution'      => $resolution,
+            'aspect_ratio'    => $aspectRatio,
+            'duration'        => $seconds,
+        ];
+
+        if (isset($params['happyhorse_seed']) && $params['happyhorse_seed'] !== '' && $params['happyhorse_seed'] !== null) {
+            $seed = (int) $params['happyhorse_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
+    }
+
+    /**
+     * Generate video using Kie.ai API for HappyHorse Video Edit.
+     * Model: happyhorse/video-edit (resolution 720p|1080p is passed in input).
+     */
+    public static function generateHappyhorseVideoEdit(array $params): array
+    {
+        set_time_limit(0);
+        ini_set('max_execution_time', 540);
+
+        $endpoint = self::BASE_URL . '/api/v1/jobs/createTask';
+        $feature = $params['feature'] ?? 'happyhorse/video-edit';
+        $model = ModelConfigurationService::getHappyhorseKieModel($feature);
+        $input = self::buildHappyhorseVideoEditInput($params);
+
+        if (empty($input['prompt']) || trim($input['prompt']) === '') {
+            throw new RuntimeException(__('Prompt is required for HappyHorse Video Edit.'));
+        }
+        if (empty($input['video_url']) || ! is_string($input['video_url'])) {
+            throw new RuntimeException(__('Source video is required for HappyHorse Video Edit.'));
+        }
+
+        $payload = [
+            'model' => $model,
+            'input' => $input,
+        ];
+
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . ApiHelper::setKieAIKey(),
+            'Content-Type'  => 'application/json',
+        ])->timeout(300)
+            ->post($endpoint, $payload);
+
+        $responseData = $response->json() ?? [];
+        $statusCode = $response->status();
+        $responseCode = $responseData['code'] ?? null;
+
+        if ($statusCode === 422 || $responseCode === 422) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Validation error');
+            throw new RuntimeException($errorMessage);
+        }
+
+        if ($response->failed()) {
+            $errorMessage = $responseData['msg'] ?? $responseData['message'] ?? $responseData['error'] ?? __('Kie.ai HappyHorse Video Edit request failed');
+            Log::error('Kie.ai HappyHorse Video Edit request failed', [
+                'status'   => $statusCode,
+                'code'     => $responseCode,
+                'endpoint' => $endpoint,
+                'model'    => $model,
+                'payload'  => $payload,
+                'response' => $responseData,
+                'error'    => $errorMessage,
+            ]);
+            throw new RuntimeException(
+                sprintf(__('Kie.ai API request failed (Status: %d): %s'), $statusCode, $errorMessage)
+            );
+        }
+
+        return $response->json();
+    }
+
+    /**
+     * Build input for HappyHorse Video Edit.
+     */
+    private static function buildHappyhorseVideoEditInput(array $params): array
+    {
+        $prompt = trim($params['prompt'] ?? '');
+
+        $resolution = $params['happyhorse_resolution'] ?? $params['resolution'] ?? '1080p';
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            $resolution = '1080p';
+        }
+
+        $videoUrl = null;
+        if (! empty($params['video_url']) && is_string($params['video_url'])) {
+            $videoUrl = self::resolveWanMediaUrl(
+                $params['video_url'],
+                'videos/happyhorse-video-edit',
+                __('Your source video is unavailable, please replace it.')
+            );
+        }
+
+        $referenceImages = [];
+        $rawImages = $params['happyhorse_edit_reference_image'] ?? [];
+        if (! is_array($rawImages)) {
+            $rawImages = $rawImages ? [$rawImages] : [];
+        }
+        foreach (array_slice($rawImages, 0, 5) as $url) {
+            if (! is_string($url) || ! self::isHttpUrl($url)) {
+                continue;
+            }
+            $referenceImages[] = self::resolveWanMediaUrl(
+                $url,
+                'images/happyhorse-video-edit',
+                __('Your reference image is unavailable, please replace it.')
+            );
+        }
+
+        $audioSetting = $params['happyhorse_audio_setting'] ?? 'auto';
+        if (! in_array($audioSetting, ['auto', 'origin'], true)) {
+            $audioSetting = 'auto';
+        }
+
+        $input = [
+            'prompt'        => $prompt,
+            'video_url'     => $videoUrl,
+            'resolution'    => $resolution,
+            'audio_setting' => $audioSetting,
+        ];
+
+        if (! empty($referenceImages)) {
+            $input['reference_image'] = $referenceImages;
+        }
+
+        if (isset($params['happyhorse_seed']) && $params['happyhorse_seed'] !== '' && $params['happyhorse_seed'] !== null) {
+            $seed = (int) $params['happyhorse_seed'];
+            if ($seed >= 0 && $seed <= 2147483647) {
+                $input['seed'] = $seed;
+            }
+        }
+
+        return $input;
     }
 
     /**
@@ -1579,6 +3143,8 @@ class KieAIService
      */
     public static function uploadFileStream(UploadedFile $file, string $uploadPath, ?int $maxBytes = null): string
     {
+        self::prepareLongRunningRequest();
+
         $fileSize = $file->getSize();
         if ($maxBytes !== null && $fileSize > $maxBytes) {
             throw new RuntimeException(sprintf(
@@ -1651,6 +3217,139 @@ class KieAIService
     public static function uploadWanI2VImage(UploadedFile $file): string
     {
         return self::uploadFileStream($file, 'images/wan-2-6-image-to-video', 10 * 1024 * 1024);
+    }
+
+    /**
+     * Upload HappyHorse I2V source image directly to KIE.
+     */
+    public static function uploadHappyhorseI2VImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/happyhorse-image-to-video', 10 * 1024 * 1024);
+    }
+
+    /**
+     * Upload HappyHorse R2V reference image directly to KIE.
+     */
+    public static function uploadHappyhorseReferenceImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/happyhorse-reference-to-video', 10 * 1024 * 1024);
+    }
+
+    /**
+     * Upload HappyHorse Video Edit source video directly to KIE.
+     */
+    public static function uploadHappyhorseVideoEditVideo(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'videos/happyhorse-video-edit', 100 * 1024 * 1024);
+    }
+
+    /**
+     * Upload HappyHorse Video Edit optional reference image directly to KIE.
+     */
+    public static function uploadHappyhorseVideoEditReferenceImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/happyhorse-video-edit', 10 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 TTV optional audio directly to KIE.
+     */
+    public static function uploadWan27Audio(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'audio/wan-2-7-text-to-video', 50 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 I2V frame image directly to KIE.
+     */
+    public static function uploadWan27I2VImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/wan-2-7-image-to-video', 10 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 I2V optional video clip directly to KIE.
+     */
+    public static function uploadWan27I2VClip(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'videos/wan-2-7-image-to-video', 30 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 I2V optional driving audio directly to KIE.
+     */
+    public static function uploadWan27DrivingAudio(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'audio/wan-2-7-image-to-video', 50 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 R2V reference image directly to KIE.
+     */
+    public static function uploadWan27R2VImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/wan-2-7-r2v', 10 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 R2V first frame image directly to KIE.
+     */
+    public static function uploadWan27R2VFirstFrame(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/wan-2-7-r2v', 30 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 R2V reference video directly to KIE.
+     */
+    public static function uploadWan27R2VVideo(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'videos/wan-2-7-r2v', 30 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 R2V reference voice directly to KIE.
+     */
+    public static function uploadWan27R2VVoice(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'audio/wan-2-7-r2v', 15 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 Video Edit source video directly to KIE.
+     */
+    public static function uploadWan27VideoEditVideo(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'videos/wan-2-7-videoedit', 100 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Wan 2.7 Video Edit reference image directly to KIE.
+     */
+    public static function uploadWan27VideoEditReferenceImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/wan-2-7-videoedit', 30 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Gemini Omni Video reference image directly to KIE.
+     */
+    public static function uploadGeminiOmniVideoImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/gemini-omni-video', 20 * 1024 * 1024);
+    }
+
+    public static function uploadGeminiOmniCharacterImage(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'images/gemini-omni-character', 20 * 1024 * 1024);
+    }
+
+    /**
+     * Upload Gemini Omni Video source clip directly to KIE.
+     */
+    public static function uploadGeminiOmniVideoSource(UploadedFile $file): string
+    {
+        return self::uploadFileStream($file, 'videos/gemini-omni-video', 100 * 1024 * 1024);
     }
 
     private static function extractKieUploadedFileUrl(array $data): ?string

@@ -190,10 +190,14 @@ PROMPT;
     /**
      * Persist validated entity highlights to the database for a message.
      */
-    public static function saveForMessage(int $userId, int $messageId, array $entities): void
+    public static function saveForMessage(?int $userId, int $messageId, array $entities): void
     {
         if (empty($entities)) {
             return;
+        }
+
+        if ($userId !== null && $userId <= 0) {
+            $userId = null;
         }
 
         ChatEntityHighlight::create([

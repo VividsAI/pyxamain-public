@@ -117,7 +117,7 @@ class GenerateChatSuggestionsJob implements ShouldQueue
                 'error'      => $e->getMessage(),
             ]);
 
-            return;
+            $payload = self::DEFAULT_PAYLOAD;
         }
 
         $message->update([

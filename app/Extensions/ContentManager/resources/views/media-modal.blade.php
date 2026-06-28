@@ -52,6 +52,17 @@
 			} else {
 				window.currentFileInput = null;
 			}
+
+			if (targetInput?.closest?.('[data-gemini-omni-character-upload]')) {
+				window.dispatchEvent(new CustomEvent('gemini-omni-character-media-picker-open'));
+			}
+
+			const modalEl = document.getElementById('mediaManagerModal');
+			if (modalEl) {
+				document.body.appendChild(modalEl);
+				modalEl.style.zIndex = '9999';
+			}
+
 			Livewire.dispatch('openMediaManager', {
 				allowedTypes: fileTypes,
 				isMultiple: isMultiple,
@@ -264,9 +275,23 @@
 						if (item.filename) {
 							return item.filename;
 						}
+
+						if (item.url) {
+							try {
+								const path = new URL(item.url, window.location.origin).pathname;
+								const basename = path.split('/').filter(Boolean).pop();
+								if (basename && basename.includes('.')) {
+									return decodeURIComponent(basename);
+								}
+							} catch (error) {
+								// Fall through to legacy naming.
+							}
+						}
+
 						if (item.title && item.extension) {
 							return `${item.title}.${item.extension}`;
 						}
+
 						return item.title || `file-${index}`;
 					};
 

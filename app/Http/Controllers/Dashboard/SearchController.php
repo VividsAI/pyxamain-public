@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Throwable;
 
 class SearchController extends Controller
@@ -34,6 +35,7 @@ class SearchController extends Controller
             $userId = auth()->id();
 
             $template_search = OpenAIGenerator::where('title', 'like', "%$word%")
+                ->whereNotIn('slug', ['ai_vision'])
                 ->select('id', 'title', 'slug', 'color', 'image', 'active', 'premium', 'type')
                 ->get();
 
@@ -74,6 +76,15 @@ class SearchController extends Controller
 
         if (! $userId) {
             return collect();
+        }
+
+        $keyword = Str::limit(trim($keyword), RecentSearchKey::MAX_KEYWORD_LENGTH, '');
+
+        if ($keyword === '') {
+            return RecentSearchKey::where('user_id', $userId)
+                ->orderByDesc('created_at')
+                ->limit(10)
+                ->get(['id', 'keyword', 'created_at']);
         }
 
         DB::transaction(static function () use ($userId, $keyword) {

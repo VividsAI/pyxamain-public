@@ -200,6 +200,86 @@ class ModelConfigurationService
     }
 
     /**
+     * Resolve resolution to granular Wan 2.7 entity for credits.
+     */
+    public static function getWan27GranularEntity(string $feature, string $resolution): ?EntityEnum
+    {
+        if (! in_array($resolution, ['720p', '1080p'], true)) {
+            return null;
+        }
+
+        return EntityEnum::tryFrom($feature . '-' . $resolution);
+    }
+
+    /**
+     * Resolve duration + resolution to granular Gemini Omni Video entity for credits.
+     */
+    public static function getGeminiOmniVideoGranularEntity(int $seconds, string $resolution): ?EntityEnum
+    {
+        $resolution = strtolower($resolution);
+        if (! in_array($seconds, [4, 6, 8, 10], true) || ! in_array($resolution, ['720p', '1080p', '4k'], true)) {
+            return null;
+        }
+
+        return EntityEnum::tryFrom('gemini-omni-video-' . $seconds . 's-' . $resolution);
+    }
+
+    /**
+     * Kie.ai Wan 2.7 API model slug (resolution is passed in input).
+     */
+    public static function getWan27KieModel(string $feature): string
+    {
+        if (str_contains($feature, 'text-to-video')) {
+            return 'wan/2-7-text-to-video';
+        }
+
+        if (str_contains($feature, 'image-to-video')) {
+            return 'wan/2-7-image-to-video';
+        }
+
+        if (str_contains($feature, '2-7-r2v')) {
+            return 'wan/2-7-r2v';
+        }
+
+        if (str_contains($feature, 'videoedit')) {
+            return 'wan/2-7-videoedit';
+        }
+
+        return $feature;
+    }
+
+    /**
+     * Resolve resolution to granular HappyHorse entity for credits.
+     */
+    public static function getHappyhorseGranularEntity(string $feature, string $resolution): ?EntityEnum
+    {
+        return EntityEnum::tryFrom(self::getHappyhorseFeatureBase($feature) . '-' . $resolution);
+    }
+
+    /**
+     * Kie.ai HappyHorse API model slug (resolution is passed in input).
+     */
+    public static function getHappyhorseKieModel(string $feature): string
+    {
+        return self::getHappyhorseFeatureBase($feature);
+    }
+
+    private static function getHappyhorseFeatureBase(string $feature): string
+    {
+        if (str_contains($feature, 'reference-to-video')) {
+            return 'happyhorse/reference-to-video';
+        }
+        if (str_contains($feature, 'video-edit')) {
+            return 'happyhorse/video-edit';
+        }
+        if (str_contains($feature, 'image-to-video')) {
+            return 'happyhorse/image-to-video';
+        }
+
+        return 'happyhorse/text-to-video';
+    }
+
+    /**
      * Resolve (duration + resolution) to Runway Text-to-Video entity for credits (no aspect-ratio in key).
      */
     public static function getRunwayTtvDurationResolutionEntity(int $seconds, string $resolution): ?EntityEnum
@@ -562,6 +642,72 @@ class ModelConfigurationService
                 ];
             }
             $out['infinitalk']['infinitalk'][$infBase] = $list;
+        }
+
+        $hhRes = [['value' => '720p', 'label' => '720p'], ['value' => '1080p', 'label' => '1080p']];
+        foreach ([
+            EntityEnum::HAPPYHORSE_TEXT_TO_VIDEO->value,
+            EntityEnum::HAPPYHORSE_IMAGE_TO_VIDEO->value,
+            EntityEnum::HAPPYHORSE_REFERENCE_TO_VIDEO->value,
+            EntityEnum::HAPPYHORSE_VIDEO_EDIT->value,
+        ] as $hhBase) {
+            if (! isset($models['happyhorse']['subModels']['happyhorse']['features'][$hhBase])) {
+                continue;
+            }
+            $featureLabel = $models['happyhorse']['subModels']['happyhorse']['features'][$hhBase]['label'] ?? $hhBase;
+            $list = [];
+            foreach ($hhRes as $r) {
+                $list[] = [
+                    'entityKey'   => $hhBase . '-' . $r['value'],
+                    'subLabel'    => $featureLabel . ' · ' . $r['label'],
+                    'formPrefill' => ['happyhorse_resolution' => $r['value']],
+                ];
+            }
+            $out['happyhorse']['happyhorse'][$hhBase] = $list;
+        }
+
+        $wan27Res = [['value' => '720p', 'label' => '720p'], ['value' => '1080p', 'label' => '1080p']];
+        foreach ([
+            EntityEnum::WAN_2_7_TEXT_TO_VIDEO->value,
+            EntityEnum::WAN_2_7_IMAGE_TO_VIDEO->value,
+            EntityEnum::WAN_2_7_R2V->value,
+            EntityEnum::WAN_2_7_VIDEO_EDIT->value,
+        ] as $wan27Base) {
+            if (! isset($models['wan-2-7']['subModels']['wan-2-7']['features'][$wan27Base])) {
+                continue;
+            }
+            $featureLabel = $models['wan-2-7']['subModels']['wan-2-7']['features'][$wan27Base]['label'] ?? $wan27Base;
+            $list = [];
+            foreach ($wan27Res as $r) {
+                $list[] = [
+                    'entityKey'   => $wan27Base . '-' . $r['value'],
+                    'subLabel'    => $featureLabel . ' · ' . $r['label'],
+                    'formPrefill' => ['wan27_resolution' => $r['value']],
+                ];
+            }
+            $out['wan-2-7']['wan-2-7'][$wan27Base] = $list;
+        }
+
+        $geminiOmniDurations = [['value' => '4', 'label' => '4s'], ['value' => '6', 'label' => '6s'], ['value' => '8', 'label' => '8s'], ['value' => '10', 'label' => '10s']];
+        $geminiOmniRes = [['value' => '720p', 'label' => '720p'], ['value' => '1080p', 'label' => '1080p'], ['value' => '4k', 'label' => '4k']];
+        $geminiOmniFeat = EntityEnum::GEMINI_OMNI_VIDEO->value;
+        if (isset($models['gemini-omni']['subModels']['gemini-omni']['features'][$geminiOmniFeat])) {
+            $featureLabel = $models['gemini-omni']['subModels']['gemini-omni']['features'][$geminiOmniFeat]['label'] ?? $geminiOmniFeat;
+            $list = [];
+            foreach ($geminiOmniDurations as $d) {
+                foreach ($geminiOmniRes as $r) {
+                    $entityKey = $geminiOmniFeat . '-' . $d['value'] . 's-' . $r['value'];
+                    $list[] = [
+                        'entityKey'   => $entityKey,
+                        'subLabel'    => $featureLabel . ' · ' . $d['label'] . ' · ' . $r['label'],
+                        'formPrefill' => [
+                            'gemini_omni_duration'   => $d['value'],
+                            'gemini_omni_resolution' => $r['value'],
+                        ],
+                    ];
+                }
+            }
+            $out['gemini-omni']['gemini-omni'][$geminiOmniFeat] = $list;
         }
 
         // Kling 2.5 Turbo: credit by duration + mode only; UI shows duration + mode only (aspect chosen in form)
@@ -1132,6 +1278,262 @@ class ModelConfigurationService
                     ],
                 ],
             ],
+            'wan-2-7' => [
+                'label'     => __('Generate video with Wan 2.7'),
+                'isActive'  => true,
+                'subModels' => [
+                    'wan-2-7' => [
+                        'isActive' => true,
+                        'features' => [
+                            EntityEnum::WAN_2_7_TEXT_TO_VIDEO->value => [
+                                'label'  => EntityEnum::WAN_2_7_TEXT_TO_VIDEO->label(),
+                                'inputs' => [
+                                    self::promptInput('Prompt', __('The positive prompt for the generation. Max 5,000 characters.'), 5, true),
+                                    self::textareaInput('wan27_negative_prompt', __('Negative prompt'), __('The negative prompt for the generation. Max 500 characters.'), 2, false),
+                                    self::audioUpload(
+                                        'wan27_audio_url',
+                                        __('Audio (optional)'),
+                                        false,
+                                        __('Optional audio for the generation. Supported formats: MPEG, WAV, X-WAV, AAC, MP4, OGG. Maximum file size: 50MB.'),
+                                        ['mpeg', 'mpg', 'mp3', 'wav', 'aac', 'm4a', 'mp4', 'ogg', 'oga'],
+                                        51200,
+                                        'audio/mpeg,audio/wav,audio/x-wav,audio/aac,audio/mp4,audio/ogg,.mp3,.wav,.aac,.mp4,.ogg,.mpeg,.mpg,.m4a,.oga'
+                                    ),
+                                    self::selectInput('wan27_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                    ], '1080p', __('The resolution of output.'), true),
+                                    self::selectInput('wan27_ratio', __('Aspect Ratio'), [
+                                        ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                                        ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                                        ['value' => '1:1', 'label' => '1:1 (Square)'],
+                                        ['value' => '4:3', 'label' => '4:3'],
+                                        ['value' => '3:4', 'label' => '3:4'],
+                                    ], '16:9', __('The ratio of output.')),
+                                    [
+                                        'type'     => 'range',
+                                        'name'     => 'wan27_duration',
+                                        'label'    => __('Duration'),
+                                        'required' => true,
+                                        'min'      => 2,
+                                        'max'      => 15,
+                                        'step'     => 1,
+                                        'default'  => '5',
+                                        'tooltip'  => __('Total duration of output in seconds (2–15).'),
+                                    ],
+                                    self::numberInput(
+                                        'wan27_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        '0',
+                                        __('Random seed. Range: [0, 2147483647].'),
+                                        false,
+                                        false
+                                    ),
+                                    self::checkboxInput('wan27_watermark', __('Watermark'), false, __('Whether to enable the watermark.')),
+                                ],
+                            ],
+                            EntityEnum::WAN_2_7_IMAGE_TO_VIDEO->value => [
+                                'label'  => EntityEnum::WAN_2_7_IMAGE_TO_VIDEO->label(),
+                                'inputs' => [
+                                    self::promptInput('Prompt', __('The positive prompt for the generation. Max 5,000 characters.'), 5, true),
+                                    self::textareaInput('wan27_negative_prompt', __('Negative prompt'), __('The negative prompt for the generation. Max 500 characters.'), 2, false),
+                                    self::imageUpload(10, 'wan27_first_frame_url', __('First Frame'), false, __('The first frame of output. JPG/PNG/WEBP, max 10MB.')),
+                                    self::imageUpload(10, 'wan27_last_frame_url', __('Last Frame'), false, __('The last frame of output. JPG/PNG/WEBP, max 10MB.')),
+                                    self::videoUpload(
+                                        'wan27_first_clip_url',
+                                        __('First Clip'),
+                                        false,
+                                        __('Video clip for continuation. MP4, MOV, or MKV. Maximum 30MB.'),
+                                        ['mp4', 'mov', 'mkv'],
+                                        30720,
+                                        'video/mp4,video/quicktime,video/x-matroska,.mp4,.mov,.mkv'
+                                    ),
+                                    self::audioUpload(
+                                        'wan27_driving_audio_url',
+                                        __('Driving Audio (optional)'),
+                                        false,
+                                        __('Audio URL for the generation. Supported formats: MPEG, WAV, X-WAV, AAC, MP4, OGG. Maximum file size: 50MB.'),
+                                        ['mpeg', 'mpg', 'mp3', 'wav', 'aac', 'm4a', 'mp4', 'ogg', 'oga'],
+                                        51200,
+                                        'audio/mpeg,audio/wav,audio/x-wav,audio/aac,audio/mp4,audio/ogg,.mp3,.wav,.aac,.mp4,.ogg,.mpeg,.mpg,.m4a,.oga'
+                                    ),
+                                    self::selectInput('wan27_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                    ], '1080p', __('The resolution of output.'), true),
+                                    [
+                                        'type'     => 'range',
+                                        'name'     => 'wan27_duration',
+                                        'label'    => __('Duration'),
+                                        'required' => true,
+                                        'min'      => 2,
+                                        'max'      => 15,
+                                        'step'     => 1,
+                                        'default'  => '5',
+                                        'tooltip'  => __('Total duration of output in seconds (2–15).'),
+                                    ],
+                                    self::numberInput(
+                                        'wan27_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        '0',
+                                        __('Random seed. Range: [0, 2147483647].'),
+                                        false,
+                                        false
+                                    ),
+                                    self::checkboxInput('wan27_watermark', __('Watermark'), false, __('Whether to enable the watermark.')),
+                                ],
+                            ],
+                            EntityEnum::WAN_2_7_R2V->value => [
+                                'label'  => EntityEnum::WAN_2_7_R2V->label(),
+                                'inputs' => [
+                                    self::promptInput('Prompt', __('The positive prompt for the generation. Max 5,000 characters.'), 5, true),
+                                    self::textareaInput('wan27_negative_prompt', __('Negative prompt'), __('The negative prompt for the generation. Max 500 characters.'), 2, false),
+                                    [
+                                        'type'      => 'file',
+                                        'name'      => 'wan27_reference_image',
+                                        'label'     => __('Reference Images'),
+                                        'accept'    => 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp',
+                                        'required'  => false,
+                                        'multiple'  => true,
+                                        'max_count' => 5,
+                                        'max_size'  => 10240,
+                                        'tooltip'   => __('Reference image URLs. At least one reference image or reference video is required. Combined total cannot exceed 5. JPEG, PNG, or WEBP. Max 10MB each.'),
+                                    ],
+                                    [
+                                        'type'      => 'file',
+                                        'name'      => 'wan27_reference_video',
+                                        'label'     => __('Reference Videos'),
+                                        'accept'    => 'video/mp4,video/quicktime,video/x-matroska,.mp4,.mov,.mkv',
+                                        'required'  => false,
+                                        'multiple'  => true,
+                                        'max_count' => 5,
+                                        'mimes'     => ['mp4', 'mov', 'mkv'],
+                                        'max_size'  => 30720,
+                                        'tooltip'   => __('Reference video URLs. At least one reference image or reference video is required. Combined total cannot exceed 5. MP4, MOV, or MKV. Max 30MB each.'),
+                                    ],
+                                    self::imageUpload(
+                                        30720,
+                                        'wan27_first_frame',
+                                        __('First Frame'),
+                                        false,
+                                        __('Optional first frame image. At most one image. JPEG, PNG, or WEBP. Max 30MB. When provided, aspect ratio is derived from this image.')
+                                    ),
+                                    self::audioUpload(
+                                        'wan27_reference_voice',
+                                        __('Reference Voice (optional)'),
+                                        false,
+                                        __('Audio to specify voice timbre. WAV or MP3. Duration 1–10 seconds. Max 15MB.'),
+                                        ['wav', 'mp3'],
+                                        15360,
+                                        'audio/wav,audio/mpeg,audio/mp3,.wav,.mp3'
+                                    ),
+                                    self::selectInput('wan27_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                    ], '1080p', __('The resolution of output.'), true),
+                                    self::selectInput('wan27_ratio', __('Aspect Ratio'), [
+                                        ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                                        ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                                        ['value' => '1:1', 'label' => '1:1 (Square)'],
+                                        ['value' => '4:3', 'label' => '4:3'],
+                                        ['value' => '3:4', 'label' => '3:4'],
+                                    ], '16:9', __('The ratio of output. Ignored when a first frame image is provided.')),
+                                    [
+                                        'type'     => 'range',
+                                        'name'     => 'wan27_duration',
+                                        'label'    => __('Duration'),
+                                        'required' => true,
+                                        'min'      => 2,
+                                        'max'      => 10,
+                                        'step'     => 1,
+                                        'default'  => '5',
+                                        'tooltip'  => __('Total duration of output in seconds (2–10).'),
+                                    ],
+                                    self::numberInput(
+                                        'wan27_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        '0',
+                                        __('Random seed. Range: [0, 2147483647].'),
+                                        false,
+                                        false
+                                    ),
+                                    self::checkboxInput('wan27_watermark', __('Watermark'), false, __('Whether to enable the watermark.')),
+                                ],
+                            ],
+                            EntityEnum::WAN_2_7_VIDEO_EDIT->value => [
+                                'label'  => EntityEnum::WAN_2_7_VIDEO_EDIT->label(),
+                                'inputs' => [
+                                    self::promptInput('Prompt', __('The positive prompt for the edit. Max 5,000 characters.'), 5, false),
+                                    self::textareaInput('wan27_negative_prompt', __('Negative prompt'), __('The negative prompt for the generation. Max 500 characters.'), 2, false),
+                                    self::videoUpload(
+                                        'wan27_video',
+                                        __('Source Video'),
+                                        true,
+                                        __('Source video to edit. MP4 or MOV. Duration 2–10 seconds. Max 100MB.'),
+                                        ['mp4', 'mov'],
+                                        102400,
+                                        'video/mp4,video/quicktime,.mp4,.mov'
+                                    ),
+                                    self::imageUpload(
+                                        30720,
+                                        'wan27_reference_image',
+                                        __('Reference Image'),
+                                        false,
+                                        __('Optional reference image for character, clothing, or style guidance. JPEG, JPG, PNG, BMP, or WEBP. Max 30MB.')
+                                    ),
+                                    self::selectInput('wan27_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                    ], '1080p', __('Output video resolution.'), true),
+                                    self::selectInput('wan27_ratio', __('Aspect Ratio'), [
+                                        ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                                        ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                                        ['value' => '1:1', 'label' => '1:1 (Square)'],
+                                        ['value' => '4:3', 'label' => '4:3'],
+                                        ['value' => '3:4', 'label' => '3:4'],
+                                    ], '16:9', __('Output aspect ratio. Omitted uses a ratio close to the input video.')),
+                                    [
+                                        'type'     => 'range',
+                                        'name'     => 'wan27_duration',
+                                        'label'    => __('Duration'),
+                                        'required' => false,
+                                        'min'      => 0,
+                                        'max'      => 10,
+                                        'step'     => 1,
+                                        'default'  => '5',
+                                        'tooltip'  => __('Output duration in seconds. 0 = full input video length. Otherwise 2–10 seconds.'),
+                                    ],
+                                    self::selectInput('wan27_audio_setting', __('Audio'), [
+                                        ['value' => 'auto', 'label' => __('Auto')],
+                                        ['value' => 'origin', 'label' => __('Origin')],
+                                    ], 'auto', __('Auto: model decides whether to regenerate audio. Origin: keep original input audio.')),
+                                    self::numberInput(
+                                        'wan27_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        '',
+                                        __('Random seed. Range: [0, 2147483647].'),
+                                        false,
+                                        false
+                                    ),
+                                    self::checkboxInput('wan27_watermark', __('Watermark'), false, __('Whether to enable the watermark.')),
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
             'runway' => [
                 'label'     => __('Generate video with Runway'),
                 'isActive'  => true,
@@ -1556,7 +1958,7 @@ class ModelConfigurationService
                             EntityEnum::KLING_3_VIDEO_STD_NO_AUDIO->value => [
                                 'label'  => __('Std · No audio'),
                                 'inputs' => [
-                                    self::imageUpload(10, 'image_url', __('Start Frame'), false, __('Optional start frame image. JPG/PNG, max 10MB.')),
+                                    self::imageUpload(10, 'image_url', __('Start Frame'), true, __('Start frame image is required. JPG/PNG, max 10MB.')),
                                     [
                                         'type'     => 'file',
                                         'name'     => 'image_tail_url',
@@ -1591,7 +1993,7 @@ class ModelConfigurationService
                             EntityEnum::KLING_3_VIDEO_STD_AUDIO->value => [
                                 'label'  => __('Std · Audio'),
                                 'inputs' => [
-                                    self::imageUpload(10, 'image_url', __('Start Frame'), false, __('start frame image. JPG/PNG, max 10MB.')),
+                                    self::imageUpload(10, 'image_url', __('Start Frame'), true, __('Start frame image is required. JPG/PNG, max 10MB.')),
                                     [
                                         'type'     => 'file',
                                         'name'     => 'image_tail_url',
@@ -1631,7 +2033,7 @@ class ModelConfigurationService
                             EntityEnum::KLING_3_VIDEO_PRO_NO_AUDIO->value => [
                                 'label'  => __('Pro · No audio'),
                                 'inputs' => [
-                                    self::imageUpload(10, 'image_url', __('Start Frame'), false, __('Optional start frame image. JPG/PNG, max 10MB.')),
+                                    self::imageUpload(10, 'image_url', __('Start Frame'), true, __('Start frame image is required. JPG/PNG, max 10MB.')),
                                     [
                                         'type'     => 'file',
                                         'name'     => 'image_tail_url',
@@ -1665,7 +2067,7 @@ class ModelConfigurationService
                             EntityEnum::KLING_3_VIDEO_PRO_AUDIO->value => [
                                 'label'  => __('Pro · Audio'),
                                 'inputs' => [
-                                    self::imageUpload(10, 'image_url', __('Start Frame'), false, __('Optional start frame image. JPG/PNG, max 10MB.')),
+                                    self::imageUpload(10, 'image_url', __('Start Frame'), true, __('Start frame image is required. JPG/PNG, max 10MB.')),
                                     [
                                         'type'     => 'file',
                                         'name'     => 'image_tail_url',
@@ -1700,6 +2102,266 @@ class ModelConfigurationService
                                         ['value' => '9:16', 'label' => '9:16 (Portrait)'],
                                         ['value' => '1:1', 'label' => '1:1 (Square)'],
                                     ], '16:9'),
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'happyhorse' => [
+                'label'     => __('Generate video with HappyHorse'),
+                'isActive'  => true,
+                'subModels' => [
+                    'happyhorse' => [
+                        'isActive' => true,
+                        'features' => [
+                            EntityEnum::HAPPYHORSE_TEXT_TO_VIDEO->value => [
+                                'label'  => EntityEnum::HAPPYHORSE_TEXT_TO_VIDEO->label(),
+                                'inputs' => [
+                                    self::promptInput('Video prompt', __('Describe the video you want to generate...'), 5, true),
+                                    self::selectInput('happyhorse_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                    ], '1080p', __('Output video resolution. Valid values: 720p, 1080p (default).'), true),
+                                    self::aspectRatioSelect([
+                                        ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                                        ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                                        ['value' => '1:1', 'label' => '1:1 (Square)'],
+                                        ['value' => '4:3', 'label' => '4:3'],
+                                        ['value' => '3:4', 'label' => '3:4'],
+                                    ], '16:9'),
+                                    [
+                                        'type'     => 'range',
+                                        'name'     => 'happyhorse_duration',
+                                        'label'    => __('Duration'),
+                                        'required' => true,
+                                        'min'      => 3,
+                                        'max'      => 15,
+                                        'step'     => 1,
+                                        'default'  => '5',
+                                        'tooltip'  => __('Output duration in seconds (integer). Must be between 3 and 15. Defaults to 5.'),
+                                    ],
+                                    self::numberInput(
+                                        'happyhorse_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        null,
+                                        __('Random seed. Range: [0, 2147483647]. If not specified, the system generates a seed automatically.'),
+                                        false,
+                                        false
+                                    ),
+                                ],
+                            ],
+                            EntityEnum::HAPPYHORSE_IMAGE_TO_VIDEO->value => [
+                                'label'  => EntityEnum::HAPPYHORSE_IMAGE_TO_VIDEO->label(),
+                                'inputs' => [
+                                    self::imageUpload(10, 'image_url', __('First Frame Image'), true, __('Exactly one image is required. JPEG, JPG, PNG, or WEBP. Min 300×300px. Max 10MB.')),
+                                    self::promptInput('Video prompt', __('Describe the motion or changes in the video...'), 5, false),
+                                    self::selectInput('happyhorse_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                    ], '1080p', __('Output video resolution. Valid values: 720p, 1080p (default).'), true),
+                                    [
+                                        'type'     => 'range',
+                                        'name'     => 'happyhorse_duration',
+                                        'label'    => __('Duration'),
+                                        'required' => true,
+                                        'min'      => 3,
+                                        'max'      => 15,
+                                        'step'     => 1,
+                                        'default'  => '5',
+                                        'tooltip'  => __('Output duration in seconds (integer). Must be between 3 and 15. Defaults to 5.'),
+                                    ],
+                                    self::numberInput(
+                                        'happyhorse_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        null,
+                                        __('Random seed. Range: [0, 2147483647]. If not specified, the system generates a seed automatically.'),
+                                        false,
+                                        false
+                                    ),
+                                ],
+                            ],
+                            EntityEnum::HAPPYHORSE_REFERENCE_TO_VIDEO->value => [
+                                'label'  => EntityEnum::HAPPYHORSE_REFERENCE_TO_VIDEO->label(),
+                                'inputs' => [
+                                    self::promptInput('Video prompt', __('Describe the video. Use character1, character2, ... to refer to images in order...'), 5, true),
+                                    [
+                                        'type'      => 'file',
+                                        'name'      => 'happyhorse_reference_image',
+                                        'label'     => __('Reference Images'),
+                                        'accept'    => 'image/*',
+                                        'required'  => true,
+                                        'multiple'  => true,
+                                        'max_count' => 9,
+                                        'max_size'  => 10,
+                                        'tooltip'   => __('Provide 1–9 reference images. Order defines character1, character2, etc. JPEG, PNG, or WEBP. Min 400px short side. Max 10MB each.'),
+                                    ],
+                                    self::selectInput('happyhorse_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                    ], '1080p', __('Output video resolution. Valid values: 720p, 1080p (default).'), true),
+                                    self::aspectRatioSelect([
+                                        ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                                        ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                                        ['value' => '1:1', 'label' => '1:1 (Square)'],
+                                        ['value' => '4:3', 'label' => '4:3'],
+                                        ['value' => '3:4', 'label' => '3:4'],
+                                    ], '16:9'),
+                                    [
+                                        'type'     => 'range',
+                                        'name'     => 'happyhorse_duration',
+                                        'label'    => __('Duration'),
+                                        'required' => true,
+                                        'min'      => 3,
+                                        'max'      => 15,
+                                        'step'     => 1,
+                                        'default'  => '5',
+                                        'tooltip'  => __('Output duration in seconds (integer). Must be between 3 and 15. Defaults to 5.'),
+                                    ],
+                                    self::numberInput(
+                                        'happyhorse_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        null,
+                                        __('Random seed. Range: [0, 2147483647]. If not specified, the system generates a seed automatically.'),
+                                        false,
+                                        false
+                                    ),
+                                ],
+                            ],
+                            EntityEnum::HAPPYHORSE_VIDEO_EDIT->value => [
+                                'label'  => EntityEnum::HAPPYHORSE_VIDEO_EDIT->label(),
+                                'inputs' => [
+                                    self::promptInput(
+                                        'Edit prompt',
+                                        __('Required edit instruction describing the intended change (e.g., style transfer / local replacement). Max 5,000 characters.'),
+                                        5,
+                                        true
+                                    ),
+                                    self::videoUpload(
+                                        'happyhorse_video',
+                                        __('Source Video'),
+                                        true,
+                                        __('Exactly one video required. Duration 3–60 seconds. Long side ≤ 2160px; short side ≥ 320px. Aspect ratio between 1:2.5 and 2.5:1. Frame rate > 8 fps.')
+                                    ),
+                                    [
+                                        'type'      => 'file',
+                                        'name'      => 'happyhorse_edit_reference_image',
+                                        'label'     => __('Reference Images (optional)'),
+                                        'accept'    => 'image/*',
+                                        'required'  => false,
+                                        'multiple'  => true,
+                                        'max_count' => 5,
+                                        'tooltip'   => __('Optional reference images (0–5). JPEG, PNG, WEBP, or JPG. Min 300×300px. Max 10MB each.'),
+                                    ],
+                                    self::selectInput('happyhorse_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                    ], '1080p', __('Output video resolution. Valid values: 720p, 1080p (default).'), true),
+                                    self::selectInput('happyhorse_audio_setting', __('Audio'), [
+                                        ['value' => 'auto', 'label' => __('Auto')],
+                                        ['value' => 'origin', 'label' => __('Origin')],
+                                    ], 'auto', __('Audio handling strategy for the output video.')),
+                                    self::numberInput(
+                                        'happyhorse_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        null,
+                                        __('Random seed. Range: [0, 2147483647]. If not specified, the system generates a seed automatically.'),
+                                        false,
+                                        false
+                                    ),
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+            'gemini-omni' => [
+                'label'     => __('Generate video with Gemini Omni'),
+                'isActive'  => true,
+                'subModels' => [
+                    'gemini-omni' => [
+                        'isActive' => true,
+                        'features' => [
+                            EntityEnum::GEMINI_OMNI_VIDEO->value => [
+                                'label'  => EntityEnum::GEMINI_OMNI_VIDEO->label(),
+                                'inputs' => [
+                                    self::promptInput('Prompt', __('Describe the target content, style, camera language, or character actions. Max 20,000 characters.'), 5, true),
+                                    [
+                                        'type'      => 'file',
+                                        'name'      => 'gemini_omni_image_urls',
+                                        'label'     => __('Reference Images'),
+                                        'accept'    => 'image/jpeg,image/jpg,image/png,image/webp,.jpg,.jpeg,.png,.webp',
+                                        'required'  => false,
+                                        'multiple'  => true,
+                                        'max_count' => 7,
+                                        'max_size'  => 20480,
+                                        'tooltip'   => __('Optional reference images. Max 7 images, 20MB each. Video input uses 2 slots; each character ID uses 1 slot.'),
+                                    ],
+                                    [
+                                        'type'    => 'gemini_omni_audio_picker',
+                                        'name'    => 'gemini_omni_audio_ids',
+                                        'label'   => __('Audio IDs'),
+                                        'tooltip' => __('Optional audio voices from Gemini Omni Audio. Select up to 3 from your library or generate new voices.'),
+                                        'required'=> false,
+                                        'rows'    => 2,
+                                    ],
+                                    [
+                                        'type'    => 'gemini_omni_character_picker',
+                                        'name'    => 'gemini_omni_character_ids',
+                                        'label'   => __('Character IDs'),
+                                        'tooltip' => __('Optional characters from Gemini Omni Character. Select up to 3 for your video.'),
+                                        'required'=> false,
+                                        'rows'    => 2,
+                                    ],
+                                    self::videoUpload(
+                                        'gemini_omni_video',
+                                        __('Source Video'),
+                                        false,
+                                        __('Optional source video. MP4 or MOV. Max 100MB, up to 30 seconds. Clip trim max 10 seconds.'),
+                                        ['mp4', 'mov'],
+                                        102400,
+                                        'video/mp4,video/quicktime,.mp4,.mov'
+                                    ),
+                                    array_merge(self::numberInput('gemini_omni_video_start', __('Video Start (sec)'), 0, 30, 0.1, '0', __('Trim start time in seconds.'), false, false), ['show_if_video' => true]),
+                                    array_merge(self::numberInput('gemini_omni_video_end', __('Video End (sec)'), 0, 30, 0.1, '10', __('Trim end time in seconds. Must be greater than start; clip max 10 seconds.'), false, false), ['show_if_video' => true]),
+                                    self::selectInput('gemini_omni_duration', __('Duration'), [
+                                        ['value' => '4', 'label' => '4s'],
+                                        ['value' => '6', 'label' => '6s'],
+                                        ['value' => '8', 'label' => '8s'],
+                                        ['value' => '10', 'label' => '10s'],
+                                    ], '8', __('Output duration in seconds. Ignored when source video is provided.')),
+                                    self::selectInput('gemini_omni_aspect_ratio', __('Aspect Ratio'), [
+                                        ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                                        ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                                    ], '16:9', __('Output video aspect ratio.')),
+                                    self::selectInput('gemini_omni_resolution', __('Resolution'), [
+                                        ['value' => '720p', 'label' => '720p'],
+                                        ['value' => '1080p', 'label' => '1080p'],
+                                        ['value' => '4k', 'label' => '4k'],
+                                    ], '720p', __('Output video resolution.')),
+                                    self::numberInput(
+                                        'gemini_omni_seed',
+                                        __('Seed'),
+                                        0,
+                                        2147483647,
+                                        1,
+                                        '',
+                                        __('Random seed. Range: [0, 2147483647].'),
+                                        false,
+                                        false
+                                    ),
                                 ],
                             ],
                         ],
@@ -1922,35 +2584,63 @@ class ModelConfigurationService
 
  
 
-    private static function videoUpload(string $name, string $label, bool $required = true, ?string $tooltip = null): array
-    {
+    private static function videoUpload(
+        string $name,
+        string $label,
+        bool $required = true,
+        ?string $tooltip = null,
+        ?array $mimes = null,
+        ?int $maxSizeKb = null,
+        ?string $accept = null
+    ): array {
         $input = [
             'type'     => 'file',
             'name'     => $name,
             'label'    => $label,
-            'accept'   => 'video/*',
+            'accept'   => $accept ?? 'video/*',
             'required' => $required,
             'multiple' => false,
         ];
         if ($tooltip !== null) {
             $input['tooltip'] = $tooltip;
         }
+        if ($mimes !== null) {
+            $input['mimes'] = $mimes;
+        }
+        if ($maxSizeKb !== null) {
+            $input['max_size'] = $maxSizeKb;
+        }
+
         return $input;
     }
 
-    private static function audioUpload(string $name, string $label, bool $required = true, ?string $tooltip = null): array
-    {
+    private static function audioUpload(
+        string $name,
+        string $label,
+        bool $required = true,
+        ?string $tooltip = null,
+        ?array $mimes = null,
+        ?int $maxSizeKb = null,
+        ?string $accept = null
+    ): array {
         $input = [
             'type'     => 'file',
             'name'     => $name,
             'label'    => $label,
-            'accept'   => 'audio/*',
+            'accept'   => $accept ?? 'audio/*',
             'required' => $required,
             'multiple' => false,
         ];
         if ($tooltip !== null) {
             $input['tooltip'] = $tooltip;
         }
+        if ($mimes !== null) {
+            $input['mimes'] = $mimes;
+        }
+        if ($maxSizeKb !== null) {
+            $input['max_size'] = $maxSizeKb;
+        }
+
         return $input;
     }
 

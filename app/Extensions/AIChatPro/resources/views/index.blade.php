@@ -223,26 +223,6 @@
                                 'website_url' => 'chatpro',
                             ])
                         @endif
-
-                        <div class="chats-sidebar-links mt-auto hidden w-full flex-col items-start gap-y-5 px-7 pb-12 lg:flex">
-                            <x-button
-                                class="text-4xs uppercase tracking-widest text-heading-foreground/50 hover:text-heading-foreground"
-                                href="{{ url('/privacy-policy') }}"
-                                variant="link"
-                            >
-                                <x-tabler-chevron-right class="size-3.5 transition-all group-hover:translate-x-0.5" />
-                                {{ __('Privacy Policy') }}
-                            </x-button>
-
-                            <x-button
-                                class="text-4xs uppercase tracking-widest text-heading-foreground/50 hover:text-heading-foreground"
-                                href="{{ url('/terms') }}"
-                                variant="link"
-                            >
-                                <x-tabler-chevron-right class="size-3.5 transition-all group-hover:translate-x-0.5" />
-                                {{ __('Need Help?') }}
-                            </x-button>
-                        </div>
                     </div>
 
                     <x-card

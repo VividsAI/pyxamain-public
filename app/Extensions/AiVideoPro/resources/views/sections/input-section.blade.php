@@ -8,6 +8,11 @@
 		.lqd-filepicker-label.has-file .lqd-filepicker-clear {
 			display: inline-flex;
 		}
+		.lqd-filepicker-label.has-file {
+			border-color: rgb(34 197 94 / 0.45);
+			background-color: rgb(34 197 94 / 0.04);
+			min-height: auto;
+		}
 	</style>
 	<script>
 		window.__aiVideoProFormData = {
@@ -21,6 +26,14 @@
 			validateKlingAudioUrl: @json(route('dashboard.user.ai-video-pro.validate-kling-ai-avatar-audio')),
 			validateAudioUrl: @json(route('dashboard.user.ai-video-pro.validate-audio')),
 			validateKlingMotionRefVideoUrl: @json(route('dashboard.user.ai-video-pro.validate-kling-motion-ref-video')),
+			validateVideoUrl: @json(route('dashboard.user.ai-video-pro.validate-video')),
+			geminiOmniAudioVoices: @json($geminiOmniAudioVoices ?? []),
+			geminiOmniAudioIndexUrl: @json(route('dashboard.user.ai-video-pro.gemini-omni-audio.index')),
+			geminiOmniAudioStoreUrl: @json(route('dashboard.user.ai-video-pro.gemini-omni-audio.store')),
+			geminiOmniAudioDestroyUrl: @json(url('dashboard/user/ai-video-pro/gemini-omni-audio')),
+			geminiOmniCharacterIndexUrl: @json(route('dashboard.user.ai-video-pro.gemini-omni-character.index')),
+			geminiOmniCharacterStoreUrl: @json(route('dashboard.user.ai-video-pro.gemini-omni-character.store')),
+			geminiOmniCharacterDestroyUrl: @json(url('dashboard/user/ai-video-pro/gemini-omni-character')),
 		};
 	</script>
 	<div
@@ -42,6 +55,55 @@
 			klingMotionRefVideoValidating: false,
 			klingMotionRefVideoCredits: null,
 			selectedRefVideoFileName: '',
+			happyhorseVideoEditDuration: null,
+			happyhorseVideoEditError: null,
+			happyhorseVideoEditValidating: false,
+			happyhorseVideoEditCredits: null,
+			selectedHappyhorseVideoFileName: '',
+			wan27VideoEditDuration: null,
+			wan27VideoEditError: null,
+			wan27VideoEditValidating: false,
+			wan27VideoEditCredits: null,
+			selectedWan27VideoFileName: '',
+			selectedFileNames: {},
+			selectedFilePreviews: {},
+			geminiOmniVideoSelected: false,
+			selectedGeminiOmniVideoFileName: '',
+			geminiOmniAudioModalOpen: false,
+			geminiOmniAudioTab: 'library',
+			geminiOmniAudioList: [],
+			geminiOmniAudioLoading: false,
+			geminiOmniAudioError: null,
+			geminiOmniAudioSelectedIds: [],
+			geminiOmniAudioForm: {
+				preset_voice: 'achernar',
+				name: '',
+				voice_description: '',
+				example_dialogue: '',
+			},
+			geminiOmniAudioGenerating: false,
+			geminiOmniAudioGenerateError: null,
+			geminiOmniAudioLabelMap: {},
+			geminiOmniAudioPreviewVoiceId: null,
+			geminiOmniAudioPreviewPlayer: null,
+			geminiOmniVoiceDropdownOpen: false,
+			geminiOmniCharacterModalOpen: false,
+			geminiOmniCharacterMediaPickerOpen: false,
+			geminiOmniCharacterTab: 'library',
+			geminiOmniCharacterList: [],
+			geminiOmniCharacterLoading: false,
+			geminiOmniCharacterError: null,
+			geminiOmniCharacterSelectedIds: [],
+			geminiOmniCharacterForm: {
+				character_name: '',
+				descriptions: '',
+				audio_id: '',
+			},
+			geminiOmniCharacterImageFile: null,
+			geminiOmniCharacterImagePreview: '',
+			geminiOmniCharacterGenerating: false,
+			geminiOmniCharacterGenerateError: null,
+			geminiOmniCharacterLabelMap: {},
 			init() {
 				const kling3StdNoAudio = 'kling-3/video-std-no-audio';
 				const kling3StdAudio = 'kling-3/video-std-audio';
@@ -67,7 +129,12 @@
 				this.$watch('selectedAction', (val) => {
 					if (val !== 'kling-ai-avatar' && val !== 'infinitalk') this.clearKlingAudioValidation();
 					if (val !== 'kling-motion-control') this.clearKlingMotionRefVideoValidation();
+					this.clearAllFilePickerSelections();
 				});
+				this._onFilePickerSelected = (e) => {
+					this.applyFilePickerSelection(e.detail || {});
+				};
+				document.addEventListener('ai-video-pro-file-selected', this._onFilePickerSelected);
 				this.$watch('formValues.character_orientation', () => {
 					if (this.selectedAction === 'kling-motion-control') {
 						this.clearKlingMotionRefVideoValidation();
@@ -209,6 +276,19 @@
 						});
 					});
 				});
+				const resetGeminiOmniCharacterMediaPicker = () => {
+					this.geminiOmniCharacterMediaPickerOpen = false;
+				};
+				window.addEventListener('gemini-omni-character-media-picker-open', () => {
+					this.geminiOmniCharacterMediaPickerOpen = true;
+				});
+				if (typeof Livewire !== 'undefined') {
+					Livewire.on('mediaManagerClosed', resetGeminiOmniCharacterMediaPicker);
+				} else {
+					document.addEventListener('livewire:init', () => {
+						Livewire.on('mediaManagerClosed', resetGeminiOmniCharacterMediaPicker);
+					}, { once: true });
+				}
 			},
 
 			get currentModel() {
@@ -332,6 +412,43 @@
 					}
 					return (o.credit ? '−' + o.credit + '/sec' : '−') + ' (by duration)';
 				}
+				if (this.selectedAction === 'happyhorse') {
+					if (o.unlimited) return 'Unlimited';
+					const isVideoEditRow = String(row.entityKey || '').includes('video-edit');
+					const isSelectedRow = row.entityKey === this.happyhorseCreditKey;
+					if (isSelectedRow && isVideoEditRow && this.happyhorseVideoEditCredits != null) {
+						return '−' + this.happyhorseVideoEditCredits;
+					}
+					if (isSelectedRow) {
+						const total = this.happyhorseBilledSeconds;
+						if (total > 0 && o.credit) {
+							return '−' + (Math.round(total) * o.credit);
+						}
+					}
+					return (o.credit ? '−' + o.credit + '/sec' : '−') + ' (by duration)';
+				}
+				if (this.selectedAction === 'wan-2-7') {
+					if (o.unlimited) return 'Unlimited';
+					const isSelectedRow = row.entityKey === this.wan27CreditKey;
+					const isVideoEditRow = String(row.entityKey || '').includes('videoedit');
+					if (isSelectedRow && isVideoEditRow && this.wan27BilledSeconds > 0 && o.credit) {
+						return '−' + (this.wan27BilledSeconds * o.credit);
+					}
+					if (isSelectedRow) {
+						const total = this.wan27DurationSeconds;
+						if (total > 0 && o.credit) {
+							return '−' + (Math.round(total) * o.credit);
+						}
+					}
+					return (o.credit ? '−' + o.credit + '/sec' : '−') + ' (by duration)';
+				}
+				if (this.selectedAction === 'gemini-omni') {
+					if (o.unlimited) return 'Unlimited';
+					if (row.entityKey === this.geminiOmniCreditKey && this.modelCredits[row.entityKey] !== undefined) {
+						return '−' + this.modelCredits[row.entityKey];
+					}
+					return o.credit ? '−' + o.credit : '−';
+				}
 				if (this.selectedAction === 'luma-labs' && String(this.formValues.luma_labs_audio || '0') === '1') {
 					if (o.unlimited) return 'Unlimited';
 					const extra = parseInt(this.lumaLabsAudioExtraCredits, 10) || 0;
@@ -384,6 +501,75 @@
 				if (this.selectedAction !== 'infinitalk' || !this.selectedFeature) return null;
 				const res = this.formValues.infinitalk_resolution || '720p';
 				return this.selectedFeature + '-' + res;
+			},
+
+			get happyhorseCreditKey() {
+				if (this.selectedAction !== 'happyhorse' || !this.selectedFeature) return null;
+				const res = this.formValues.happyhorse_resolution || '1080p';
+				return this.selectedFeature + '-' + res;
+			},
+
+			get wan27CreditKey() {
+				if (this.selectedAction !== 'wan-2-7' || !this.selectedFeature) return null;
+				const res = this.formValues.wan27_resolution || '1080p';
+				return this.selectedFeature + '-' + res;
+			},
+
+			get geminiOmniCreditKey() {
+				if (this.selectedAction !== 'gemini-omni' || !this.selectedFeature) return null;
+				const sec = this.formValues.gemini_omni_duration || '8';
+				const res = this.formValues.gemini_omni_resolution || '720p';
+				return this.selectedFeature + '-' + sec + 's-' + res;
+			},
+
+			get geminiOmniCharacterSelectMax() {
+				return 3;
+			},
+
+			get wan27DurationSeconds() {
+				if (this.selectedAction !== 'wan-2-7' || this.isWan27VideoEdit) return 0;
+				const duration = parseInt(this.formValues.wan27_duration || 5, 10);
+				return Number.isFinite(duration) && duration > 0 ? duration : 0;
+			},
+
+			get isWan27VideoEdit() {
+				return this.selectedAction === 'wan-2-7'
+					&& this.selectedFeature
+					&& String(this.selectedFeature).includes('videoedit');
+			},
+
+			get wan27BilledSeconds() {
+				if (this.selectedAction !== 'wan-2-7') return 0;
+				if (this.isWan27VideoEdit) {
+					const source = this.wan27VideoEditDuration;
+					if (!Number.isFinite(source) || source <= 0) return 0;
+					const output = parseInt(this.formValues.wan27_duration || 5, 10);
+					const sourceRounded = Math.round(source);
+					if (output > 0) return Math.min(output, sourceRounded);
+					return sourceRounded;
+				}
+				return this.wan27DurationSeconds;
+			},
+
+			get isHappyhorseVideoEdit() {
+				return this.selectedAction === 'happyhorse'
+					&& this.selectedFeature
+					&& String(this.selectedFeature).includes('video-edit');
+			},
+
+			get happyhorseDurationSeconds() {
+				if (this.selectedAction !== 'happyhorse' || this.isHappyhorseVideoEdit) return 0;
+				const duration = parseInt(this.formValues.happyhorse_duration || 5, 10);
+				return Number.isFinite(duration) && duration > 0 ? duration : 0;
+			},
+
+			get happyhorseBilledSeconds() {
+				if (this.selectedAction !== 'happyhorse') return 0;
+				if (this.isHappyhorseVideoEdit) {
+					const duration = this.happyhorseVideoEditDuration;
+					return Number.isFinite(duration) && duration > 0 ? Math.round(duration) : 0;
+				}
+				return this.happyhorseDurationSeconds;
 			},
 
 			get klingAiAvatarCreditKey() {
@@ -472,6 +658,9 @@
 				if (this.selectedAction === 'bytedance-v1-pro-fast') return this.bytedanceProFastCreditKey;
 				if (this.selectedAction === 'bytedance-v1-lite') return this.bytedanceLiteCreditKey;
 				if (this.selectedAction === 'infinitalk') return this.infinitalkCreditKey;
+				if (this.selectedAction === 'happyhorse') return this.happyhorseCreditKey;
+				if (this.selectedAction === 'wan-2-7') return this.wan27CreditKey;
+				if (this.selectedAction === 'gemini-omni') return this.geminiOmniCreditKey;
 				if (this.selectedAction === 'kling-ai-avatar') return this.klingAiAvatarCreditKey;
 				if (this.selectedAction === 'kling-3-video') return this.selectedFeature;
 				if (this.selectedAction === 'luma-labs') return this.lumaLabsCreditKey;
@@ -499,6 +688,25 @@
 					}
 					return 0;
 				}
+				if (this.selectedAction === 'happyhorse') {
+					if (this.isHappyhorseVideoEdit && this.happyhorseVideoEditCredits != null) {
+						return this.happyhorseVideoEditCredits;
+					}
+					const o = this.getCreditForEntity(key);
+					const total = this.happyhorseBilledSeconds;
+					if (!o.unlimited && o.credit && total > 0) {
+						return Math.round(total) * o.credit;
+					}
+					return 0;
+				}
+				if (this.selectedAction === 'wan-2-7') {
+					const o = this.getCreditForEntity(key);
+					const total = this.wan27BilledSeconds;
+					if (!o.unlimited && o.credit && total > 0) {
+						return total * o.credit;
+					}
+					return 0;
+				}
 				if (!key || this.modelCredits[key] === undefined) return 0;
 				return this.modelCredits[key];
 			},
@@ -518,6 +726,72 @@
 				this.selectedAudioFileName = '';
 			},
 
+			filePickerId(input) {
+				return (input?.name || '').replace(/[\[\]\*]/g, '_');
+			},
+
+			applyFilePickerSelection(detail) {
+				const id = detail?.id;
+				if (!id) return;
+
+				const fileName = detail.fileName || '';
+				const files = Array.isArray(detail.files) ? detail.files : [];
+
+				if (!fileName) {
+					this.clearFilePickerSelection(id);
+					return;
+				}
+
+				this.revokeFilePickerPreviews(id);
+
+				const imageFiles = files.filter((file) => file?.type?.startsWith('image/'));
+				if (imageFiles.length) {
+					this.selectedFilePreviews[id] = imageFiles.map((file) => ({
+						name: file.name,
+						url: URL.createObjectURL(file),
+					}));
+				}
+
+				if (files.length > 1) {
+					if (imageFiles.length) {
+						this.selectedFileNames[id] = imageFiles.length + ' {{ __('images selected') }}';
+					} else {
+						this.selectedFileNames[id] = files.length + ' {{ __('files selected') }}';
+					}
+				} else {
+					this.selectedFileNames[id] = fileName;
+				}
+			},
+
+			getFilePickerPreviews(id) {
+				const previews = this.selectedFilePreviews[id];
+				return Array.isArray(previews) ? previews : [];
+			},
+
+			revokeFilePickerPreviews(id) {
+				const previews = this.selectedFilePreviews[id];
+				if (!Array.isArray(previews)) {
+					delete this.selectedFilePreviews[id];
+					return;
+				}
+				previews.forEach((preview) => {
+					if (preview?.url) {
+						URL.revokeObjectURL(preview.url);
+					}
+				});
+				delete this.selectedFilePreviews[id];
+			},
+
+			clearFilePickerSelection(id) {
+				delete this.selectedFileNames[id];
+				this.revokeFilePickerPreviews(id);
+			},
+
+			clearAllFilePickerSelections() {
+				Object.keys(this.selectedFilePreviews).forEach((id) => this.clearFilePickerSelection(id));
+				this.selectedFileNames = {};
+			},
+
 			clearKlingMotionRefVideoValidation() {
 				this.klingMotionRefVideoDuration = null;
 				this.klingMotionRefVideoError = null;
@@ -532,6 +806,155 @@
 						delete videoInput.dataset.selectedVideoDuration;
 					}
 					form.querySelectorAll('input[name=\'kling26_video_url\'], input[name=\'kling26_video_known_duration\']').forEach((el) => el.remove());
+				}
+			},
+
+			clearHappyhorseVideoEditValidation() {
+				this.happyhorseVideoEditDuration = null;
+				this.happyhorseVideoEditError = null;
+				this.happyhorseVideoEditValidating = false;
+				this.happyhorseVideoEditCredits = null;
+				this.selectedHappyhorseVideoFileName = '';
+				const form = document.getElementById('photo-studio-form');
+				if (form) {
+					const videoInput = form.querySelector('input[name=\'happyhorse_video\']');
+					if (videoInput) {
+						delete videoInput.dataset.selectedVideoUrl;
+						delete videoInput.dataset.selectedVideoDuration;
+					}
+					form.querySelectorAll('input[name=\'happyhorse_video_url\'], input[name=\'happyhorse_video_known_duration\']').forEach((el) => el.remove());
+				}
+			},
+
+			clearWan27VideoEditValidation() {
+				this.wan27VideoEditDuration = null;
+				this.wan27VideoEditError = null;
+				this.wan27VideoEditValidating = false;
+				this.wan27VideoEditCredits = null;
+				this.selectedWan27VideoFileName = '';
+				const form = document.getElementById('photo-studio-form');
+				if (form) {
+					const videoInput = form.querySelector('input[name=\'wan27_video\']');
+					if (videoInput) {
+						delete videoInput.dataset.selectedVideoUrl;
+						delete videoInput.dataset.selectedVideoDuration;
+					}
+					form.querySelectorAll('input[name=\'wan27_video_url\'], input[name=\'wan27_video_known_duration\']').forEach((el) => el.remove());
+				}
+			},
+
+			async validateHappyhorseVideoEdit(ev) {
+				const file = ev?.target?.files?.[0];
+				const form = document.getElementById('photo-studio-form');
+				if (!file || !form) {
+					this.clearHappyhorseVideoEditValidation();
+					return;
+				}
+
+				this.happyhorseVideoEditValidating = true;
+				this.happyhorseVideoEditError = null;
+				this.happyhorseVideoEditDuration = null;
+				this.happyhorseVideoEditCredits = null;
+
+				const formData = new FormData();
+				formData.append('video', file);
+				formData.append('feature', 'happyhorse-video-edit');
+				formData.append('happyhorse_resolution', this.formValues.happyhorse_resolution || '1080p');
+
+				const videoInput = form.querySelector('input[name=\'happyhorse_video\']');
+				const knownDuration = videoInput?.dataset?.selectedVideoDuration;
+				const videoUrl = videoInput?.dataset?.selectedVideoUrl;
+				if (knownDuration) formData.append('happyhorse_video_known_duration', knownDuration);
+				if (videoUrl) formData.append('video_url', videoUrl);
+
+				try {
+					const res = await fetch(this.validateVideoUrl, {
+						method: 'POST',
+						headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=\'csrf-token\']')?.content || '' },
+						body: formData,
+					});
+					const data = await res.json();
+					if (res.ok && data.valid) {
+						this.happyhorseVideoEditDuration = data.duration_seconds ?? null;
+						this.happyhorseVideoEditCredits = data.credits_required ?? null;
+						this.happyhorseVideoEditError = null;
+					} else {
+						this.happyhorseVideoEditError = data.error || data.message || '{{ __("Source video validation failed.") }}';
+						this.happyhorseVideoEditDuration = data.duration_seconds ?? null;
+						this.happyhorseVideoEditCredits = null;
+						this.selectedHappyhorseVideoFileName = '';
+						if (videoInput) {
+							videoInput.value = '';
+							if (typeof handleFileSelect === 'function') {
+								const id = videoInput.id || 'happyhorse_video';
+								handleFileSelect(id);
+							}
+						}
+					}
+				} catch (e) {
+					this.happyhorseVideoEditError = '{{ __("Could not validate source video. Please try again.") }}';
+					this.happyhorseVideoEditDuration = null;
+					this.happyhorseVideoEditCredits = null;
+				} finally {
+					this.happyhorseVideoEditValidating = false;
+				}
+			},
+
+			async validateWan27VideoEdit(ev) {
+				const file = ev?.target?.files?.[0];
+				const form = document.getElementById('photo-studio-form');
+				if (!file || !form) {
+					this.clearWan27VideoEditValidation();
+					return;
+				}
+
+				this.wan27VideoEditValidating = true;
+				this.wan27VideoEditError = null;
+				this.wan27VideoEditDuration = null;
+				this.wan27VideoEditCredits = null;
+
+				const formData = new FormData();
+				formData.append('video', file);
+				formData.append('feature', 'wan27-video-edit');
+				formData.append('wan27_resolution', this.formValues.wan27_resolution || '1080p');
+				formData.append('wan27_duration', this.formValues.wan27_duration || '5');
+
+				const videoInput = form.querySelector('input[name=\'wan27_video\']');
+				const knownDuration = videoInput?.dataset?.selectedVideoDuration;
+				const videoUrl = videoInput?.dataset?.selectedVideoUrl;
+				if (knownDuration) formData.append('wan27_video_known_duration', knownDuration);
+				if (videoUrl) formData.append('video_url', videoUrl);
+
+				try {
+					const res = await fetch(this.validateVideoUrl, {
+						method: 'POST',
+						headers: { 'X-CSRF-TOKEN': document.querySelector('meta[name=\'csrf-token\']')?.content || '' },
+						body: formData,
+					});
+					const data = await res.json();
+					if (res.ok && data.valid) {
+						this.wan27VideoEditDuration = data.duration_seconds ?? null;
+						this.wan27VideoEditCredits = data.credits_required ?? null;
+						this.wan27VideoEditError = null;
+					} else {
+						this.wan27VideoEditError = data.error || data.message || '{{ __("Source video validation failed.") }}';
+						this.wan27VideoEditDuration = data.duration_seconds ?? null;
+						this.wan27VideoEditCredits = null;
+						this.selectedWan27VideoFileName = '';
+						if (videoInput) {
+							videoInput.value = '';
+							if (typeof handleFileSelect === 'function') {
+								const id = videoInput.id || 'wan27_video';
+								handleFileSelect(id);
+							}
+						}
+					}
+				} catch (e) {
+					this.wan27VideoEditError = '{{ __("Could not validate source video. Please try again.") }}';
+					this.wan27VideoEditDuration = null;
+					this.wan27VideoEditCredits = null;
+				} finally {
+					this.wan27VideoEditValidating = false;
 				}
 			},
 
@@ -707,11 +1130,414 @@
 				}
 			},
 
+			clearGeminiOmniVideoTrim() {
+				this.geminiOmniVideoSelected = false;
+				this.selectedGeminiOmniVideoFileName = '';
+				delete this.formValues.gemini_omni_video_start;
+				delete this.formValues.gemini_omni_video_end;
+			},
+			handleGeminiOmniVideoSelect(event) {
+				const hasFile = !!(event?.target?.files?.length);
+				this.geminiOmniVideoSelected = hasFile;
+				if (hasFile) {
+					this.selectedGeminiOmniVideoFileName = event.target.files[0].name;
+					this.formValues.gemini_omni_video_start = '0';
+					this.formValues.gemini_omni_video_end = '10';
+					this.$nextTick(() => {
+						this.syncFormControlFromFormValues('gemini_omni_video_start');
+						this.syncFormControlFromFormValues('gemini_omni_video_end');
+					});
+				} else {
+					this.clearGeminiOmniVideoTrim();
+				}
+			},
+
+			parseGeminiOmniAudioIdsFromField() {
+				const raw = (this.formValues.gemini_omni_audio_ids || '').toString();
+				if (!raw.trim()) return [];
+				return raw.split(/\r\n|\r|\n|,/).map((s) => s.trim()).filter(Boolean).slice(0, 3);
+			},
+
+			syncGeminiOmniAudioLabelMap() {
+				(this.geminiOmniAudioList || []).forEach((item) => {
+					if (item?.kie_audio_id && item?.name) {
+						this.geminiOmniAudioLabelMap[item.kie_audio_id] = item.name;
+					}
+				});
+			},
+
+			getGeminiOmniAudioLabel(id) {
+				const key = (id || '').toString();
+				if (!key) return '';
+				if (this.geminiOmniAudioLabelMap[key]) return this.geminiOmniAudioLabelMap[key];
+				return key.length > 14 ? key.slice(0, 10) + '…' : key;
+			},
+
+			removeGeminiOmniAudioId(id) {
+				const remaining = this.parseGeminiOmniAudioIdsFromField().filter((item) => item !== id);
+				this.formValues.gemini_omni_audio_ids = remaining.join('\n');
+				this.geminiOmniAudioSelectedIds = remaining;
+			},
+
+			openGeminiOmniAudioModal() {
+				this.geminiOmniAudioModalOpen = true;
+				this.geminiOmniAudioTab = 'library';
+				this.geminiOmniAudioError = null;
+				this.geminiOmniAudioGenerateError = null;
+				this.geminiOmniAudioSelectedIds = this.parseGeminiOmniAudioIdsFromField();
+				this.loadGeminiOmniAudioLibrary();
+			},
+
+			closeGeminiOmniAudioModal() {
+				this.stopGeminiOmniVoicePreview();
+				this.geminiOmniVoiceDropdownOpen = false;
+				this.geminiOmniAudioModalOpen = false;
+			},
+
+			stopGeminiOmniVoicePreview() {
+				if (this.geminiOmniAudioPreviewPlayer) {
+					this.geminiOmniAudioPreviewPlayer.pause();
+					this.geminiOmniAudioPreviewPlayer = null;
+				}
+				this.geminiOmniAudioPreviewVoiceId = null;
+			},
+
+			toggleGeminiOmniVoicePreview(voice) {
+				if (!voice?.preview_url) return;
+
+				if (this.geminiOmniAudioPreviewVoiceId === voice.id) {
+					this.stopGeminiOmniVoicePreview();
+					return;
+				}
+
+				this.stopGeminiOmniVoicePreview();
+				const player = new Audio(voice.preview_url);
+				this.geminiOmniAudioPreviewPlayer = player;
+				this.geminiOmniAudioPreviewVoiceId = voice.id;
+				player.addEventListener('ended', () => {
+					if (this.geminiOmniAudioPreviewVoiceId === voice.id) {
+						this.stopGeminiOmniVoicePreview();
+					}
+				});
+				player.play().catch(() => {
+					this.stopGeminiOmniVoicePreview();
+				});
+			},
+
+			selectGeminiOmniPresetVoice(voiceId) {
+				this.geminiOmniAudioForm.preset_voice = voiceId;
+				this.geminiOmniVoiceDropdownOpen = false;
+			},
+
+			toggleGeminiOmniVoiceDropdown() {
+				this.geminiOmniVoiceDropdownOpen = !this.geminiOmniVoiceDropdownOpen;
+			},
+
+			getGeminiOmniSelectedPresetVoice() {
+				return (this.geminiOmniAudioVoices || []).find((voice) => voice.id === this.geminiOmniAudioForm.preset_voice) || null;
+			},
+
+			isGeminiOmniVoicePreviewPlaying(voiceId) {
+				return !!voiceId && this.geminiOmniAudioPreviewVoiceId === voiceId;
+			},
+
+			async loadGeminiOmniAudioLibrary() {
+				this.geminiOmniAudioLoading = true;
+				this.geminiOmniAudioError = null;
+				try {
+					const response = await fetch(this.geminiOmniAudioIndexUrl, {
+						headers: {
+							'Accept': 'application/json',
+							'X-Requested-With': 'XMLHttpRequest',
+						},
+					});
+					const json = await response.json();
+					if (!response.ok) {
+						throw new Error(json.message || 'Failed to load audio library');
+					}
+					this.geminiOmniAudioList = json.data || [];
+					this.syncGeminiOmniAudioLabelMap();
+				} catch (error) {
+					this.geminiOmniAudioError = error?.message || '{{ __('Failed to load audio library.') }}';
+					this.geminiOmniAudioList = [];
+				} finally {
+					this.geminiOmniAudioLoading = false;
+				}
+			},
+
+			toggleGeminiOmniAudioSelection(kieAudioId) {
+				const id = (kieAudioId || '').toString();
+				if (!id) return;
+				const idx = this.geminiOmniAudioSelectedIds.indexOf(id);
+				if (idx >= 0) {
+					this.geminiOmniAudioSelectedIds.splice(idx, 1);
+					return;
+				}
+				if (this.geminiOmniAudioSelectedIds.length >= 3) {
+					return;
+				}
+				this.geminiOmniAudioSelectedIds.push(id);
+			},
+
+			applyGeminiOmniAudioSelection() {
+				const ids = this.geminiOmniAudioSelectedIds.slice(0, 3);
+				this.formValues.gemini_omni_audio_ids = ids.join('\n');
+				ids.forEach((id) => {
+					const item = (this.geminiOmniAudioList || []).find((row) => row.kie_audio_id === id);
+					if (item?.name) this.geminiOmniAudioLabelMap[id] = item.name;
+				});
+				this.closeGeminiOmniAudioModal();
+			},
+
+			async generateGeminiOmniAudio() {
+				this.geminiOmniAudioGenerating = true;
+				this.geminiOmniAudioGenerateError = null;
+				try {
+					const response = await fetch(this.geminiOmniAudioStoreUrl, {
+						method: 'POST',
+						headers: {
+							'Accept': 'application/json',
+							'Content-Type': 'application/json',
+							'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.getAttribute('content') || '',
+							'X-Requested-With': 'XMLHttpRequest',
+						},
+						body: JSON.stringify(this.geminiOmniAudioForm),
+					});
+					const json = await response.json();
+					if (!response.ok) {
+						throw new Error(json.message || 'Generation failed');
+					}
+					const created = json.data;
+					if (created?.kie_audio_id) {
+						this.geminiOmniAudioLabelMap[created.kie_audio_id] = created.name || this.geminiOmniAudioForm.name;
+						if (!this.geminiOmniAudioSelectedIds.includes(created.kie_audio_id) && this.geminiOmniAudioSelectedIds.length < 3) {
+							this.geminiOmniAudioSelectedIds.push(created.kie_audio_id);
+						}
+					}
+					this.geminiOmniAudioForm.name = '';
+					this.geminiOmniAudioForm.voice_description = '';
+					this.geminiOmniAudioForm.example_dialogue = '';
+					this.geminiOmniAudioTab = 'library';
+					await this.loadGeminiOmniAudioLibrary();
+				} catch (error) {
+					this.geminiOmniAudioGenerateError = error?.message || '{{ __('Failed to generate audio.') }}';
+				} finally {
+					this.geminiOmniAudioGenerating = false;
+				}
+			},
+
+			async deleteGeminiOmniAudio(id) {
+				if (!id || !confirm('{{ __('Remove this audio from your library?') }}')) {
+					return;
+				}
+				try {
+					const response = await fetch(`${this.geminiOmniAudioDestroyUrl}/${id}`, {
+						method: 'DELETE',
+						headers: {
+							'Accept': 'application/json',
+							'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.getAttribute('content') || '',
+							'X-Requested-With': 'XMLHttpRequest',
+						},
+					});
+					const json = await response.json();
+					if (!response.ok) {
+						throw new Error(json.message || 'Delete failed');
+					}
+					const removed = this.geminiOmniAudioList.find((item) => item.id === id);
+					if (removed?.kie_audio_id) {
+						const idx = this.geminiOmniAudioSelectedIds.indexOf(removed.kie_audio_id);
+						if (idx >= 0) this.geminiOmniAudioSelectedIds.splice(idx, 1);
+					}
+					await this.loadGeminiOmniAudioLibrary();
+				} catch (error) {
+					this.geminiOmniAudioError = error?.message || '{{ __('Failed to remove audio.') }}';
+				}
+			},
+
+			parseGeminiOmniCharacterIdsFromField() {
+				const raw = (this.formValues.gemini_omni_character_ids || '').toString();
+				if (!raw.trim()) return [];
+				return raw.split(/\r\n|\r|\n|,/).map((s) => s.trim()).filter(Boolean).slice(0, this.geminiOmniCharacterSelectMax);
+			},
+
+			syncGeminiOmniCharacterLabelMap() {
+				(this.geminiOmniCharacterList || []).forEach((item) => {
+					if (item?.kie_character_id) {
+						this.geminiOmniCharacterLabelMap[item.kie_character_id] = item.character_name || item.descriptions?.slice(0, 40) || item.kie_character_id;
+					}
+				});
+			},
+
+			getGeminiOmniCharacterLabel(id) {
+				const key = (id || '').toString();
+				if (!key) return '';
+				if (this.geminiOmniCharacterLabelMap[key]) return this.geminiOmniCharacterLabelMap[key];
+				return key.length > 14 ? key.slice(0, 10) + '…' : key;
+			},
+
+			removeGeminiOmniCharacterId(id) {
+				const remaining = this.parseGeminiOmniCharacterIdsFromField().filter((item) => item !== id);
+				this.formValues.gemini_omni_character_ids = remaining.join('\n');
+				this.geminiOmniCharacterSelectedIds = remaining;
+			},
+
+			openGeminiOmniCharacterModal() {
+				this.geminiOmniCharacterModalOpen = true;
+				this.geminiOmniCharacterTab = 'library';
+				this.geminiOmniCharacterError = null;
+				this.geminiOmniCharacterGenerateError = null;
+				this.geminiOmniCharacterSelectedIds = this.parseGeminiOmniCharacterIdsFromField();
+				this.loadGeminiOmniCharacterLibrary();
+			},
+
+			openGeminiOmniCharacterCreateTab() {
+				this.geminiOmniCharacterTab = 'create';
+				this.geminiOmniCharacterGenerateError = null;
+				this.loadGeminiOmniAudioLibrary();
+			},
+
+			closeGeminiOmniCharacterModal() {
+				this.geminiOmniCharacterModalOpen = false;
+				this.geminiOmniCharacterMediaPickerOpen = false;
+				if (this.geminiOmniCharacterImagePreview) {
+					URL.revokeObjectURL(this.geminiOmniCharacterImagePreview);
+				}
+				this.geminiOmniCharacterImageFile = null;
+				this.geminiOmniCharacterImagePreview = '';
+			},
+
+			onGeminiOmniCharacterImageChange(event) {
+				const file = event?.target?.files?.[0];
+				if (this.geminiOmniCharacterImagePreview) {
+					URL.revokeObjectURL(this.geminiOmniCharacterImagePreview);
+				}
+				this.geminiOmniCharacterImageFile = file || null;
+				this.geminiOmniCharacterImagePreview = file ? URL.createObjectURL(file) : '';
+				this.geminiOmniCharacterMediaPickerOpen = false;
+			},
+
+			async loadGeminiOmniCharacterLibrary() {
+				this.geminiOmniCharacterLoading = true;
+				this.geminiOmniCharacterError = null;
+				try {
+					const response = await fetch(this.geminiOmniCharacterIndexUrl, {
+						headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+					});
+					const json = await response.json();
+					if (!response.ok) throw new Error(json.message || 'Failed to load character library');
+					this.geminiOmniCharacterList = json.data || [];
+					this.syncGeminiOmniCharacterLabelMap();
+				} catch (error) {
+					this.geminiOmniCharacterError = error?.message || '{{ __('Failed to load character library.') }}';
+					this.geminiOmniCharacterList = [];
+				} finally {
+					this.geminiOmniCharacterLoading = false;
+				}
+			},
+
+			toggleGeminiOmniCharacterSelection(kieCharacterId) {
+				const id = (kieCharacterId || '').toString();
+				if (!id) return;
+				const idx = this.geminiOmniCharacterSelectedIds.indexOf(id);
+				if (idx >= 0) {
+					this.geminiOmniCharacterSelectedIds.splice(idx, 1);
+					return;
+				}
+				if (this.geminiOmniCharacterSelectedIds.length >= this.geminiOmniCharacterSelectMax) return;
+				this.geminiOmniCharacterSelectedIds.push(id);
+			},
+
+			applyGeminiOmniCharacterSelection() {
+				const ids = this.geminiOmniCharacterSelectedIds.slice(0, this.geminiOmniCharacterSelectMax);
+				this.formValues.gemini_omni_character_ids = ids.join('\n');
+				ids.forEach((id) => {
+					const item = (this.geminiOmniCharacterList || []).find((row) => row.kie_character_id === id);
+					if (item) {
+						this.geminiOmniCharacterLabelMap[id] = item.character_name || item.descriptions?.slice(0, 40) || id;
+					}
+				});
+				this.closeGeminiOmniCharacterModal();
+			},
+
+			async generateGeminiOmniCharacter() {
+				if (!this.geminiOmniCharacterImageFile) return;
+				this.geminiOmniCharacterGenerating = true;
+				this.geminiOmniCharacterGenerateError = null;
+				try {
+					const formData = new FormData();
+					formData.append('character_name', this.geminiOmniCharacterForm.character_name || '');
+					formData.append('descriptions', this.geminiOmniCharacterForm.descriptions || '');
+					formData.append('reference_image', this.geminiOmniCharacterImageFile);
+					if (this.geminiOmniCharacterForm.audio_id) {
+						formData.append('audio_id', this.geminiOmniCharacterForm.audio_id);
+					}
+					const response = await fetch(this.geminiOmniCharacterStoreUrl, {
+						method: 'POST',
+						headers: {
+							'Accept': 'application/json',
+							'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.getAttribute('content') || '',
+							'X-Requested-With': 'XMLHttpRequest',
+						},
+						body: formData,
+					});
+					const json = await response.json();
+					if (!response.ok) throw new Error(json.message || 'Generation failed');
+					const created = json.data;
+					if (created?.kie_character_id) {
+						const label = created.character_name || created.descriptions?.slice(0, 40) || created.kie_character_id;
+						this.geminiOmniCharacterLabelMap[created.kie_character_id] = label;
+						if (!this.geminiOmniCharacterSelectedIds.includes(created.kie_character_id) && this.geminiOmniCharacterSelectedIds.length < this.geminiOmniCharacterSelectMax) {
+							this.geminiOmniCharacterSelectedIds.push(created.kie_character_id);
+						}
+					}
+					this.geminiOmniCharacterForm.character_name = '';
+					this.geminiOmniCharacterForm.descriptions = '';
+					this.geminiOmniCharacterForm.audio_id = '';
+					if (this.geminiOmniCharacterImagePreview) URL.revokeObjectURL(this.geminiOmniCharacterImagePreview);
+					this.geminiOmniCharacterImageFile = null;
+					this.geminiOmniCharacterImagePreview = '';
+					this.geminiOmniCharacterTab = 'library';
+					await this.loadGeminiOmniCharacterLibrary();
+				} catch (error) {
+					this.geminiOmniCharacterGenerateError = error?.message || '{{ __('Failed to generate character.') }}';
+				} finally {
+					this.geminiOmniCharacterGenerating = false;
+				}
+			},
+
+			async deleteGeminiOmniCharacter(id) {
+				if (!id || !confirm('{{ __('Remove this character from your library?') }}')) return;
+				try {
+					const response = await fetch(`${this.geminiOmniCharacterDestroyUrl}/${id}`, {
+						method: 'DELETE',
+						headers: {
+							'Accept': 'application/json',
+							'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.getAttribute('content') || '',
+							'X-Requested-With': 'XMLHttpRequest',
+						},
+					});
+					const json = await response.json();
+					if (!response.ok) throw new Error(json.message || 'Delete failed');
+					const removed = this.geminiOmniCharacterList.find((item) => item.id === id);
+					if (removed?.kie_character_id) {
+						const idx = this.geminiOmniCharacterSelectedIds.indexOf(removed.kie_character_id);
+						if (idx >= 0) this.geminiOmniCharacterSelectedIds.splice(idx, 1);
+					}
+					await this.loadGeminiOmniCharacterLibrary();
+				} catch (error) {
+					this.geminiOmniCharacterError = error?.message || '{{ __('Failed to remove character.') }}';
+				}
+			},
+
 			initializeFormValues() {
 				this.formValues = {};
+				this.clearGeminiOmniVideoTrim();
 				// Initialize both regular and advanced inputs
 				const allInputs = this.currentFeature?.inputs || [];
 				allInputs.forEach(input => {
+					if (input.show_if_video) {
+						return;
+					}
 					if (input.default !== undefined) {
 						this.formValues[input.name] = input.default;
 					}
@@ -748,6 +1574,9 @@
 			},
 
 			shouldShowInput(input) {
+				if (input.show_if_video) {
+					return this.geminiOmniVideoSelected;
+				}
 				if (!input.show_if) return true;
 				const cond = input.show_if;
 				if (typeof cond === 'string' && cond.startsWith('!')) {
@@ -849,6 +1678,66 @@
 					}
 					document.getElementById('luma_labs_audio_prompt')?.focus();
 					return false;
+				}
+
+				if (this.selectedAction === 'kling-3-video') {
+					// At least one scene with description and duration is required.
+					const shots = Array.isArray(this.formValues.kling3_shots) ? this.formValues.kling3_shots : [];
+					if (!shots.length) {
+						event.preventDefault();
+						if (typeof toastr !== 'undefined') {
+							toastr.error('{{ __("Please add at least one scene with a description and duration.") }}');
+						}
+						return false;
+					}
+					for (let s = 0; s < shots.length; s++) {
+						const scene = shots[s] || {};
+						const sceneDesc = String(scene.Scene || '').trim();
+						const sceneDur = parseFloat(scene.duration);
+						if (!sceneDesc) {
+							event.preventDefault();
+							if (typeof toastr !== 'undefined') {
+								toastr.error('{{ __("Scene") }} ' + (s + 1) + ' {{ __("description is required.") }}');
+							}
+							return false;
+						}
+						if (isNaN(sceneDur) || sceneDur <= 0) {
+							event.preventDefault();
+							if (typeof toastr !== 'undefined') {
+								toastr.error('{{ __("Scene") }} ' + (s + 1) + ' {{ __("duration is required.") }}');
+							}
+							return false;
+						}
+					}
+				}
+
+				// Kling 3 elements: if any field of an element is filled, all three (name, description, media) are required.
+				if (this.selectedAction === 'kling-3-video') {
+					const nameInputs = document.querySelectorAll(`input[name^='kling_elements['][name$='[name]']`);
+					for (let i = 0; i < nameInputs.length; i++) {
+						const nameEl = nameInputs[i];
+						const match = (nameEl.name || '').match(/kling_elements\[(\d+)\]\[name\]/);
+						if (!match) continue;
+						const idx = match[1];
+						const descEl = document.querySelector(`[name='kling_elements[${idx}][description]']`);
+						const mediaEl = document.getElementById('kling_elements_media_' + idx);
+						const nameFilled = !!String(nameEl.value || '').trim();
+						const descFilled = !!(descEl && String(descEl.value || '').trim());
+						const mediaFilled = !!(mediaEl && mediaEl.files && mediaEl.files.length);
+						const filledCount = (nameFilled ? 1 : 0) + (descFilled ? 1 : 0) + (mediaFilled ? 1 : 0);
+						if (filledCount > 0 && filledCount < 3) {
+							event.preventDefault();
+							if (typeof toastr !== 'undefined') {
+								toastr.error('{{ __("Each element needs a name, description, and media. Please complete all fields or clear the element.") }}');
+							}
+							const focusTarget = !nameFilled ? nameEl : (!descFilled ? descEl : mediaEl);
+							focusTarget?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+							if (typeof focusTarget?.focus === 'function' && focusTarget !== mediaEl) {
+								focusTarget.focus();
+							}
+							return false;
+						}
+					}
 				}
 
 				return true;
@@ -1033,7 +1922,17 @@
 													? '{{ __("Credit deduction") }} (' + Math.round(klingMotionRefVideoDuration) + ' sec)'
 													: (selectedAction === 'kling-3-video' && row.entityKey === selectedFeature && kling3TotalSeconds > 0)
 														? '{{ __("Credit deduction") }} (' + Math.round(kling3TotalSeconds) + ' sec)'
-														: '{{ __("Credit deduction") }}'"></span>
+														: (selectedAction === 'happyhorse' && row.entityKey === happyhorseCreditKey && isHappyhorseVideoEdit && happyhorseVideoEditDuration != null)
+															? '{{ __("Credit deduction") }} (' + Math.round(happyhorseVideoEditDuration) + ' sec)'
+															: (selectedAction === 'happyhorse' && row.entityKey === happyhorseCreditKey && happyhorseDurationSeconds > 0)
+																? '{{ __("Credit deduction") }} (' + Math.round(happyhorseDurationSeconds) + ' sec)'
+																: (selectedAction === 'wan-2-7' && row.entityKey === wan27CreditKey && isWan27VideoEdit && wan27VideoEditDuration != null)
+																	? '{{ __("Credit deduction") }} (' + Math.round(wan27BilledSeconds) + ' sec)'
+																	: (selectedAction === 'wan-2-7' && row.entityKey === wan27CreditKey && wan27DurationSeconds > 0)
+																		? '{{ __("Credit deduction") }} (' + Math.round(wan27DurationSeconds) + ' sec)'
+																		: (selectedAction === 'gemini-omni' && row.entityKey === geminiOmniCreditKey)
+																			? '{{ __("Credit deduction") }} (' + (formValues.gemini_omni_duration || '8') + 's · ' + (formValues.gemini_omni_resolution || '720p') + ')'
+																			: '{{ __("Credit deduction") }}'"></span>
 										<span class="text-xs font-semibold" :class="getCreditForEntity(row.entityKey).unlimited ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'" x-text="getSubModelCreditDeductionDisplay(row)"></span>
 									</span>
 								</button>
@@ -1054,7 +1953,137 @@
 		<div x-show="currentInputs.length > 0" x-cloak class="grid grid-cols-1 md:grid-cols-2 gap-4">
 			<template x-for="(input, index) in currentInputs" :key="(input.type === 'file' && input.accept && input.accept.includes('audio') ? selectedFeature + '-' : '') + index">
 				<div x-show="shouldShowInput(input)"
-					 :style="(input.type === 'textarea' || input.type === 'file' || input.type === 'frames' || input.type === 'shots') ? 'grid-column: span 2 / span 2;' : ''">
+					 :style="(input.type === 'textarea' || input.type === 'gemini_omni_audio_picker' || input.type === 'gemini_omni_character_picker' || input.type === 'file' || input.type === 'frames' || input.type === 'shots') ? 'grid-column: span 2 / span 2;' : ''">
+
+					{{-- Gemini Omni Audio picker --}}
+					<template x-if="input.type === 'gemini_omni_audio_picker'">
+						<div>
+							<label class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
+								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
+								<template x-if="input.tooltip">
+									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
+										<span class="lqd-tooltip-icon opacity-40">
+											<x-tabler-info-circle-filled class="size-4" />
+										</span>
+										<span class="lqd-tooltip-content min-w-64 invisible absolute start-1/2 z-50 mb-3 -translate-x-1/2 bottom-full translate-y-1 rounded-xl bg-background/80 px-4 py-3 text-center text-xs leading-normal text-foreground opacity-0 shadow-lg shadow-black/5 backdrop-blur-sm backdrop-saturate-150 transition-all before:absolute before:inset-x-0 before:h-3 before:-top-3" x-text="input.tooltip"></span>
+									</span>
+								</template>
+							</label>
+
+							<textarea
+								:id="input.name"
+								:name="input.name"
+								class="sr-only"
+								tabindex="-1"
+								aria-hidden="true"
+								x-model="formValues[input.name]"
+							></textarea>
+
+							<div class="overflow-hidden rounded-xl border border-foreground/10 bg-background">
+								<div class="border-b border-foreground/10 bg-foreground/[2%] px-4 py-3">
+									<template x-if="parseGeminiOmniAudioIdsFromField().length === 0">
+										<div class="flex items-center gap-3">
+											<span class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-foreground/40">
+												<x-tabler-microphone-2 class="size-5" />
+											</span>
+											<div>
+												<p class="text-2xs font-medium text-heading-foreground">{{ __('No audio selected') }}</p>
+												<p class="text-[11px] text-foreground/55">{{ __('Optional — add up to 3 voices for narration or dialogue') }}</p>
+											</div>
+										</div>
+									</template>
+									<template x-if="parseGeminiOmniAudioIdsFromField().length > 0">
+										<div class="flex flex-wrap gap-2">
+											<template x-for="audioId in parseGeminiOmniAudioIdsFromField()" :key="audioId">
+												<span class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-primary/20 bg-primary/[6%] py-1 ps-2.5 pe-1.5 text-2xs text-heading-foreground">
+													<x-tabler-microphone class="size-3.5 shrink-0 text-primary" />
+													<span class="truncate" x-text="getGeminiOmniAudioLabel(audioId)"></span>
+													<button
+														type="button"
+														class="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-foreground/50 transition hover:bg-foreground/10 hover:text-foreground"
+														@click="removeGeminiOmniAudioId(audioId)"
+														:title="'{{ __('Remove') }}'"
+													>
+														<x-tabler-x class="size-3" />
+													</button>
+												</span>
+											</template>
+										</div>
+									</template>
+								</div>
+								<button
+									type="button"
+									class="flex w-full items-center justify-center gap-2 px-4 py-3 text-2xs font-medium text-primary transition hover:bg-primary/[4%]"
+									@click="openGeminiOmniAudioModal()"
+								>
+									<x-tabler-library class="size-4" />
+									<span x-text="parseGeminiOmniAudioIdsFromField().length > 0 ? '{{ __('Manage Audio Voices') }}' : '{{ __('Browse & Generate Audio') }}'"></span>
+								</button>
+							</div>
+
+							@error('gemini_omni_audio_ids')
+								<p class="mt-1 text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+							@enderror
+						</div>
+					</template>
+
+					{{-- Gemini Omni Character picker --}}
+					<template x-if="input.type === 'gemini_omni_character_picker'">
+						<div>
+							<label class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
+								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
+								<template x-if="input.tooltip">
+									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
+										<span class="lqd-tooltip-icon opacity-40">
+											<x-tabler-info-circle-filled class="size-4" />
+										</span>
+										<span class="lqd-tooltip-content min-w-64 invisible absolute start-1/2 z-50 mb-3 -translate-x-1/2 bottom-full translate-y-1 rounded-xl bg-background/80 px-4 py-3 text-center text-xs leading-normal text-foreground opacity-0 shadow-lg shadow-black/5 backdrop-blur-sm backdrop-saturate-150 transition-all before:absolute before:inset-x-0 before:h-3 before:-top-3" x-text="input.tooltip"></span>
+									</span>
+								</template>
+							</label>
+
+							<textarea :id="input.name" :name="input.name" class="sr-only" tabindex="-1" aria-hidden="true" x-model="formValues[input.name]"></textarea>
+
+							<div class="overflow-hidden rounded-xl border border-foreground/10 bg-background">
+								<div class="border-b border-foreground/10 bg-foreground/[2%] px-4 py-3">
+									<template x-if="parseGeminiOmniCharacterIdsFromField().length === 0">
+										<div class="flex items-center gap-3">
+											<span class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-foreground/5 text-foreground/40">
+												<x-tabler-user-circle class="size-5" />
+											</span>
+											<div>
+												<p class="text-2xs font-medium text-heading-foreground">{{ __('No characters selected') }}</p>
+												<p class="text-[11px] text-foreground/55">{{ __('Optional — add up to 3 characters for your video') }}</p>
+											</div>
+										</div>
+									</template>
+									<template x-if="parseGeminiOmniCharacterIdsFromField().length > 0">
+										<div class="flex flex-wrap gap-2">
+											<template x-for="characterId in parseGeminiOmniCharacterIdsFromField()" :key="characterId">
+												<span class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-primary/20 bg-primary/[6%] py-1 ps-2.5 pe-1.5 text-2xs text-heading-foreground">
+													<x-tabler-user class="size-3.5 shrink-0 text-primary" />
+													<span class="truncate" x-text="getGeminiOmniCharacterLabel(characterId)"></span>
+													<button type="button" class="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-foreground/50 transition hover:bg-foreground/10 hover:text-foreground" @click="removeGeminiOmniCharacterId(characterId)" :title="'{{ __('Remove') }}'">
+														<x-tabler-x class="size-3" />
+													</button>
+												</span>
+											</template>
+										</div>
+									</template>
+								</div>
+								<button type="button" class="flex w-full items-center justify-center gap-2 px-4 py-3 text-2xs font-medium text-primary transition hover:bg-primary/[4%]" @click="openGeminiOmniCharacterModal()">
+									<x-tabler-library class="size-4" />
+									<span x-text="parseGeminiOmniCharacterIdsFromField().length > 0 ? '{{ __('Manage Characters') }}' : '{{ __('Browse & Generate Characters') }}'"></span>
+								</button>
+							</div>
+
+							@error('gemini_omni_character_ids')
+								<p class="mt-1 text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+							@enderror
+						</div>
+					</template>
 
 					{{-- Textarea Input --}}
 					<template x-if="input.type === 'textarea'">
@@ -1129,6 +2158,7 @@
 								::step="input.step"
 								::placeholder="input.placeholder"
 								::required="input.required"
+								::disabled="input.show_if_video ? !geminiOmniVideoSelected : false"
 								x-model="formValues[input.name]"
 								label=""
 							/>
@@ -1183,10 +2213,10 @@
 
 					{{-- Checkbox Input --}}
 					<template x-if="input.type === 'checkbox'">
-						<div class="flex w-full items-center justify-between rounded-md border p-3">
-							<div class="flex gap-3">
-								<span class="text-xs font-medium text-heading-foreground" x-text="input.label"></span>
-									@include('ai-video-pro::partials.required-field-badge')
+						<div>
+							<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
+								<span class="lqd-input-label-txt" x-text="input.label"></span>
+								@include('ai-video-pro::partials.required-field-badge')
 								<template x-if="input.tooltip">
 									<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
 										<span class="lqd-tooltip-icon opacity-40">
@@ -1195,14 +2225,16 @@
 										<span class="lqd-tooltip-content min-w-64 invisible absolute start-1/2 z-50 mb-3 -translate-x-1/2 bottom-full translate-y-1 rounded-xl bg-background/80 px-4 py-3 text-center text-xs leading-normal text-foreground opacity-0 shadow-lg shadow-black/5 backdrop-blur-sm backdrop-saturate-150 transition-all before:absolute before:inset-x-0 before:h-3 before:-top-3" x-text="input.tooltip"></span>
 									</span>
 								</template>
-							</div>
+							</label>
 							<x-forms.input
 								class="!bg-foreground/30 checked:!bg-primary checked:!border-primary dark:checked:!bg-primary dark:checked:!border-primary"
+								::id="input.name"
 								type="checkbox"
 								::name="input.name"
 								switcher
 								::checked="input.default"
 								x-model="formValues[input.name]"
+								label=""
 							/>
 						</div>
 					</template>
@@ -1237,14 +2269,41 @@
 								>
 									<x-tabler-x class="size-4" />
 								</button>
-								<div class="flex flex-col items-center justify-center py-6">
-									<x-tabler-cloud-upload class="mb-4 size-11" stroke-width="1.5" />
-									<p class="mb-1 text-sm font-semibold">
+								<div class="flex flex-col items-center justify-center py-4" :class="selectedFileNames[filePickerId(input)] ? 'py-3' : 'py-6'">
+									<template x-if="!selectedFileNames[filePickerId(input)]">
+										<x-tabler-cloud-upload class="mb-4 size-11" stroke-width="1.5" />
+									</template>
+									<template x-if="getFilePickerPreviews(filePickerId(input)).length">
+										<div class="mb-2 flex max-w-full flex-wrap items-center justify-center gap-1.5 px-2">
+											<template x-for="(preview, previewIndex) in getFilePickerPreviews(filePickerId(input))" :key="preview.url || previewIndex">
+												<div class="relative shrink-0" :title="preview.name">
+													<img
+														class="h-12 w-12 rounded border border-foreground/10 object-cover shadow-sm sm:h-14 sm:w-14"
+														:src="preview.url"
+														:alt="preview.name"
+													/>
+												</div>
+											</template>
+										</div>
+									</template>
+									<template x-if="selectedFileNames[filePickerId(input)] && !getFilePickerPreviews(filePickerId(input)).length">
+										<x-tabler-check class="mb-3 size-8 text-green-600 dark:text-green-400" stroke-width="1.5" />
+									</template>
+									<p
+										class="mb-1 text-sm font-semibold"
+										x-show="!selectedFileNames[filePickerId(input)]"
+									>
 										{{ __('Drop your file here or browse.') }}
 									</p>
-									<p class="file-name mb-0 text-2xs">
+									<p
+										class="mb-0 max-w-full truncate px-3 text-xs font-semibold text-green-700 dark:text-green-400 sm:text-sm"
+										x-show="selectedFileNames[filePickerId(input)]"
+										x-text="selectedFileNames[filePickerId(input)]"
+										:title="selectedFileNames[filePickerId(input)] || ''"
+									></p>
+									<p class="file-name mb-0 text-2xs text-foreground/60" x-show="!selectedFileNames[filePickerId(input)]">
 										<template x-if="input.multiple">
-											<span>{{ __('(Upload 1-3 images)') }}</span>
+											<span x-text="'(' + '{{ __('Upload') }}' + ' 1-' + (input.max_count || 3) + ' ' + '{{ __('images') }}' + ')'"></span>
 										</template>
 										<template x-if="!input.multiple && input.accept && input.accept.includes('image')">
 											<span>{{ __('(Only jpg, png accepted)') }}</span>
@@ -1261,10 +2320,18 @@
 										<template x-if="!input.multiple && input.accept && input.accept.includes('audio') && selectedAction === 'infinitalk'">
 											<span x-text="selectedAudioFileName || '{{ __("(Max 15 seconds)") }}'"></span>
 										</template>
-										<template x-if="!input.multiple && input.accept && input.accept.includes('audio') && selectedAction !== 'kling-ai-avatar' && selectedAction !== 'infinitalk'">
+										<template x-if="!input.multiple && input.accept && input.accept.includes('audio') && selectedAction !== 'kling-ai-avatar' && selectedAction !== 'infinitalk' && selectedAction === 'wan-2-7'">
+											<span x-text="selectedAudioFileName || '{{ __("MPEG, WAV, X-WAV, AAC, MP4, OGG — max 50MB") }}'"></span>
+										</template>
+										<template x-if="!input.multiple && input.accept && input.accept.includes('audio') && selectedAction !== 'kling-ai-avatar' && selectedAction !== 'infinitalk' && selectedAction !== 'wan-2-7'">
 											<span>{{ __('(Audio files accepted)') }}</span>
 										</template>
 									</p>
+									<p
+										class="mb-0 text-2xs text-foreground/60"
+										x-show="selectedFileNames[filePickerId(input)]"
+										x-text="input.multiple ? '{{ __('Click × to remove all') }}' : '{{ __('File selected — click × to remove') }}'"
+									></p>
 								</div>
 								{{-- required omitted: hidden file inputs trigger "not focusable" on validation; server validates instead --}}
 								<input
@@ -1274,7 +2341,8 @@
 										type="file"
 										:accept="input.accept"
 										:multiple="input.multiple"
-										@change="handleFileSelect((input.name || '').replace(/[\[\]\*]/g, '_')); if ((selectedAction === 'kling-ai-avatar' || selectedAction === 'infinitalk') && input.accept && input.accept.includes('audio')) { if ($event.target.files && $event.target.files.length) { selectedAudioFileName = $event.target.files[0].name; validateKlingAudio($event); } else { selectedAudioFileName = ''; } } if (selectedAction === 'kling-motion-control' && input.name === 'kling26_video') { if ($event.target.files && $event.target.files.length) { selectedRefVideoFileName = $event.target.files[0].name; validateKlingMotionRefVideo($event); } else { selectedRefVideoFileName = ''; clearKlingMotionRefVideoValidation(); } }"
+										:data-max-count="input.max_count || 3"
+										@change="handleFileSelect((input.name || '').replace(/[\[\]\*]/g, '_')); if ((selectedAction === 'kling-ai-avatar' || selectedAction === 'infinitalk') && input.accept && input.accept.includes('audio')) { if ($event.target.files && $event.target.files.length) { selectedAudioFileName = $event.target.files[0].name; validateKlingAudio($event); } else { selectedAudioFileName = ''; } } if (selectedAction === 'wan-2-7' && (input.name === 'wan27_audio_url' || input.name === 'wan27_driving_audio_url' || input.name === 'wan27_reference_voice')) { if ($event.target.files && $event.target.files.length) { selectedAudioFileName = $event.target.files[0].name; } else { selectedAudioFileName = ''; } } if (selectedAction === 'kling-motion-control' && input.name === 'kling26_video') { if ($event.target.files && $event.target.files.length) { selectedRefVideoFileName = $event.target.files[0].name; validateKlingMotionRefVideo($event); } else { selectedRefVideoFileName = ''; clearKlingMotionRefVideoValidation(); } } if (isHappyhorseVideoEdit && input.name === 'happyhorse_video') { if ($event.target.files && $event.target.files.length) { selectedHappyhorseVideoFileName = $event.target.files[0].name; validateHappyhorseVideoEdit($event); } else { selectedHappyhorseVideoFileName = ''; clearHappyhorseVideoEditValidation(); } } if (isWan27VideoEdit && input.name === 'wan27_video') { if ($event.target.files && $event.target.files.length) { selectedWan27VideoFileName = $event.target.files[0].name; validateWan27VideoEdit($event); } else { selectedWan27VideoFileName = ''; clearWan27VideoEditValidation(); } } if (selectedAction === 'gemini-omni' && input.name === 'gemini_omni_video') { handleGeminiOmniVideoSelect($event); }"
 								/>
 							</label>
 							{{-- Show server-side validation error for required file fields --}}
@@ -1297,6 +2365,66 @@
 								@error('image_url')
 									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
 								@enderror
+								@error('happyhorse_video')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('happyhorse_edit_reference_image')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('happyhorse_edit_reference_image.*')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('happyhorse_reference_image')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('happyhorse_reference_image.*')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('wan27_reference_image')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('wan27_reference_image.*')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('wan27_reference_video')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('wan27_reference_video.*')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('wan27_first_frame')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('wan27_reference_voice')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('wan27_video')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('gemini_omni_image_urls')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('gemini_omni_image_urls.*')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('gemini_omni_video')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('gemini_omni_video_start')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('gemini_omni_video_end')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('gemini_omni_audio_ids')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('gemini_omni_character_ids')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
+								@error('wan27_reference_image')
+									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
+								@enderror
 								@error('audio_url')
 									<p class="text-2xs text-red-600 dark:text-red-400">{{ $message }}</p>
 								@enderror
@@ -1313,6 +2441,26 @@
 									<span x-show="klingAudioCredits != null || (klingAudioDuration != null && (selectedAction === 'kling-ai-avatar' ? getCreditForEntity(selectedFeature).unlimited : getCreditForEntity(getDurationBasedAudioFeatureKey()).unlimited))"> · <span x-text="(selectedAction === 'kling-ai-avatar' ? getCreditForEntity(selectedFeature).unlimited : getCreditForEntity(getDurationBasedAudioFeatureKey()).unlimited) ? '{{ __("Unlimited") }}' : (klingAudioCredits + ' {{ __("credits will be deducted") }}')"></span></span>
 								</p>
 								<p x-show="!klingAudioValidating && !klingAudioError && klingAudioDuration == null" class="font-medium text-heading-foreground" x-text="selectedAction === 'kling-ai-avatar' ? '{{ __("Audio must be 10 seconds or less.") }}' : '{{ __("Audio must be 15 seconds or less.") }}'"></p>
+							</div>
+							<!-- Wan 2.7 Video Edit: show source video duration or error after upload -->
+							<div x-show="isWan27VideoEdit && input.name === 'wan27_video'" class="mt-2 space-y-1">
+								<p x-show="wan27VideoEditValidating" class="font-medium text-heading-foreground">{{ __('Checking source video...') }}</p>
+								<p x-show="!wan27VideoEditValidating && wan27VideoEditError" class="text-2xs text-red-600 dark:text-red-400" x-text="wan27VideoEditError"></p>
+								<p x-show="!wan27VideoEditValidating && !wan27VideoEditError && wan27VideoEditDuration != null" class="text-2xs text-heading-foreground">
+									<span x-text="Math.round(wan27BilledSeconds) + ' sec billed'"></span>
+									<span x-show="wan27BilledSeconds > 0 && (getCreditForEntity(wan27CreditKey).unlimited || selectedModelCredit > 0)"> · <span x-text="getCreditForEntity(wan27CreditKey).unlimited ? '{{ __("Unlimited") }}' : (selectedModelCredit + ' {{ __("credits will be deducted") }}')"></span></span>
+								</p>
+								<p x-show="!wan27VideoEditValidating && !wan27VideoEditError && wan27VideoEditDuration == null" class="font-medium text-heading-foreground">{{ __('Source video: 2–10 seconds. Upload and wait for analysis before generating.') }}</p>
+							</div>
+							<!-- HappyHorse Video Edit: show source video duration or error after upload -->
+							<div x-show="isHappyhorseVideoEdit && input.name === 'happyhorse_video'" class="mt-2 space-y-1">
+								<p x-show="happyhorseVideoEditValidating" class="font-medium text-heading-foreground">{{ __('Checking source video...') }}</p>
+								<p x-show="!happyhorseVideoEditValidating && happyhorseVideoEditError" class="text-2xs text-red-600 dark:text-red-400" x-text="happyhorseVideoEditError"></p>
+								<p x-show="!happyhorseVideoEditValidating && !happyhorseVideoEditError && happyhorseVideoEditDuration != null" class="text-2xs text-heading-foreground">
+									<span x-text="Math.round(happyhorseVideoEditDuration) + ' sec'"></span>
+									<span x-show="happyhorseVideoEditCredits != null || getCreditForEntity(happyhorseCreditKey).unlimited"> · <span x-text="getCreditForEntity(happyhorseCreditKey).unlimited ? '{{ __("Unlimited") }}' : (happyhorseVideoEditCredits + ' {{ __("credits will be deducted") }}')"></span></span>
+								</p>
+								<p x-show="!happyhorseVideoEditValidating && !happyhorseVideoEditError && happyhorseVideoEditDuration == null" class="font-medium text-heading-foreground">{{ __('Source video: 3–60 seconds. Upload and wait for analysis before generating.') }}</p>
 							</div>
 							<!-- Kling 2.6 Motion Control: show reference video duration or error after upload -->
 							<div x-show="selectedAction === 'kling-motion-control' && input.name === 'kling26_video'" class="mt-2 space-y-1">
@@ -1502,7 +2650,10 @@
 											<div class="space-y-3">
 												<!-- Scene Description -->
 												<div>
-													<label class="block text-xs font-medium text-label mb-2">Scene Description</label>
+													<label class="block text-xs font-medium text-label mb-2">
+														Scene Description
+														<span x-show="selectedAction === 'kling-3-video'" class="text-red-500" aria-hidden="true">*</span>
+													</label>
 													<x-forms.input
 														type="textarea"
 														x-bind:name="(selectedAction === 'kling-3-video' ? 'kling3_shots' : 'shots') + '[' + index + '][Scene]'"
@@ -1510,14 +2661,17 @@
 														placeholder="Describe this scene... who, where, what happens?"
 														x-model="shot.Scene"
 														@input="updateFormValues()"
-														::required="selectedAction === 'kling-3-video' && formValues.multi_shots"
+														::required="selectedAction === 'kling-3-video'"
 														label=""
 													/>
 												</div>
 												
 												<!-- Duration -->
 												<div>
-													<label class="block text-xs font-medium text-label mb-2">Duration (seconds)</label>
+													<label class="block text-xs font-medium text-label mb-2">
+														Duration (seconds)
+														<span x-show="selectedAction === 'kling-3-video'" class="text-red-500" aria-hidden="true">*</span>
+													</label>
 													<x-forms.input
 														type="number"
 														x-bind:name="(selectedAction === 'kling-3-video' ? 'kling3_shots' : 'shots') + '[' + index + '][duration]'"
@@ -1534,7 +2688,7 @@
 															if (d > maxDuration) shot.duration = Math.min(maxShotDuration, maxDuration);
 															updateFormValues();
 														"
-														::required="selectedAction === 'kling-3-video' && formValues.multi_shots"
+														::required="selectedAction === 'kling-3-video'"
 														label=""
 													/>
 													<!-- Error: scene exceeds max (12s for Kling 3 multi-shot, 15s otherwise) -->
@@ -1583,6 +2737,13 @@
 										if (this.elements.length <= 1) return;
 										this.elements.splice(idx, 1);
 									},
+									elementStarted(el) {
+										return !!(
+											(el.name && el.name.trim().length) ||
+											(el.description && el.description.trim().length) ||
+											(el.media_name && el.media_name.trim().length)
+										);
+									},
 									init() {
 										this.elements = this.elements.length ? this.elements : [{ name: '', description: '', media_name: '' }];
 									}
@@ -1591,7 +2752,7 @@
 								<label class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
 									<span class="lqd-input-label-txt">{{ __('Elements (optional)') }}</span>
 									<span class="font-medium text-heading-foreground">
-										{{ __('Define up to 4 reusable elements with images or a video. Use @element_name in your prompt.') }}
+										{{ __('Define up to 4 reusable elements with images or a video.') }}
 									</span>
 								</label>
 
@@ -1614,12 +2775,16 @@
 
 											<div class="space-y-3">
 												<div>
-													<label class="block text-xs font-medium text-label mb-2">{{ __('Element Name') }}</label>
+													<label class="block text-xs font-medium text-label mb-2">
+														{{ __('Element Name') }}
+														<span x-show="elementStarted(el)" class="text-red-500" aria-hidden="true">*</span>
+													</label>
 													<x-forms.input
 														type="text"
 														x-bind:name="'kling_elements[' + eIdx + '][name]'"
 														placeholder="{{ __('Enter element name') }}"
 														x-model="el.name"
+														x-bind:required="elementStarted(el)"
 														label=""
 													/>
 												</div>
@@ -1627,7 +2792,7 @@
 												<div>
 													<label class="block text-xs font-medium text-label mb-2">
 														{{ __('Element Description') }}
-														<span x-show="!!(el.name && el.name.trim().length)" class="text-red-500" aria-hidden="true">*</span>
+														<span x-show="elementStarted(el)" class="text-red-500" aria-hidden="true">*</span>
 													</label>
 													<x-forms.input
 														type="textarea"
@@ -1635,7 +2800,7 @@
 														rows="2"
 														placeholder="{{ __('Enter element description') }}"
 														x-model="el.description"
-														x-bind:required="!!(el.name && el.name.trim().length)"
+														x-bind:required="elementStarted(el)"
 														label=""
 													/>
 												</div>
@@ -1643,7 +2808,7 @@
 												<div>
 													<label class="block text-xs font-medium text-label mb-2">
 														{{ __('Element Media') }}
-														<span x-show="!!(el.name && el.name.trim().length)" class="text-red-500" aria-hidden="true">*</span>
+														<span x-show="elementStarted(el)" class="text-red-500" aria-hidden="true">*</span>
 													</label>
 													<label
 														class="lqd-filepicker-label flex min-h-24 w-full cursor-pointer flex-col items-center justify-center rounded-card border-2 border-dashed border-foreground/10 bg-background text-center transition-colors hover:bg-background/80"
@@ -1665,9 +2830,9 @@
 															type="file"
 															accept="image/*,video/*"
 															multiple
-															x-bind:id="'kling_elements_media_' + eIdx"
-															x-bind:name="'kling_elements_media[' + eIdx + '][]'"
-															x-bind:required="!!(el.name && el.name.trim().length)"
+														x-bind:id="'kling_elements_media_' + eIdx"
+														x-bind:name="'kling_elements_media[' + eIdx + '][]'"
+														x-bind:required="elementStarted(el)"
 															@change="
 																const input = $event.target;
 														if (input.files && input.files.length) {
@@ -1991,9 +3156,9 @@
 
 						{{-- Checkbox Input --}}
 						<template x-if="input.type === 'checkbox'">
-							<div class="flex w-full items-center justify-between rounded-md border p-3">
-								<div class="flex gap-3">
-									<span class="text-xs font-medium text-heading-foreground" x-text="input.label"></span>
+							<div>
+								<label :for="input.name" class="lqd-input-label flex cursor-pointer items-center gap-2 text-2xs font-medium leading-none text-label mb-3">
+									<span class="lqd-input-label-txt" x-text="input.label"></span>
 									@include('ai-video-pro::partials.required-field-badge')
 									<template x-if="input.tooltip">
 										<span class="lqd-tooltip-container group relative inline-flex cursor-default before:absolute before:-start-1.5 before:-top-1.5 before:h-7 before:w-7 [&:hover>.lqd-tooltip-content]:visible [&:hover>.lqd-tooltip-content]:translate-y-0 [&:hover>.lqd-tooltip-content]:opacity-100">
@@ -2003,14 +3168,16 @@
 											<span class="lqd-tooltip-content min-w-64 invisible absolute start-1/2 z-50 mb-3 -translate-x-1/2 bottom-full translate-y-1 rounded-xl bg-background/80 px-4 py-3 text-center text-xs leading-normal text-foreground opacity-0 shadow-lg shadow-black/5 backdrop-blur-sm backdrop-saturate-150 transition-all before:absolute before:inset-x-0 before:h-3 before:-top-3" x-text="input.tooltip"></span>
 										</span>
 									</template>
-								</div>
+								</label>
 								<x-forms.input
 									class="!bg-foreground/30 checked:!bg-primary checked:!border-primary dark:checked:!bg-primary dark:checked:!border-primary"
+									::id="input.name"
 									type="checkbox"
 									::name="input.name"
 									switcher
 									::checked="input.default"
 									x-model="formValues[input.name]"
+									label=""
 								/>
 							</div>
 						</template>
@@ -2055,6 +3222,46 @@
 		</div>
 
 
+		{{-- HappyHorse / Wan 2.7: per-second credit cost (duration × rate); Gemini Omni: flat combo credits --}}
+		<p
+			class="mt-4 text-2xs font-medium text-heading-foreground"
+			x-show="(selectedAction === 'happyhorse' || selectedAction === 'wan-2-7' || selectedAction === 'gemini-omni') && selectedFeature"
+			x-cloak
+		>
+			<template x-if="isModelUnlimited">
+				<span class="text-emerald-600 dark:text-emerald-400">{{ __('Unlimited credits for this model.') }}</span>
+			</template>
+			<template x-if="!isModelUnlimited && selectedAction === 'happyhorse' && happyhorseBilledSeconds > 0">
+				<span>
+					<strong class="tabular-nums text-amber-600 dark:text-amber-400" x-text="selectedModelCredit"></strong>
+					{{ __('video credits will be deducted') }}
+					(<span class="tabular-nums" x-text="(getCreditForEntity(happyhorseCreditKey).credit || 0)"></span>
+					{{ __('credits/sec') }}
+					×
+					<span class="tabular-nums" x-text="Math.round(happyhorseBilledSeconds)"></span>
+					{{ __('sec') }})
+				</span>
+			</template>
+			<template x-if="!isModelUnlimited && selectedAction === 'wan-2-7' && wan27BilledSeconds > 0">
+				<span>
+					<strong class="tabular-nums text-amber-600 dark:text-amber-400" x-text="selectedModelCredit"></strong>
+					{{ __('video credits will be deducted') }}
+					(<span class="tabular-nums" x-text="(getCreditForEntity(wan27CreditKey).credit || 0)"></span>
+					{{ __('credits/sec') }}
+					×
+					<span class="tabular-nums" x-text="wan27BilledSeconds"></span>
+					{{ __('sec') }})
+				</span>
+			</template>
+			<template x-if="!isModelUnlimited && selectedAction === 'gemini-omni' && selectedModelCredit > 0">
+				<span>
+					<strong class="tabular-nums text-amber-600 dark:text-amber-400" x-text="selectedModelCredit"></strong>
+					{{ __('video credits will be deducted') }}
+					(<span x-text="(formValues.gemini_omni_duration || '8') + 's · ' + (formValues.gemini_omni_resolution || '720p')"></span>)
+				</span>
+			</template>
+		</p>
+
 		{{-- Submit Button --}}
 		@if (\App\Helpers\Classes\Helper::appIsDemo())
 			<x-button
@@ -2074,6 +3281,8 @@
 				type="submit"
 				x-show="selectedAction && selectedFeature"
 				::disabled="(selectedAction === 'kling-motion-control' && (klingMotionRefVideoValidating || klingMotionRefVideoError || klingMotionRefVideoDuration == null))
+					|| (isHappyhorseVideoEdit && (happyhorseVideoEditValidating || happyhorseVideoEditError || happyhorseVideoEditDuration == null))
+					|| (isWan27VideoEdit && (wan27VideoEditValidating || wan27VideoEditError || wan27VideoEditDuration == null))
 					|| ((selectedAction === 'kling-ai-avatar' || selectedAction === 'infinitalk') && (klingAudioValidating || klingAudioError || klingAudioDuration == null))"
 			>
 				{{ __('Generate') }}
@@ -2082,6 +3291,8 @@
 		@endif
 
 	</form>
+	@include('ai-video-pro::partials.gemini-omni-audio-modal')
+	@include('ai-video-pro::partials.gemini-omni-character-modal')
 	@include('panel.user.openai_chat.components.prompt_library_modal')
 	</div>
 </x-card>

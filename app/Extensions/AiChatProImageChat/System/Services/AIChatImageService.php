@@ -3,6 +3,7 @@
 namespace App\Extensions\AiChatProImageChat\System\Services;
 
 use App\Domains\Entity\Enums\EntityEnum;
+use App\Domains\Engine\Services\KieAIImageService;
 use App\Extensions\AIImagePro\System\Services\AIImageProService;
 use App\Extensions\AiChatProImageChat\System\Models\AiChatProImageModel;
 use App\Helpers\Classes\ApiHelper;
@@ -406,6 +407,15 @@ class AIChatImageService
             'image_reference'     => $imageReference,
             'image_count'         => $request->input('image_count'),
             'aspect_ratio'        => $request->input('aspect_ratio'),
+            'tier'                => $request->input('tier'),
+            'enable_translation'  => $request->input('enable_translation'),
+            'prompt_upsampling'   => $request->input('prompt_upsampling'),
+            'safety_tolerance'    => $request->input('safety_tolerance'),
+            'n'                   => $request->input('n'),
+            'enable_sequential'   => $request->input('enable_sequential'),
+            'thinking_mode'       => $request->input('thinking_mode'),
+            'watermark'           => $request->input('watermark'),
+            'color_palette'       => $request->input('color_palette'),
             'model'               => $request->input('model'),
             'engine'              => $request->input('engine'),
             'slug'                => $request->input('slug'),
@@ -447,6 +457,28 @@ class AIChatImageService
             return "gpt-image-1.5-text-to-image/{$quality}";
         }
 
+        if ($model === 'gpt-image-2-text-to-image' || str_starts_with($model, 'gpt-image-2-text-to-image-')) {
+            return self::resolveGptImage2ConcreteModel($model, $params, 'gpt-image-2-text-to-image');
+        }
+
+        if ($model === 'gpt-image-2-image-to-image' || str_starts_with($model, 'gpt-image-2-image-to-image-')) {
+            return self::resolveGptImage2ConcreteModel($model, $params, 'gpt-image-2-image-to-image');
+        }
+
+        if ($model === 'seedream/5-lite-text-to-image') {
+            $quality = strtolower(trim((string) ($params['quality'] ?? 'basic')));
+            $quality = $quality === 'high' ? 'high' : 'basic';
+
+            return "seedream/5-lite-text-to-image-{$quality}";
+        }
+
+        if ($model === 'seedream/5-lite-image-to-image') {
+            $quality = strtolower(trim((string) ($params['quality'] ?? 'basic')));
+            $quality = $quality === 'high' ? 'high' : 'basic';
+
+            return "seedream/5-lite-image-to-image-{$quality}";
+        }
+
         if ($model === 'ideogram-v3') {
             $speed = strtoupper(trim((string) ($params['rendering_speed'] ?? 'BALANCED')));
             $speed = in_array($speed, ['TURBO', 'BALANCED', 'QUALITY'], true) ? $speed : 'BALANCED';
@@ -467,7 +499,106 @@ class AIChatImageService
             return "google/imagen4-fast/{$numImages}";
         }
 
+        if ($model === 'flux1-kontext') {
+            $tier = strtolower(trim((string) ($params['tier'] ?? 'pro')));
+
+            return 'flux1-kontext-' . ($tier === 'max' ? 'max' : 'pro');
+        }
+
+        if ($model === 'wan/2-7-image-pro') {
+            $resolution = strtolower(trim((string) ($params['resolution'] ?? '2K')));
+            $resolution = in_array($resolution, ['1k', '2k', '4k'], true) ? $resolution : '2k';
+
+            return "wan/2-7-image-pro-{$resolution}";
+        }
+
         return $model;
+    }
+
+    /**
+     * Normalize grouped chat model params before dispatching generation jobs.
+     *
+     * @param  array<string,mixed>  $params
+     * @return array<string,mixed>
+     */
+    public static function normalizeChatImageGenerationParams(array $params): array
+    {
+        $slug = (string) ($params['slug'] ?? $params['model'] ?? '');
+        $params['model'] = self::resolveModelForGeneration($params);
+
+        if ($slug === 'flux1-kontext' || str_starts_with((string) $params['model'], 'flux1-kontext-')) {
+            $hasInputImage = self::hasImageReference($params['image_reference'] ?? null);
+            $params['safety_tolerance'] = KieAIImageService::normalizeFluxKontextSafetyTolerance(
+                (int) ($params['safety_tolerance'] ?? 2),
+                $hasInputImage
+            );
+            $aspectRatio = (string) ($params['aspect_ratio'] ?? '16:9');
+            if (! $hasInputImage && ($aspectRatio === '' || $aspectRatio === 'original')) {
+                $params['aspect_ratio'] = '16:9';
+            }
+            $params['image_count'] = 1;
+        }
+
+        if ($slug === 'wan/2-7-image-pro' || str_starts_with((string) $params['model'], 'wan/2-7-image-pro')) {
+            $hasImages = self::hasImageReference($params['image_reference'] ?? null);
+            $resolution = strtoupper(trim((string) ($params['resolution'] ?? '2K')));
+            if (! in_array($resolution, ['1K', '2K', '4K'], true)) {
+                $resolution = '2K';
+            }
+            if ($hasImages && $resolution === '4K') {
+                $resolution = '2K';
+            }
+
+            $palette = $params['color_palette'] ?? [];
+            if (is_string($palette)) {
+                $decoded = json_decode($palette, true);
+                $palette = is_array($decoded) ? $decoded : [];
+            }
+
+            $params['resolution'] = $resolution;
+            $params['model'] = 'wan/2-7-image-pro-' . strtolower($resolution);
+            $params['image_count'] = 1;
+            $params['n'] = 1;
+            $params['enable_sequential'] = false;
+            $params['thinking_mode'] = false;
+            $params['seed'] = KieAIImageService::normalizeWan27Seed($params['seed'] ?? 0);
+            $params['color_palette'] = KieAIImageService::normalizeWan27ColorPalette(is_array($palette) ? $palette : []);
+            unset($params['aspect_ratio']);
+        }
+
+        return $params;
+    }
+
+    /**
+     * @param  array<string,mixed>  $params
+     */
+    private static function resolveGptImage2ConcreteModel(string $model, array $params, string $prefix): string
+    {
+        if ($model !== $prefix) {
+            return $model;
+        }
+
+        $resolution = strtolower(trim((string) ($params['resolution'] ?? '1K')));
+        if (! in_array($resolution, ['1k', '2k', '4k'], true)) {
+            $resolution = '1k';
+        }
+
+        $aspectRatio = (string) ($params['aspect_ratio'] ?? '1:1');
+        $normalizedResolution = KieAIImageService::normalizeGptImage2ResolutionForAspectRatio(
+            strtoupper($resolution),
+            $aspectRatio
+        );
+
+        return "{$prefix}-" . strtolower($normalizedResolution);
+    }
+
+    private static function hasImageReference(mixed $imageReference): bool
+    {
+        if (is_array($imageReference)) {
+            return array_filter($imageReference, static fn ($entry) => is_string($entry) && trim($entry) !== '') !== [];
+        }
+
+        return is_string($imageReference) && trim($imageReference) !== '';
     }
 
     /**
@@ -609,6 +740,7 @@ class AIChatImageService
             }
         }
         $extraPrompt .= '. Do not use any other parameters not listed here}';
+        $extraPrompt .= "\n\nIMPORTANT: When calling generate_edit_image, pass the user's latest message exactly as the prompt. Do not rewrite, expand, or add creative details to it.";
 
         // Check for reimagine_image_url (silently passed from frontend for reimagine action)
         $reimagineImageUrl = $chatParams['reimagine_image_url'] ?? null;

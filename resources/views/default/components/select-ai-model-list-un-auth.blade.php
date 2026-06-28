@@ -170,7 +170,7 @@
             <div class="min-w-fit">
                 <form
                     action="#"
-                    @submit.prevent="modalOpen = false;"
+                    @submit.prevent="syncWebSearchForPerplexityModel(); modalOpen = false;"
                 >
                     <div class="flex flex-col items-end">
                         <div class="grid w-full grid-cols-1 gap-7 md:grid-cols-2 lg:grid-cols-3">
@@ -320,6 +320,26 @@
                         toastr.warning('{{ __('Login required to use Council Mode') }}', '{{ __('Login Required') }}');
 
                         return;
+                    }
+                },
+
+                syncWebSearchForPerplexityModel() {
+                    const hasPerplexity = this.selectedModels.some(model => model?.value === 'perplexity');
+
+                    if (!hasPerplexity) {
+                        return;
+                    }
+
+                    const realtimeCheckbox = document.getElementById('realtime');
+
+                    if (realtimeCheckbox && !realtimeCheckbox.checked) {
+                        realtimeCheckbox.checked = true;
+                    }
+
+                    const chatsStore = Alpine.store('chatsV2');
+
+                    if (chatsStore?.addToolSelection) {
+                        chatsStore.addToolSelection('realtime');
                     }
                 },
 

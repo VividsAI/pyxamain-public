@@ -22,6 +22,10 @@ class LegacyAiImageGeneratorService implements ImageGeneratorInterface
     public function generate(array $options): array
     {
         $modelSlug = (string) ($options['model'] ?? '');
+        if ($modelSlug === 'flux1-kontext') {
+            $tier = strtolower(trim((string) ($options['tier'] ?? 'pro')));
+            $modelSlug = $tier === 'max' ? 'flux1-kontext-max' : 'flux1-kontext-pro';
+        }
         $entity = EntityEnum::fromSlug($modelSlug) ?? throw new InvalidArgumentException("Unsupported model: {$modelSlug}");
         $prompt = trim((string) ($options['prompt'] ?? ''));
         if ($prompt === '') {
@@ -81,6 +85,27 @@ class LegacyAiImageGeneratorService implements ImageGeneratorInterface
 
             EntityEnum::GPT_IMAGE_15_T2I_MEDIUM,
             EntityEnum::GPT_IMAGE_15_T2I_HIGH => $this->generateGptImage15T2I($entity, $prompt, $options),
+
+            EntityEnum::GPT_IMAGE_2_T2I_1K,
+            EntityEnum::GPT_IMAGE_2_T2I_2K,
+            EntityEnum::GPT_IMAGE_2_T2I_4K => $this->generateGptImage2T2I($entity, $prompt, $options),
+
+            EntityEnum::GPT_IMAGE_2_I2I_1K,
+            EntityEnum::GPT_IMAGE_2_I2I_2K,
+            EntityEnum::GPT_IMAGE_2_I2I_4K => $this->generateGptImage2I2I($entity, $prompt, $options),
+
+            EntityEnum::SEEDREAM_5_LITE_T2I_BASIC,
+            EntityEnum::SEEDREAM_5_LITE_T2I_HIGH => $this->generateSeedream5LiteT2I($entity, $prompt, $options),
+
+            EntityEnum::SEEDREAM_5_LITE_I2I_BASIC,
+            EntityEnum::SEEDREAM_5_LITE_I2I_HIGH => $this->generateSeedream5LiteI2I($entity, $prompt, $options),
+
+            EntityEnum::FLUX1_KONTEXT_PRO,
+            EntityEnum::FLUX1_KONTEXT_MAX => $this->generateFluxKontext($entity, $prompt, $options),
+
+            EntityEnum::WAN_27_IMAGE_PRO_1K,
+            EntityEnum::WAN_27_IMAGE_PRO_2K,
+            EntityEnum::WAN_27_IMAGE_PRO_4K => $this->generateWan27ImagePro($entity, $prompt, $options),
 
             EntityEnum::IDEOGRAM_V3_T2I_TURBO,
             EntityEnum::IDEOGRAM_V3_T2I_BALANCED,
@@ -220,6 +245,96 @@ class LegacyAiImageGeneratorService implements ImageGeneratorInterface
         $aspectRatio = (string) ($options['aspect_ratio'] ?? '1:1');
 
         return KieAIImageService::generateGptImage15T2I($prompt, $quality, $aspectRatio);
+    }
+
+    private function generateGptImage2T2I(EntityEnum $entity, string $prompt, array $options): string
+    {
+        $aspectRatio = (string) ($options['aspect_ratio'] ?? '1:1');
+        $resolution = KieAIImageService::normalizeGptImage2ResolutionForAspectRatio(
+            $this->resolveGptImage2Resolution($entity),
+            $aspectRatio
+        );
+
+        return KieAIImageService::generateGptImage2T2I($prompt, $resolution, $aspectRatio);
+    }
+
+    private function generateSeedream5LiteT2I(EntityEnum $entity, string $prompt, array $options): string
+    {
+        $quality = $entity === EntityEnum::SEEDREAM_5_LITE_T2I_HIGH ? 'high' : 'basic';
+        $aspectRatio = (string) ($options['aspect_ratio'] ?? '1:1');
+
+        return KieAIImageService::generateSeedream5LiteT2I($prompt, $quality, $aspectRatio);
+    }
+
+    private function generateSeedream5LiteI2I(EntityEnum $entity, string $prompt, array $options): string
+    {
+        $quality = $entity === EntityEnum::SEEDREAM_5_LITE_I2I_HIGH ? 'high' : 'basic';
+        $aspectRatio = (string) ($options['aspect_ratio'] ?? '1:1');
+        $images = $this->normalizeImageInputs($options['image_reference'] ?? null);
+        if ($images === []) {
+            throw new RuntimeException(__('At least one input image is required for Seedream 5 Lite image-to-image'));
+        }
+
+        return KieAIImageService::generateSeedream5LiteI2I($prompt, $quality, $images, $aspectRatio);
+    }
+
+    private function generateFluxKontext(EntityEnum $entity, string $prompt, array $options): string
+    {
+        $tier = $entity === EntityEnum::FLUX1_KONTEXT_MAX ? 'max' : 'pro';
+        $images = $this->normalizeImageInputs($options['image_reference'] ?? null);
+        $inputImage = $images[0] ?? null;
+
+        return KieAIImageService::generateFluxKontext($prompt, $tier, [
+            'input_image'        => $inputImage,
+            'aspect_ratio'       => $options['aspect_ratio'] ?? null,
+            'enable_translation' => $options['enable_translation'] ?? true,
+            'output_format'      => $options['output_format'] ?? 'jpeg',
+            'prompt_upsampling'  => $options['prompt_upsampling'] ?? false,
+            'safety_tolerance'   => $options['safety_tolerance'] ?? 2,
+        ]);
+    }
+
+    private function generateWan27ImagePro(EntityEnum $entity, string $prompt, array $options): string
+    {
+        $resolution = KieAIImageService::wan27ImageProResolutionFromEntity($entity);
+        $images = $this->normalizeImageInputs($options['image_reference'] ?? null);
+
+        $enableSequential = filter_var($options['enable_sequential'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        return KieAIImageService::generateWan27ImagePro($prompt, $resolution, [
+            'input_urls'        => $images,
+            'aspect_ratio'      => $options['aspect_ratio'] ?? '1:1',
+            'n'                 => $options['n'] ?? KieAIImageService::wan27DefaultN($enableSequential),
+            'enable_sequential' => $enableSequential,
+            'thinking_mode'     => $options['thinking_mode'] ?? false,
+            'watermark'         => $options['watermark'] ?? false,
+            'seed'              => $options['seed'] ?? 0,
+            'color_palette'     => $options['color_palette'] ?? [],
+        ]);
+    }
+
+    private function generateGptImage2I2I(EntityEnum $entity, string $prompt, array $options): string
+    {
+        $aspectRatio = (string) ($options['aspect_ratio'] ?? '1:1');
+        $resolution = KieAIImageService::normalizeGptImage2ResolutionForAspectRatio(
+            $this->resolveGptImage2Resolution($entity),
+            $aspectRatio
+        );
+        $images = $this->normalizeImageInputs($options['image_reference'] ?? null);
+        if ($images === []) {
+            throw new RuntimeException(__('At least one input image is required for GPT Image 2 image-to-image'));
+        }
+
+        return KieAIImageService::generateGptImage2I2I($prompt, $resolution, $aspectRatio, $images);
+    }
+
+    private function resolveGptImage2Resolution(EntityEnum $entity): string
+    {
+        return match ($entity) {
+            EntityEnum::GPT_IMAGE_2_T2I_2K, EntityEnum::GPT_IMAGE_2_I2I_2K => '2K',
+            EntityEnum::GPT_IMAGE_2_T2I_4K, EntityEnum::GPT_IMAGE_2_I2I_4K => '4K',
+            default => '1K',
+        };
     }
 
     private function generateIdeogramV3(EntityEnum $entity, string $prompt, array $options): string

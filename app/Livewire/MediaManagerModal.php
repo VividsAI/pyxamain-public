@@ -2,8 +2,11 @@
 
 namespace App\Livewire;
 
+use App\Extensions\AiChatProImageChat\System\Models\AiChatProImageModel;
+use App\Extensions\AIImagePro\System\Models\AiImageProModel;
 use App\Extensions\AiVideoPro\System\Models\UserFall;
 use App\Enums\AiImageStatusEnum;
+use App\Helpers\Classes\Helper;
 use App\Helpers\Classes\MarketplaceHelper;
 use App\Models\ExportedVideo;
 use App\Models\UserOpenai;
@@ -11,9 +14,11 @@ use Carbon\Carbon;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Livewire\Attributes\On;
@@ -527,6 +532,7 @@ class MediaManagerModal extends Component
     public function closeModal(): void
     {
         $this->showModal = false;
+        $this->dispatch('mediaManagerClosed');
         $this->clearFiles();
         $this->uploadErrors = [];
         $this->uploadProgress = '';
@@ -701,16 +707,7 @@ class MediaManagerModal extends Component
         if ($downloadedVideos->isNotEmpty()) {
             // Format the downloaded videos for frontend consumption
             $formattedItems = $downloadedVideos->map(function ($item) {
-                return [
-                    'id'         => $item->id,
-                    'url'        => $item->output_url,
-                    'title'      => $item->title,
-                    'input'      => $item->input,
-                    'extension'  => $item->extension,
-                    'type'       => 'video',
-                    'created_at' => $item->created_at,
-                    'duration'   => isset($item->duration) ? (float) $item->duration : null,
-                ];
+                return $this->formatMediaItemForSelection($item, 'video');
             });
 
             // Dispatch success message
@@ -873,15 +870,7 @@ class MediaManagerModal extends Component
         if ($downloadedImages->isNotEmpty()) {
             // Format the downloaded images for frontend consumption
             $formattedItems = $downloadedImages->map(function ($item) {
-                return [
-                    'id'         => $item->id,
-                    'url'        => $item->output_url,
-                    'title'      => $item->title,
-                    'input'      => $item->input,
-                    'extension'  => $item->extension,
-                    'type'       => 'image',
-                    'created_at' => $item->created_at,
-                ];
+                return $this->formatMediaItemForSelection($item, 'image');
             });
 
             // Dispatch success message
@@ -1171,22 +1160,7 @@ class MediaManagerModal extends Component
 
         // Format the data for frontend consumption
         $formattedItems = $selectedMediaItems->map(function ($item) use ($type) {
-            $filename = $item->filename ?? null;
-            if (! $filename && ! empty($item->extension)) {
-                $base = $item->title ?? $item->input ?? 'file';
-                $filename = $base . '.' . $item->extension;
-            }
-
-            return [
-                'id'         => $item->id,
-                'url'        => $item->output_url ?? $item->url,
-                'title'      => $item->title ?? $item->input ?? $item->filename,
-                'filename'   => $filename,
-                'input'      => $item->input ?? '',
-                'extension'  => $item->extension ?? '',
-                'type'       => $type,
-                'created_at' => $item->created_at,
-            ];
+            return $this->formatMediaItemForSelection($item, $type);
         });
 
         // Dispatch an event with the selected items
@@ -1270,7 +1244,41 @@ class MediaManagerModal extends Component
                     'file_path'   => $file,
                 ];
             })
+            ->reject(fn ($item) => in_array($item->id, $this->getHiddenUploadedFileIds(), true))
             ->values();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function getHiddenUploadedFileIds(): array
+    {
+        $userId = auth()->id();
+        if (! $userId) {
+            return [];
+        }
+
+        $hidden = Cache::get("content_manager_hidden_files_{$userId}", []);
+
+        return is_array($hidden) ? array_values(array_filter($hidden, static fn ($id) => is_string($id) && $id !== '')) : [];
+    }
+
+    private function hideUploadedFile(string $fileId): bool
+    {
+        $userId = auth()->id();
+        if (! $userId || ! str_starts_with($fileId, 'file_')) {
+            return false;
+        }
+
+        $hidden = $this->getHiddenUploadedFileIds();
+        if (in_array($fileId, $hidden, true)) {
+            return true;
+        }
+
+        $hidden[] = $fileId;
+        Cache::forever("content_manager_hidden_files_{$userId}", $hidden);
+
+        return true;
     }
 
     /**
@@ -1280,9 +1288,9 @@ class MediaManagerModal extends Component
     {
         $searchTerm = trim($this->searchTerm);
         $searchTermLower = strtolower($searchTerm);
-        $windowSize = $getAllForSelection ? 0 : $this->getWindowSizeForFilter('Images');
-
-        $dbImages = $this->getDbBackedImagesFromUnion($windowSize, $searchTermLower);
+        // Use the full result set so merged image pagination (DB + uploads)
+        // has stable totals and page slices.
+        $dbImages = $this->getDbBackedImagesFromUnion(0, $searchTermLower);
 
         // Get uploaded files
         $uploadedImages = $this->getUserUploadedFiles('image');
@@ -1338,6 +1346,7 @@ class MediaManagerModal extends Component
                 NULL as generated_images_json
             ")
             ->where('uo.user_id', $userId)
+            ->whereNull('uo.deleted_at')
             ->where('og.type', 'image')
             ->whereNotNull('uo.output')
             ->where('uo.output', '!=', '')
@@ -1349,9 +1358,10 @@ class MediaManagerModal extends Component
                 });
             });
 
-        $unionQuery = $userOpenaiQuery;
+        $aiImageProEnabled = MarketplaceHelper::isRegistered('ai-image-pro');
 
-        if (MarketplaceHelper::isRegistered('ai-image-pro')) {
+        $aiImageProQuery = null;
+        if ($aiImageProEnabled) {
             $aiImageProQuery = DB::table('ai_image_pro as aip')
                 ->selectRaw("
                     'ai_image_pro' as source,
@@ -1364,22 +1374,28 @@ class MediaManagerModal extends Component
                     CAST(aip.generated_images AS CHAR) as generated_images_json
                 ")
                 ->where('aip.user_id', $userId)
+                ->whereNull('aip.deleted_at')
                 ->where('aip.status', AiImageStatusEnum::COMPLETED->value)
                 ->whereNotNull('aip.generated_images')
+                // Keep legacy copies visible from user_openai; ai_image_pro should show only native rows here.
+                ->whereRaw("NULLIF(JSON_UNQUOTE(JSON_EXTRACT(aip.metadata, '$.legacy_user_openai_id')), '') IS NULL")
                 ->when($searchTerm !== '', function ($query) use ($searchTerm) {
                     $query->where(function ($innerQuery) use ($searchTerm) {
                         $innerQuery->where('aip.prompt', 'like', "%{$searchTerm}%")
                             ->orWhere('aip.generated_images', 'like', "%{$searchTerm}%");
                     });
                 });
-
-            $unionQuery->unionAll($aiImageProQuery);
         }
+
+        // Content Manager merges legacy user_openai images with native ai_image_pro rows.
+        $unionQuery = ($aiImageProEnabled && $aiImageProQuery !== null)
+            ? $aiImageProQuery->unionAll($userOpenaiQuery)
+            : $userOpenaiQuery;
 
         // Chat images are mirrored into ai_image_pro; including both sources duplicates entries in Content Manager.
         if (
-            MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')
-            && ! MarketplaceHelper::isRegistered('ai-image-pro')
+            ! $aiImageProEnabled
+            && MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')
         ) {
             $aiChatProImageQuery = DB::table('ai_chat_pro_image as acpi')
                 ->selectRaw("
@@ -1393,6 +1409,7 @@ class MediaManagerModal extends Component
                     CAST(acpi.generated_images AS CHAR) as generated_images_json
                 ")
                 ->where('acpi.user_id', $userId)
+                ->whereNull('acpi.deleted_at')
                 ->where('acpi.status', AiImageStatusEnum::COMPLETED->value)
                 ->whereNotNull('acpi.generated_images')
                 ->when($searchTerm !== '', function ($query) use ($searchTerm) {
@@ -1581,6 +1598,7 @@ class MediaManagerModal extends Component
                 0 as is_demo
             ")
             ->where('uo.user_id', $userId)
+            ->whereNull('uo.deleted_at')
             ->where('uo.status', 'COMPLETED')
             ->where('og.type', 'video')
             ->whereNotNull('uo.output')
@@ -1610,6 +1628,7 @@ class MediaManagerModal extends Component
                     COALESCE(uf.is_demo, 0) as is_demo
                 ")
                 ->where('uf.user_id', $userId)
+                ->whereNull('uf.deleted_at')
                 ->whereIn('uf.status', ['complete', 'completed'])
                 ->whereNotNull('uf.video_url')
                 ->where('uf.video_url', '!=', '')
@@ -1841,6 +1860,325 @@ class MediaManagerModal extends Component
         return $items->slice($offset, $perPage)->values();
     }
 
+    public function deleteMedia(string $type, string $id): void
+    {
+        if (Helper::appIsDemo()) {
+            $this->dispatch('mediaDeleteResult', [
+                'message' => __('This action is disabled in the demo mode.'),
+                'type'    => 'error',
+            ]);
+
+            return;
+        }
+
+        $id = trim($id);
+        if ($id === '') {
+            return;
+        }
+
+        $deleted = match ($type) {
+            'image' => $this->deleteImageById($id),
+            'video' => $this->deleteVideoById($id),
+            'other' => $this->deleteOtherFileById($id),
+            default => false,
+        };
+
+        if ($deleted) {
+            $this->removeDeletedIdFromSelection($type, $id);
+            $this->adjustPageAfterDelete($type);
+            $this->dispatch('mediaDeleteResult', [
+                'message' => __('File deleted successfully'),
+                'type'    => 'success',
+            ]);
+        } else {
+            $this->dispatch('mediaDeleteResult', [
+                'message' => __('Failed to delete file'),
+                'type'    => 'error',
+            ]);
+        }
+    }
+
+    private function adjustPageAfterDelete(string $type): void
+    {
+        $filter = match ($type) {
+            'image' => 'Images',
+            'video' => 'Videos',
+            'other' => 'Other Files',
+            default => null,
+        };
+
+        if ($filter === null) {
+            return;
+        }
+
+        $items = match ($type) {
+            'image' => $this->getImages(true),
+            'video' => $this->getVideos(true),
+            'other' => $this->getOtherFiles(true),
+            default => collect(),
+        };
+
+        $perPage = $this->getPerPageForFilter($filter);
+        $maxPage = max(1, (int) ceil($items->count() / $perPage));
+        $this->currentPage = min($this->currentPage, $maxPage);
+    }
+
+    private function removeDeletedIdFromSelection(string $type, string $id): void
+    {
+        $property = match ($type) {
+            'image' => 'selectedImages',
+            'video' => 'selectedVideos',
+            'other' => 'selectedOtherFiles',
+            default => null,
+        };
+
+        if ($property === null) {
+            return;
+        }
+
+        $this->{$property} = array_values(array_filter(
+            $this->{$property},
+            static fn ($selectedId) => (string) $selectedId !== $id
+        ));
+    }
+
+    private function deleteImageById(string $id): bool
+    {
+        if (str_starts_with($id, 'file_')) {
+            return $this->deleteUploadedFileById($id, ['image']);
+        }
+
+        if (preg_match('/^ai_image_pro_(\d+)_(\d+)$/', $id, $matches)) {
+            return $this->deleteAiImageProImage((int) $matches[1], (int) $matches[2]);
+        }
+
+        if (preg_match('/^ai_chat_pro_image_(\d+)_(\d+)$/', $id, $matches)) {
+            return $this->deleteAiChatProImage((int) $matches[1], (int) $matches[2]);
+        }
+
+        if (ctype_digit($id)) {
+            return $this->deleteUserOpenaiRecord((int) $id);
+        }
+
+        return false;
+    }
+
+    private function deleteVideoById(string $id): bool
+    {
+        if (str_starts_with($id, 'file_')) {
+            return $this->deleteUploadedFileById($id, ['video']);
+        }
+
+        if (str_starts_with($id, 'userfall_')) {
+            $recordId = (int) substr($id, strlen('userfall_'));
+
+            return $this->deleteUserFallVideo($recordId);
+        }
+
+        if (str_starts_with($id, 'exported_')) {
+            $recordId = (int) substr($id, strlen('exported_'));
+
+            return $this->deleteExportedVideo($recordId);
+        }
+
+        if (ctype_digit($id)) {
+            return $this->deleteUserOpenaiRecord((int) $id);
+        }
+
+        return false;
+    }
+
+    private function deleteOtherFileById(string $id): bool
+    {
+        if (! str_starts_with($id, 'file_')) {
+            return false;
+        }
+
+        return $this->deleteUploadedFileById($id, ['other']);
+    }
+
+    /**
+     * @param  array<int, string>  $types
+     */
+    private function deleteUploadedFileById(string $id, array $types): bool
+    {
+        $hash = substr($id, 5);
+        if ($hash === '') {
+            return false;
+        }
+
+        $userId = auth()->id();
+        if (! $userId) {
+            return false;
+        }
+
+        $folders = [];
+        foreach ($types as $type) {
+            $folders[] = match ($type) {
+                'image' => 'media/images/u-' . $userId . '/',
+                'video' => 'media/videos/u-' . $userId . '/',
+                'other' => 'media/other/u-' . $userId . '/',
+                default => null,
+            };
+        }
+
+        $disk = Storage::disk('public');
+
+        foreach (array_filter($folders) as $folder) {
+            if (! $disk->exists($folder)) {
+                continue;
+            }
+
+            foreach ($disk->files($folder) as $file) {
+                if (md5($file) !== $hash) {
+                    continue;
+                }
+
+                $fileId = 'file_' . md5($file);
+
+                if (in_array('other', $types, true) && ! in_array('image', $types, true) && ! in_array('video', $types, true)) {
+                    return $disk->delete($file);
+                }
+
+                return $this->hideUploadedFile($fileId);
+            }
+        }
+
+        return false;
+    }
+
+    private function deleteUserOpenaiRecord(int $recordId): bool
+    {
+        $record = UserOpenai::query()
+            ->where('user_id', auth()->id())
+            ->find($recordId);
+
+        if (! $record) {
+            return false;
+        }
+
+        return (bool) $record->delete();
+    }
+
+    private function deleteAiImageProImage(int $recordId, int $imageIndex): bool
+    {
+        if (! MarketplaceHelper::isRegistered('ai-image-pro')) {
+            return false;
+        }
+
+        $record = AiImageProModel::query()
+            ->where('user_id', auth()->id())
+            ->find($recordId);
+
+        if (! $record) {
+            return false;
+        }
+
+        $images = $record->generated_images ?? [];
+        if (! $this->removeGeneratedImageAtIndex($images, $imageIndex)) {
+            return false;
+        }
+
+        if ($images === []) {
+            $record->delete();
+        } else {
+            $record->generated_images = $images;
+            $record->save();
+        }
+
+        UserOpenai::query()
+            ->where('user_id', auth()->id())
+            ->where('slug', "ai-image-pro-{$recordId}-{$imageIndex}")
+            ->delete();
+
+        return true;
+    }
+
+    private function deleteAiChatProImage(int $recordId, int $imageIndex): bool
+    {
+        if (! MarketplaceHelper::isRegistered('ai-chat-pro-image-chat')) {
+            return false;
+        }
+
+        $record = AiChatProImageModel::query()
+            ->where('user_id', auth()->id())
+            ->find($recordId);
+
+        if (! $record) {
+            return false;
+        }
+
+        $images = $record->generated_images ?? [];
+        if (! $this->removeGeneratedImageAtIndex($images, $imageIndex)) {
+            return false;
+        }
+
+        if ($images === []) {
+            $record->delete();
+        } else {
+            $record->generated_images = $images;
+            $record->save();
+        }
+
+        UserOpenai::query()
+            ->where('user_id', auth()->id())
+            ->where('slug', "ai-chat-pro-image-chat-{$recordId}-{$imageIndex}")
+            ->delete();
+
+        return true;
+    }
+
+    /**
+     * @param  array<int|string, mixed>  $images
+     */
+    private function removeGeneratedImageAtIndex(array &$images, int $imageIndex): bool
+    {
+        if (array_key_exists($imageIndex, $images)) {
+            unset($images[$imageIndex]);
+        } elseif (array_key_exists((string) $imageIndex, $images)) {
+            unset($images[(string) $imageIndex]);
+        } else {
+            return false;
+        }
+
+        $images = array_values(array_filter(
+            $images,
+            static fn ($image) => is_string($image) && trim($image) !== ''
+        ));
+
+        return true;
+    }
+
+    private function deleteUserFallVideo(int $recordId): bool
+    {
+        if (! class_exists(UserFall::class)) {
+            return false;
+        }
+
+        $video = UserFall::query()
+            ->where('user_id', auth()->id())
+            ->find($recordId);
+
+        if (! $video) {
+            return false;
+        }
+
+        return (bool) $video->delete();
+    }
+
+    private function deleteExportedVideo(int $recordId): bool
+    {
+        $video = ExportedVideo::query()
+            ->where('user_id', auth()->id())
+            ->find($recordId);
+
+        if (! $video) {
+            return false;
+        }
+
+        return (bool) $video->delete();
+    }
+
     public function render()
     {
         $images = collect();
@@ -1877,6 +2215,53 @@ class MediaManagerModal extends Component
             'totalStockImagesCount'=> $this->totalStockImagesCount,
             'totalStockVideosCount'=> $this->totalStockVideosCount,
         ]);
+    }
+
+    /**
+     * Prefer the real storage filename over prompt-based titles from generated media.
+     */
+    private function resolveMediaFilename(object $item): ?string
+    {
+        $filename = $item->filename ?? null;
+        if (is_string($filename) && $filename !== '') {
+            return $filename;
+        }
+
+        $url = (string) ($item->output_url ?? $item->url ?? '');
+        if ($url !== '') {
+            $basename = basename(parse_url($url, PHP_URL_PATH) ?: '');
+            if ($basename !== '' && $basename !== '.' && str_contains($basename, '.')) {
+                return $basename;
+            }
+        }
+
+        if (! empty($item->extension)) {
+            $base = $item->title ?? $item->input ?? 'file';
+
+            return $base . '.' . $item->extension;
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatMediaItemForSelection(object $item, string $type): array
+    {
+        $filename = $this->resolveMediaFilename($item);
+
+        return [
+            'id'         => $item->id,
+            'url'        => $item->output_url ?? $item->url,
+            'title'      => $item->title ?? $item->input ?? $filename,
+            'filename'   => $filename,
+            'input'      => $item->input ?? '',
+            'extension'  => $item->extension ?? '',
+            'type'       => $type,
+            'created_at' => $item->created_at ?? null,
+            'duration'   => isset($item->duration) ? (float) $item->duration : null,
+        ];
     }
 
     /**

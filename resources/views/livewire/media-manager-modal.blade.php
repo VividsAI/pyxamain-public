@@ -1,5 +1,5 @@
 <div
-    class="fixed inset-0 z-[999] flex items-center justify-center bg-black/50"
+    class="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50"
     id="mediaManagerModal"
     wire:ignore.self
     x-data="{ show: @entangle('showModal') }"
@@ -357,6 +357,20 @@
                                         {{ $image->format_date ?? $image->created_at->format('M d, Y') }}
                                     </div>
 
+                                    @if (!$app_is_demo)
+                                        <button
+                                            type="button"
+                                            class="absolute start-1 top-1 z-10 flex size-7 items-center justify-center rounded-full bg-background/90 text-red-500 opacity-80 shadow transition-opacity hover:bg-red-50 hover:opacity-100"
+                                            title="{{ __('Delete') }}"
+                                            wire:click.stop="deleteMedia('image', '{{ $image->id }}')"
+                                            wire:confirm="{{ __('Are you sure you want to delete this image?') }}"
+                                            wire:loading.attr="disabled"
+                                            wire:target="deleteMedia"
+                                        >
+                                            <x-tabler-trash class="size-4" />
+                                        </button>
+                                    @endif
+
                                     {{-- Selection indicator --}}
                                     @if (in_array((string) $image->id, $selectedImages ?? [], true))
                                         <span class="absolute end-1 top-1.5 flex items-center justify-center rounded-full bg-background p-2 shadow-lg">
@@ -388,6 +402,9 @@
                         $total = (int) ($totalImagesCount ?? $images->count());
                         $imagesTotalPages = (int) max(1, ceil($total / $perPageSafe));
                         $page = max(1, (int) ($currentPage ?? 1));
+                        $startPage = max(1, $page - 2);
+                        $endPage = min($imagesTotalPages, $startPage + 4);
+                        $startPage = max(1, $endPage - 4);
                     @endphp
                     @if ($imagesTotalPages > 1)
                         <div class="mt-4 flex flex-wrap items-center justify-center gap-2 border-t border-gray-200 pt-4">
@@ -399,6 +416,16 @@
                             >
                                 @lang('Previous')
                             </x-button>
+                            @for ($i = $startPage; $i <= $endPage; $i++)
+                                <x-button
+                                    variant="{{ $i === $page ? 'primary' : 'secondary' }}"
+                                    size="sm"
+                                    wire:click="goToPage({{ $i }})"
+                                    :disabled="$i === $page"
+                                >
+                                    {{ $i }}
+                                </x-button>
+                            @endfor
                             <span class="px-2 text-sm text-gray-600">
                                 @lang('Page :current of :total', ['current' => $page, 'total' => $imagesTotalPages])
                             </span>
@@ -581,6 +608,20 @@
                                         {{ $video->format_date ?? $video->created_at->format('M d, Y') }}
                                     </div>
 
+                                    @if (!$app_is_demo)
+                                        <button
+                                            type="button"
+                                            class="absolute start-1 top-1 z-10 flex size-7 items-center justify-center rounded-full bg-background/90 text-red-500 opacity-80 shadow transition-opacity hover:bg-red-50 hover:opacity-100"
+                                            title="{{ __('Delete') }}"
+                                            wire:click.stop="deleteMedia('video', '{{ $video->id }}')"
+                                            wire:confirm="{{ __('Are you sure you want to delete this video?') }}"
+                                            wire:loading.attr="disabled"
+                                            wire:target="deleteMedia"
+                                        >
+                                            <x-tabler-trash class="size-4" />
+                                        </button>
+                                    @endif
+
                                     {{-- Selection indicator --}}
                                     @if (in_array((string) $video->id, $selectedVideos ?? [], true))
                                         <span class="absolute end-1 top-1.5 flex items-center justify-center rounded-full bg-background p-2 shadow-lg">
@@ -732,12 +773,28 @@
                                         </p>
                                     </div>
 
-                                    {{-- Selection indicator --}}
-                                    @if (in_array((string) $file->id, $selectedOtherFiles ?? [], true))
-                                        <span class="flex items-center justify-center rounded-full bg-accent p-2 text-white">
-                                            <x-tabler-check class="size-4" />
-                                        </span>
-                                    @endif
+                                    <div class="flex flex-shrink-0 items-center gap-1">
+                                        @if (!$app_is_demo)
+                                            <button
+                                                type="button"
+                                                class="flex size-8 items-center justify-center rounded-full text-red-500 opacity-80 transition-opacity hover:bg-red-50 hover:opacity-100"
+                                                title="{{ __('Delete') }}"
+                                                wire:click.stop="deleteMedia('other', '{{ $file->id }}')"
+                                                wire:confirm="{{ __('Are you sure you want to delete this file?') }}"
+                                                wire:loading.attr="disabled"
+                                                wire:target="deleteMedia"
+                                            >
+                                                <x-tabler-trash class="size-4" />
+                                            </button>
+                                        @endif
+
+                                        {{-- Selection indicator --}}
+                                        @if (in_array((string) $file->id, $selectedOtherFiles ?? [], true))
+                                            <span class="flex items-center justify-center rounded-full bg-accent p-2 text-white">
+                                                <x-tabler-check class="size-4" />
+                                            </span>
+                                        @endif
+                                    </div>
                                 </div>
                             </div>
                         @empty
@@ -1247,6 +1304,22 @@
 <script>
     // Enhanced file upload handling
     document.addEventListener('livewire:init', () => {
+        Livewire.on('mediaDeleteResult', (event) => {
+            const payload = event?.detail ?? event ?? {};
+            const message = payload.message || '';
+            const type = payload.type || 'success';
+
+            if (!message) {
+                return;
+            }
+
+            if (type === 'error') {
+                toastr.error(message);
+            } else {
+                toastr.success(message);
+            }
+        });
+
         Livewire.on('uploadComplete', (data) => {
             //console.log('Upload completed:', data);
         });

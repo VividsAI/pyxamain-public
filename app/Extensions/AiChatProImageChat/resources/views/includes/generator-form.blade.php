@@ -22,12 +22,19 @@
         />
 
         <div class="flex flex-col gap-2 px-2 pb-4 md:px-5">
-            <div class="flex items-center gap-2 max-sm:overflow-hidden">
-                <div class="flex min-w-0 grow items-center gap-1.5 p-1 max-sm:overflow-x-auto max-sm:overflow-y-hidden md:gap-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-1.5 p-1 md:gap-2">
                 <template
                     x-for="(input, index) in currentInputs"
                     :key="'primary-' + index"
                 >
+                    <div
+                        class="contents"
+                        x-show="shouldShowInput(input)"
+                    >
+                        <div
+                            class="h-0 basis-full"
+                            x-show="shouldRowBreakBefore(input)"
+                        ></div>
                     <div
                         class="inline-flex shrink-0"
                         x-show="isPrimaryToolbarInput(input)"
@@ -183,13 +190,13 @@
                                             x-text="input.label"
                                         ></span>
                                         <template
-                                            x-for="option in input.options"
+                                            x-for="option in getSelectOptions(input)"
                                             :key="option.value"
                                         >
                                             <button
                                                 class="flex w-full items-center justify-between gap-2 rounded-lg px-4 py-3 text-start text-xs transition hover:bg-foreground/5 [&.selected]:bg-foreground/5"
                                                 type="button"
-                                                @click="formValues[input.name] = option.value; toggle('collapse')"
+                                                @click="setSelectValue(input.name, option.value); toggle('collapse')"
                                                 :class="{ 'selected': formValues[input.name] === option.value }"
                                             >
                                                 <span class="flex min-w-0 flex-col gap-0.5">
@@ -243,9 +250,9 @@
                         {{-- Checkbox Input --}}
                         <template x-if="input.type === 'checkbox'">
                             <label
-                                class="inline-flex max-w-[200px] cursor-pointer items-center gap-2 rounded-full border border-border bg-background/50 px-3 py-1.5 text-2xs font-medium transition-colors hover:bg-background/80 max-sm:max-w-[160px]"
+                                class="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full border border-border bg-background/50 px-3 py-1.5 text-2xs font-medium transition-colors hover:bg-background/80"
                             >
-                                <span class="truncate" x-text="input.short_label || input.label"></span>
+                                <span class="whitespace-nowrap" x-text="input.short_label || input.label"></span>
                                 <x-forms.input
                                     class="bg-foreground/30 checked:bg-primary"
                                     type="checkbox"
@@ -284,6 +291,7 @@
                                 </div>
                             </div>
                         </template>
+                    </div>
                     </div>
                 </template>
 
@@ -376,14 +384,12 @@
                         </x-slot:dropdown>
                     </x-dropdown.dropdown>
                 </div>
-                </div>
-            </div>
 
             {{-- Row 2: credits, advanced, send --}}
-            <div class="flex items-center justify-end gap-2 px-1 sm:gap-3">
+            <div class="flex w-full items-center justify-between gap-2 px-1 sm:gap-3">
                 @auth
                     <div
-                        class="me-auto flex items-center gap-2 rounded-full border border-foreground/10 bg-background/50 px-3 py-1.5 text-2xs font-medium"
+                        class="flex items-center gap-2 rounded-full border border-foreground/10 bg-background/50 px-3 py-1.5 text-2xs font-medium"
                         x-show="selectedModel"
                     >
                         <template x-if="isModelUnlimited">
@@ -402,6 +408,7 @@
                     </div>
                 @endauth
 
+                <div class="ms-auto flex items-center gap-2 sm:gap-3">
                 <button
                     class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-foreground/10 bg-background/50 px-3 py-1.5 text-2xs font-medium text-foreground/70 transition hover:bg-foreground/5"
                     type="button"
@@ -431,10 +438,11 @@
                     </svg>
                     <x-tabler-loader-2 class="hidden size-5 animate-spin group-[&.submitting]:block" />
                 </button>
+                </div>
             </div>
 
             <template
-                x-for="(input, index) in (currentModel?.inputs || []).filter(inp => inp.name !== 'style' && inp.name !== 'prompt' && inp.type !== 'image')"
+                x-for="(input, index) in (currentModel?.inputs || []).filter(inp => inp.name !== 'style' && inp.name !== 'prompt' && inp.type !== 'image' && inp.type !== 'color_palette')"
                 :key="'hidden-' + input.name"
             >
                 <input
@@ -540,6 +548,55 @@
                                         >
                                     </div>
                                 </template>
+                                <template x-if="input.type === 'select'">
+                                    <div class="space-y-1.5">
+                                        <span
+                                            class="block px-1 text-2xs font-medium text-foreground/50"
+                                            x-text="input.label"
+                                        ></span>
+                                        <div class="flex flex-col gap-1">
+                                            <template
+                                                x-for="option in getSelectOptions(input)"
+                                                :key="option.value"
+                                            >
+                                                <button
+                                                    class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-start text-xs transition hover:bg-foreground/5 [&.selected]:bg-foreground/5"
+                                                    type="button"
+                                                    @click="setSelectValue(input.name, option.value)"
+                                                    :class="{ 'selected': formValues[input.name] === option.value }"
+                                                >
+                                                    <span x-text="option.label"></span>
+                                                    <template x-if="formValues[input.name] === option.value">
+                                                        <x-tabler-check class="size-4 shrink-0" />
+                                                    </template>
+                                                </button>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+                                <template x-if="input.type === 'color_palette'">
+                                    <div class="md:col-span-2">
+                                        <div class="mb-2 flex items-center justify-between gap-2">
+                                            <span class="text-2xs font-medium text-label" x-text="input.label"></span>
+                                            <span class="text-2xs text-foreground/50" x-text="wan27ColorPaletteSummary()"></span>
+                                        </div>
+                                        <p class="mb-2 text-2xs text-red-500" x-show="wan27ColorPaletteError()" x-text="wan27ColorPaletteError()"></p>
+                                        <div class="space-y-2">
+                                            <template x-for="(color, colorIndex) in (formValues.color_palette || [])" :key="'wan-color-' + colorIndex">
+                                                <div class="flex items-center gap-2">
+                                                    <input type="color" class="size-9 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5" :value="color.hex || '#C2D1E6'" @input="updateWan27ColorHex(colorIndex, $event.target.value)">
+                                                    <input type="text" class="w-28 rounded-lg border border-border bg-background px-2 py-1.5 text-xs uppercase" placeholder="#RRGGBB" x-model="formValues.color_palette[colorIndex].hex" @blur="normalizeWan27ColorHex(colorIndex)">
+                                                    <input type="text" class="w-20 rounded-lg border border-border bg-background px-2 py-1.5 text-xs" placeholder="50%" x-model="formValues.color_palette[colorIndex].ratio" @blur="normalizeWan27ColorRatio(colorIndex)">
+                                                    <button type="button" class="rounded-lg px-2 py-1 text-xs text-red-500 hover:bg-red-500/10" @click="removeWan27Color(colorIndex)">{{ __('Remove') }}</button>
+                                                </div>
+                                            </template>
+                                        </div>
+                                        <div class="mt-2 flex gap-2">
+                                            <button type="button" class="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-foreground/5" @click="addWan27Color()" :disabled="(formValues.color_palette || []).length >= (input.max_colors || 10)">{{ __('Add color') }}</button>
+                                            <button type="button" class="rounded-lg px-3 py-1.5 text-xs text-foreground/60 hover:bg-foreground/5" @click="clearWan27Colors()" x-show="(formValues.color_palette || []).length > 0">{{ __('Clear') }}</button>
+                                        </div>
+                                    </div>
+                                </template>
                             </div>
                         </template>
                     </div>
@@ -590,6 +647,24 @@
                         return 'gpt-image-1.5-text-to-image/' + (q === 'high' ? 'high' : 'medium');
                     }
 
+                    if (this.selectedModel === 'gpt-image-2-text-to-image') {
+                        return 'gpt-image-2-text-to-image-' + this.resolveGptImage2Resolution();
+                    }
+
+                    if (this.selectedModel === 'gpt-image-2-image-to-image') {
+                        return 'gpt-image-2-image-to-image-' + this.resolveGptImage2Resolution();
+                    }
+
+                    if (this.selectedModel === 'seedream/5-lite-text-to-image') {
+                        const q = (this.formValues?.quality || 'basic').toString().toLowerCase();
+                        return 'seedream/5-lite-text-to-image-' + (q === 'high' ? 'high' : 'basic');
+                    }
+
+                    if (this.selectedModel === 'seedream/5-lite-image-to-image') {
+                        const q = (this.formValues?.quality || 'basic').toString().toLowerCase();
+                        return 'seedream/5-lite-image-to-image-' + (q === 'high' ? 'high' : 'basic');
+                    }
+
                     if (this.selectedModel === 'ideogram-v3') {
                         const speed = (this.formValues?.rendering_speed || 'BALANCED').toString().toUpperCase();
                         const normalized = ['TURBO', 'BALANCED', 'QUALITY'].includes(speed) ? speed : 'BALANCED';
@@ -608,6 +683,16 @@
                         const n = (this.formValues?.num_images || '1').toString();
                         const normalizedN = ['1', '2', '3', '4'].includes(n) ? n : '1';
                         return 'google/imagen4-fast/' + normalizedN;
+                    }
+
+                    if (this.selectedModel === 'flux1-kontext') {
+                        const tier = (this.formValues?.tier || 'pro').toString().toLowerCase();
+                        return 'flux1-kontext-' + (tier === 'max' ? 'max' : 'pro');
+                    }
+
+                    if (this.selectedModel === 'wan/2-7-image-pro') {
+                        const res = (this.formValues?.resolution || '2K').toString().toLowerCase();
+                        return 'wan/2-7-image-pro-' + (['1k', '2k', '4k'].includes(res) ? res : '2k');
                     }
 
                     return this.selectedModel;
@@ -630,11 +715,25 @@
                 },
                 get currentInputs() {
                     if (!this.currentModel?.inputs) return [];
-                    return this.currentModel.inputs.filter(input => !input.advanced);
+                    return this.currentModel.inputs.filter((input) => {
+                        if (input.advanced) {
+                            return false;
+                        }
+                        if (this.isWan27ImageProModel() && input.name === 'seed') {
+                            return false;
+                        }
+                        return true;
+                    });
                 },
                 get advancedInputs() {
                     if (!this.currentModel?.inputs) return [];
-                    return this.currentModel.inputs.filter(input => input.advanced);
+                    return this.currentModel.inputs.filter((input) => {
+                        const panelTypes = ['textarea', 'number', 'select', 'color_palette'];
+                        if (this.isWan27ImageProModel() && input.name === 'seed') {
+                            return panelTypes.includes(input.type);
+                        }
+                        return input.advanced && panelTypes.includes(input.type);
+                    });
                 },
                 hasAdvancedInputs() {
                     return this.advancedInputs.length > 0;
@@ -666,6 +765,32 @@
                         return 'gpt-image-1.5-text-to-image/' + (q === 'high' ? 'high' : 'medium');
                     }
 
+                    if (model === 'gpt-image-2-text-to-image' && inputName === 'resolution') {
+                        const res = (optionValue || '1K').toString().toLowerCase();
+                        const aspectRatio = (this.formValues?.aspect_ratio || '1:1').toString();
+                        const allowed = this.gptImage2AllowedResolutions(aspectRatio).map((value) => value.toLowerCase());
+                        const normalized = allowed.includes(res) ? res : (allowed[allowed.length - 1] || '1k');
+                        return 'gpt-image-2-text-to-image-' + normalized;
+                    }
+
+                    if (model === 'gpt-image-2-image-to-image' && inputName === 'resolution') {
+                        const res = (optionValue || '1K').toString().toLowerCase();
+                        const aspectRatio = (this.formValues?.aspect_ratio || '1:1').toString();
+                        const allowed = this.gptImage2AllowedResolutions(aspectRatio).map((value) => value.toLowerCase());
+                        const normalized = allowed.includes(res) ? res : (allowed[allowed.length - 1] || '1k');
+                        return 'gpt-image-2-image-to-image-' + normalized;
+                    }
+
+                    if (model === 'seedream/5-lite-text-to-image' && inputName === 'quality') {
+                        const q = (optionValue || 'basic').toString().toLowerCase();
+                        return 'seedream/5-lite-text-to-image-' + (q === 'high' ? 'high' : 'basic');
+                    }
+
+                    if (model === 'seedream/5-lite-image-to-image' && inputName === 'quality') {
+                        const q = (optionValue || 'basic').toString().toLowerCase();
+                        return 'seedream/5-lite-image-to-image-' + (q === 'high' ? 'high' : 'basic');
+                    }
+
                     if (model === 'ideogram-v3' && inputName === 'rendering_speed') {
                         const speed = (optionValue || 'BALANCED').toString().toUpperCase();
                         const normalized = ['TURBO', 'BALANCED', 'QUALITY'].includes(speed) ? speed : 'BALANCED';
@@ -684,6 +809,16 @@
                         const n = (optionValue || '1').toString();
                         const normalizedN = ['1', '2', '3', '4'].includes(n) ? n : '1';
                         return 'google/imagen4-fast/' + normalizedN;
+                    }
+
+                    if (model === 'flux1-kontext' && inputName === 'tier') {
+                        const tier = (optionValue || 'pro').toString().toLowerCase();
+                        return 'flux1-kontext-' + (tier === 'max' ? 'max' : 'pro');
+                    }
+
+                    if (model === 'wan/2-7-image-pro' && inputName === 'resolution') {
+                        const res = (optionValue || '2K').toString().toLowerCase();
+                        return 'wan/2-7-image-pro-' + (['1k', '2k', '4k'].includes(res) ? res : '2k');
                     }
 
                     return null;
@@ -737,6 +872,11 @@
                     this.$watch(() => this.selectedModel, () => {
                         this.advancedSettingsShow = false;
                         this.initializeFormValues();
+                    });
+
+                    window.addEventListener('ai-image-pro-reference-changed', () => {
+                        this.enforceFluxKontextSettings();
+                        this.enforceWan27ImageProSettings();
                     });
 
                     window.addEventListener('ai-image-credits-updated', (event) => {
@@ -808,7 +948,9 @@
                     this.formValues = {};
                     const allInputs = this.currentModel?.inputs || [];
                     allInputs.forEach(input => {
-                        if (input.default !== undefined) {
+                        if (input.type === 'color_palette') {
+                            this.formValues[input.name] = Array.isArray(input.default) ? [...input.default] : [];
+                        } else if (input.default !== undefined) {
                             this.formValues[input.name] = input.default;
                         } else {
                             this.formValues[input.name] = '';
@@ -823,14 +965,40 @@
                     if (this.selectedModel === 'ideogram-character') {
                         this.formValues.num_images = '1';
                     }
+
+                    if (this.isWan27ImageProModel()) {
+                        this.formValues.n = '1';
+                        this.formValues.enable_sequential = false;
+                        this.formValues.thinking_mode = false;
+                    }
+
+                    this.enforceFluxKontextSettings();
+                    this.enforceGptImage2Resolution();
+                    this.enforceWan27ImageProSettings();
                 },
                 shouldShowInput(input) {
                     if (this.selectedModel === 'ideogram-character' && input.name === 'num_images') {
                         return false;
                     }
 
+                    if (this.isWan27ImageProModel()) {
+                        if (input.name === 'n' || input.name === 'enable_sequential' || input.name === 'thinking_mode' || input.name === 'aspect_ratio') {
+                            return false;
+                        }
+                        if (input.type === 'color_palette') {
+                            return !this.formValues.enable_sequential;
+                        }
+                    }
+
                     if (!input.show_if) return true;
                     return this.formValues[input.show_if] === true;
+                },
+                shouldRowBreakBefore(input) {
+                    if (this.isWan27ImageProModel() || this.isFluxKontextModel()) {
+                        return false;
+                    }
+
+                    return !!input.row_break_before;
                 },
                 isSecondaryOptionsInput(input) {
                     if (!this.shouldShowInput(input) || input.name === 'prompt') {
@@ -871,11 +1039,278 @@
                         return ['rendering_speed', 'image_size'].includes(input.name);
                     }
 
+                    if (this.isWan27ImageProModel()) {
+                        return input.type === 'image'
+                            || input.name === 'watermark'
+                            || input.name === 'resolution';
+                    }
+
+                    if (this.isFluxKontextModel()) {
+                        return input.type === 'image'
+                            || ['enable_translation', 'aspect_ratio', 'output_format', 'tier', 'prompt_upsampling'].includes(input.name);
+                    }
+
                     return ['select', 'checkbox', 'number', 'text', 'textarea', 'modal'].includes(input.type);
                 },
                 getPromptInput() {
                     return this.currentInputs.find(input => input.name === 'prompt');
-                }
+                },
+
+                isGptImage2Model() {
+                    return this.selectedModel === 'gpt-image-2-text-to-image'
+                        || this.selectedModel === 'gpt-image-2-image-to-image';
+                },
+
+                gptImage2AllowedResolutions(aspectRatio) {
+                    const ratio = (aspectRatio || '1:1').toString();
+
+                    if (ratio === '' || ratio === 'auto') {
+                        return ['1K'];
+                    }
+
+                    if (ratio === '1:1') {
+                        return ['1K', '2K'];
+                    }
+
+                    return ['1K', '2K', '4K'];
+                },
+
+                filterGptImage2ResolutionOptions(options) {
+                    const aspectRatio = (this.formValues?.aspect_ratio || '1:1').toString();
+                    const allowed = this.gptImage2AllowedResolutions(aspectRatio);
+
+                    return options.filter((option) => allowed.includes((option.value || '').toString().toUpperCase()));
+                },
+
+                enforceGptImage2Resolution() {
+                    if (!this.isGptImage2Model()) {
+                        return;
+                    }
+
+                    const aspectRatio = (this.formValues?.aspect_ratio || '1:1').toString();
+                    const allowed = this.gptImage2AllowedResolutions(aspectRatio);
+                    const current = (this.formValues?.resolution || '1K').toString().toUpperCase();
+
+                    if (!allowed.includes(current)) {
+                        this.formValues.resolution = allowed[allowed.length - 1];
+                    }
+                },
+
+                resolveGptImage2Resolution() {
+                    const res = (this.formValues?.resolution || '1K').toString().toLowerCase();
+                    const allowed = this.gptImage2AllowedResolutions(this.formValues?.aspect_ratio || '1:1')
+                        .map((value) => value.toLowerCase());
+
+                    if (allowed.includes(res)) {
+                        return res;
+                    }
+
+                    return allowed[allowed.length - 1] || '1k';
+                },
+
+                isFluxKontextModel() {
+                    return this.selectedModel === 'flux1-kontext';
+                },
+
+                isWan27ImageProModel() {
+                    return this.selectedModel === 'wan/2-7-image-pro';
+                },
+
+                getSelectOptions(input) {
+                    const options = input?.options || [];
+
+                    if (this.isGptImage2Model() && input?.name === 'resolution') {
+                        return this.filterGptImage2ResolutionOptions(options);
+                    }
+
+                    if (this.isFluxKontextModel() && input?.name === 'safety_tolerance') {
+                        return this.filterFluxKontextSafetyOptions(options);
+                    }
+
+                    if (this.isFluxKontextModel() && input?.name === 'aspect_ratio') {
+                        return this.filterFluxKontextAspectRatioOptions(options);
+                    }
+
+                    if (this.isWan27ImageProModel() && input?.name === 'resolution') {
+                        return this.filterWan27ResolutionOptions(options);
+                    }
+
+                    return options;
+                },
+
+                setSelectValue(name, value) {
+                    this.formValues[name] = value;
+
+                    if (this.isGptImage2Model() && name === 'aspect_ratio') {
+                        this.enforceGptImage2Resolution();
+                    }
+
+                    if (this.isFluxKontextModel()) {
+                        this.enforceFluxKontextSettings();
+                    }
+
+                    if (this.isWan27ImageProModel()) {
+                        this.enforceWan27ImageProSettings();
+                    }
+                },
+
+                fluxKontextHasInputImage() {
+                    const fileInput = document.querySelector('#chatImageProForm input[type="file"][name="image_reference"], #chatImageProForm input[type="file"][name="image_reference[]"]');
+                    return !!(fileInput && fileInput.files && fileInput.files.length > 0);
+                },
+
+                fluxKontextAllowedSafetyTolerance() {
+                    return this.fluxKontextHasInputImage()
+                        ? ['0', '1', '2']
+                        : ['0', '1', '2', '3', '4', '5', '6'];
+                },
+
+                filterFluxKontextSafetyOptions(options) {
+                    const allowed = this.fluxKontextAllowedSafetyTolerance();
+                    return options.filter((option) => allowed.includes((option.value || '').toString()));
+                },
+
+                filterFluxKontextAspectRatioOptions(options) {
+                    if (this.fluxKontextHasInputImage()) {
+                        return options;
+                    }
+
+                    return options.filter((option) => (option.value || '').toString() !== 'original');
+                },
+
+                enforceFluxKontextSettings() {
+                    if (!this.isFluxKontextModel()) {
+                        return;
+                    }
+
+                    const allowedSafety = this.fluxKontextAllowedSafetyTolerance();
+                    const currentSafety = (this.formValues?.safety_tolerance || '2').toString();
+                    if (!allowedSafety.includes(currentSafety)) {
+                        this.formValues.safety_tolerance = allowedSafety[allowedSafety.length - 1];
+                    }
+
+                    if (!this.fluxKontextHasInputImage()) {
+                        const currentRatio = (this.formValues?.aspect_ratio || '16:9').toString();
+                        if (currentRatio === 'original') {
+                            this.formValues.aspect_ratio = '16:9';
+                        }
+                    }
+                },
+
+                wan27HasInputImage() {
+                    const fileInput = document.querySelector('#chatImageProForm input[type="file"][name="image_reference[]"], #chatImageProForm input[type="file"][name="image_reference"]');
+                    return !!(fileInput && fileInput.files && fileInput.files.length > 0);
+                },
+
+                filterWan27ResolutionOptions(options) {
+                    if (this.wan27HasInputImage()) {
+                        return options.filter((option) => (option.value || '').toString().toUpperCase() !== '4K');
+                    }
+                    return options;
+                },
+
+                enforceWan27ImageProSettings() {
+                    if (!this.isWan27ImageProModel()) {
+                        return;
+                    }
+
+                    this.formValues.n = '1';
+                    this.formValues.enable_sequential = false;
+                    this.formValues.thinking_mode = false;
+
+                    const allowedResolutions = this.filterWan27ResolutionOptions([
+                        { value: '1K' },
+                        { value: '2K' },
+                        { value: '4K' },
+                    ]).map((option) => (option.value || '').toString().toUpperCase());
+                    const currentResolution = (this.formValues?.resolution || '2K').toString().toUpperCase();
+                    if (!allowedResolutions.includes(currentResolution)) {
+                        this.formValues.resolution = allowedResolutions.includes('2K') ? '2K' : allowedResolutions[0];
+                    }
+                },
+
+                wan27ColorPaletteTotalRatio() {
+                    const palette = Array.isArray(this.formValues?.color_palette) ? this.formValues.color_palette : [];
+                    return palette.reduce((sum, entry) => {
+                        const raw = (entry?.ratio || '').toString().replace('%', '').trim();
+                        const value = parseFloat(raw);
+                        return sum + (Number.isFinite(value) ? value : 0);
+                    }, 0);
+                },
+
+                wan27ColorPaletteSummary() {
+                    const palette = Array.isArray(this.formValues?.color_palette) ? this.formValues.color_palette : [];
+                    return `${palette.length} {{ __('colors') }} / ${this.wan27ColorPaletteTotalRatio().toFixed(2)}%`;
+                },
+
+                wan27ColorPaletteError() {
+                    const palette = Array.isArray(this.formValues?.color_palette) ? this.formValues.color_palette : [];
+                    if (palette.length === 0) {
+                        return '';
+                    }
+                    if (palette.length < 3 || palette.length > 10) {
+                        return '{{ __('Color palette requires 3 to 10 colors.') }}';
+                    }
+                    if (Math.abs(this.wan27ColorPaletteTotalRatio() - 100) > 0.05) {
+                        return '{{ __('Color palette ratios must sum to 100%.') }}';
+                    }
+                    return '';
+                },
+
+                addWan27Color() {
+                    if (!Array.isArray(this.formValues.color_palette)) {
+                        this.formValues.color_palette = [];
+                    }
+                    if (this.formValues.color_palette.length >= 10) {
+                        return;
+                    }
+                    this.formValues.color_palette.push({ hex: '#C2D1E6', ratio: '' });
+                },
+
+                removeWan27Color(index) {
+                    if (!Array.isArray(this.formValues.color_palette)) {
+                        return;
+                    }
+                    this.formValues.color_palette.splice(index, 1);
+                },
+
+                clearWan27Colors() {
+                    this.formValues.color_palette = [];
+                },
+
+                updateWan27ColorHex(index, value) {
+                    if (!Array.isArray(this.formValues.color_palette)) {
+                        return;
+                    }
+                    this.formValues.color_palette[index].hex = (value || '').toUpperCase();
+                },
+
+                normalizeWan27ColorHex(index) {
+                    if (!Array.isArray(this.formValues.color_palette)) {
+                        return;
+                    }
+                    let hex = (this.formValues.color_palette[index]?.hex || '').toString().trim().toUpperCase();
+                    if (hex !== '' && !hex.startsWith('#')) {
+                        hex = '#' + hex;
+                    }
+                    this.formValues.color_palette[index].hex = hex;
+                },
+
+                normalizeWan27ColorRatio(index) {
+                    if (!Array.isArray(this.formValues.color_palette)) {
+                        return;
+                    }
+                    let ratio = (this.formValues.color_palette[index]?.ratio || '').toString().trim();
+                    if (ratio === '') {
+                        return;
+                    }
+                    if (!ratio.endsWith('%')) {
+                        const numeric = parseFloat(ratio);
+                        if (Number.isFinite(numeric)) {
+                            this.formValues.color_palette[index].ratio = numeric.toFixed(2) + '%';
+                        }
+                    }
+                },
             }))
         });
     </script>

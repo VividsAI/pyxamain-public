@@ -75,7 +75,6 @@ class GenerateAIImageJob implements ShouldQueue
                     $requests[$i] = $result['request_id'];
 
                     $record->update([
-                        'request_id' => $result['request_id'],
                         'metadata' => array_merge($record->metadata ?? [], [
                             'requests' => $requests,
                         ]),

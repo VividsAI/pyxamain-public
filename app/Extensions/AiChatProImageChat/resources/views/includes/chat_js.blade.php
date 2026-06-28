@@ -46,6 +46,32 @@
         });
     @endif
 
+    function gptImage2AllowedResolutions(aspectRatio) {
+        const ratio = (aspectRatio || '1:1').toString();
+
+        if (ratio === '' || ratio === 'auto') {
+            return ['1k'];
+        }
+
+        if (ratio === '1:1') {
+            return ['1k', '2k'];
+        }
+
+        return ['1k', '2k', '4k'];
+    }
+
+    function resolveGptImage2Resolution(formData) {
+        const res = (formData.get('resolution') || '1K').toString().trim().toLowerCase();
+        const aspectRatio = (formData.get('aspect_ratio') || '1:1').toString();
+        const allowed = gptImage2AllowedResolutions(aspectRatio);
+
+        if (allowed.includes(res)) {
+            return res;
+        }
+
+        return allowed[allowed.length - 1] || '1k';
+    }
+
     // Keep chat image payload aligned with AI Image Pro submit behavior.
     function resolveConcreteImageModel(selectedModel, formData) {
         if (selectedModel === 'nano-banana-pro') {
@@ -66,6 +92,20 @@
             const quality = (formData.get('quality') || 'medium').toString().trim().toLowerCase();
             return `gpt-image-1.5-text-to-image/${quality === 'high' ? 'high' : 'medium'}`;
         }
+        if (selectedModel === 'gpt-image-2-text-to-image') {
+            return `gpt-image-2-text-to-image-${resolveGptImage2Resolution(formData)}`;
+        }
+        if (selectedModel === 'gpt-image-2-image-to-image') {
+            return `gpt-image-2-image-to-image-${resolveGptImage2Resolution(formData)}`;
+        }
+        if (selectedModel === 'seedream/5-lite-text-to-image') {
+            const quality = (formData.get('quality') || 'basic').toString().trim().toLowerCase();
+            return `seedream/5-lite-text-to-image-${quality === 'high' ? 'high' : 'basic'}`;
+        }
+        if (selectedModel === 'seedream/5-lite-image-to-image') {
+            const quality = (formData.get('quality') || 'basic').toString().trim().toLowerCase();
+            return `seedream/5-lite-image-to-image-${quality === 'high' ? 'high' : 'basic'}`;
+        }
         if (selectedModel === 'ideogram-v3') {
             const speed = (formData.get('rendering_speed') || 'BALANCED').toString().trim().toUpperCase();
             const normalized = ['TURBO', 'BALANCED', 'QUALITY'].includes(speed) ? speed : 'BALANCED';
@@ -82,6 +122,15 @@
             const numImages = (formData.get('num_images') || '1').toString().trim();
             const normalizedNum = ['1', '2', '3', '4'].includes(numImages) ? numImages : '1';
             return `google/imagen4-fast/${normalizedNum}`;
+        }
+        if (selectedModel === 'flux1-kontext') {
+            const tier = (formData.get('tier') || 'pro').toString().trim().toLowerCase();
+            return `flux1-kontext-${tier === 'max' ? 'max' : 'pro'}`;
+        }
+        if (selectedModel === 'wan/2-7-image-pro') {
+            const resolution = (formData.get('resolution') || '2K').toString().trim().toLowerCase();
+            const normalized = ['1k', '2k', '4k'].includes(resolution) ? resolution : '2k';
+            return `wan/2-7-image-pro-${normalized}`;
         }
         return selectedModel;
     }
@@ -162,6 +211,26 @@
 
         if (selectedModel === 'ideogram-character') {
             formData.set('num_images', '1');
+        }
+
+        if (selectedModel === 'wan/2-7-image-pro') {
+            formData.set('n', '1');
+            formData.set('enable_sequential', '0');
+            formData.set('thinking_mode', '0');
+            formData.set('image_count', '1');
+        }
+
+        (currentModel?.inputs || []).filter((input) => input?.type === 'checkbox').forEach((input) => {
+            const rawValue = formValues[input.name];
+            const normalized = rawValue === true || rawValue === 1 || rawValue === '1' || rawValue === 'true' || rawValue === 'on';
+            formData.set(input.name, normalized ? '1' : '0');
+        });
+
+        if (selectedModel === 'wan/2-7-image-pro') {
+            const palette = Array.isArray(formValues.color_palette) ? formValues.color_palette : [];
+            formData.set('color_palette', JSON.stringify(palette));
+            formData.set('thinking_mode', '0');
+            formData.delete('aspect_ratio');
         }
 
         // Match AI Image Pro model serialization (grouped key -> concrete key).

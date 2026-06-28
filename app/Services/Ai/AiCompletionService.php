@@ -7,11 +7,14 @@ namespace App\Services\Ai;
 use App\Domains\Engine\Enums\EngineEnum;
 use App\Domains\Engine\Services\AnthropicService;
 use App\Domains\Engine\Services\GeminiService;
+use App\Domains\Entity\Enums\EntityEnum;
 use App\Helpers\Classes\ApiHelper;
 use App\Helpers\Classes\Helper;
+use App\Helpers\Classes\OpenAiParamHelper;
 use GuzzleHttp\Client;
 use OpenAI as OpenAIMain;
 use OpenAI\Laravel\Facades\OpenAI;
+use Throwable;
 
 class AiCompletionService
 {
@@ -39,18 +42,78 @@ class AiCompletionService
 
         $model = Helper::defaultWordModel();
 
-        $result = OpenAI::responses()->create([
+        if ($this->shouldUseOpenAiResponsesApi($model)) {
+            return $this->viaOpenAiResponses($systemPrompt, $userContent, $model);
+        }
+
+        try {
+            $result = OpenAI::chat()->create(OpenAiParamHelper::sanitizeChatParams([
+                'model'    => $model->value,
+                'messages' => [
+                    ['role' => 'system', 'content' => $systemPrompt],
+                    ['role' => 'user', 'content' => $userContent],
+                ],
+            ]));
+
+            return $result->choices[0]->message->content ?? '';
+        } catch (Throwable $e) {
+            if ($this->shouldFallbackToOpenAiResponses($e)) {
+                return $this->viaOpenAiResponses($systemPrompt, $userContent, $model);
+            }
+
+            throw $e;
+        }
+    }
+
+    private function shouldUseOpenAiResponsesApi(EntityEnum $model): bool
+    {
+        return $model->isReasoningModel() && ! str_contains($model->value, '-search');
+    }
+
+    private function shouldFallbackToOpenAiResponses(Throwable $e): bool
+    {
+        $message = $e->getMessage();
+
+        return str_contains($message, 'not a chat model')
+            || str_contains($message, 'v1/completions');
+    }
+
+    private function viaOpenAiResponses(string $systemPrompt, string $userContent, EntityEnum $model): string
+    {
+        $response = OpenAI::responses()->create(array_merge([
             'model' => $model->value,
             'input' => [
                 ['role' => 'system', 'content' => $systemPrompt],
                 ['role' => 'user', 'content' => $userContent],
             ],
-        ]);
+        ], OpenAiParamHelper::reasoningEffortOptions($model)));
 
-        return collect($result['output'] ?? [])
-            ->flatMap(fn ($item) => $item['content'] ?? [])
-            ->pluck('text')
-            ->implode('');
+        return $this->extractOpenAiResponsesText($response);
+    }
+
+    private function extractOpenAiResponsesText(mixed $response): string
+    {
+        foreach ($response->output ?? [] as $item) {
+            $type = is_array($item) ? ($item['type'] ?? '') : ($item->type ?? '');
+            if ($type !== 'message') {
+                continue;
+            }
+
+            $content = is_array($item) ? ($item['content'] ?? []) : ($item->content ?? []);
+            foreach ($content as $block) {
+                $blockType = is_array($block) ? ($block['type'] ?? '') : ($block->type ?? '');
+                if ($blockType !== 'output_text') {
+                    continue;
+                }
+
+                $text = is_array($block) ? ($block['text'] ?? '') : ($block->text ?? '');
+                if ($text !== '') {
+                    return (string) $text;
+                }
+            }
+        }
+
+        return '';
     }
 
     private function viaAnthropic(string $systemPrompt, string $userContent): string
@@ -101,7 +164,10 @@ class AiCompletionService
         $model = $engine->getDefaultWordModel(null);
         $apiKey = config('deepseek.api_key');
 
-        $response = (new Client)->post('https://api.deepseek.com/chat/completions', [
+        $response = (new Client([
+            'connect_timeout' => 30,
+            'timeout'         => (int) config('deepseek.request_timeout', 300),
+        ]))->post('https://api.deepseek.com/chat/completions', [
             'headers' => [
                 'Content-Type'  => 'application/json',
                 'Accept'        => 'application/json',

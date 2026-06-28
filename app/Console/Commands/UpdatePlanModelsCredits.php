@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Plan;
+use App\Support\PlanPerModelCreditMaps;
 use Illuminate\Console\Command;
 
 class UpdatePlanModelsCredits extends Command
@@ -268,6 +269,7 @@ class UpdatePlanModelsCredits extends Command
                 'luma-ray-flash2-1080p-9s' => 150,
                 'luma-ray-flash2-4k-5s'    => 100,
                 'luma-ray-flash2-4k-9s'    => 180,
+                ...PlanPerModelCreditMaps::happyhorseWan27AndGeminiOmniVideoCredits()['fal_ai'],
             ],
         ];
     }

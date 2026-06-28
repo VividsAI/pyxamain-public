@@ -161,51 +161,60 @@ class PendingImageGenerationPollService
             return;
         }
 
-        if (! data_get($result, 'image.url') && ! data_get($result, 'images.0.url')) {
-            return;
-        }
-
         $imageUrls = $this->collectImageUrls($result);
         if ($imageUrls === []) {
             return;
         }
 
-        $imagePayload = null;
-        $imageUrl = '';
+        // A single Kie task can return every image (e.g. WAN with n=4) in one response.
+        // Track which source URLs we've already stored so re-polls don't duplicate images.
+        $alreadyStored = array_values(array_filter(
+            (array) data_get($record->metadata, 'stored_result_urls', []),
+            static fn ($url) => is_string($url) && $url !== ''
+        ));
+        $pendingUrls = array_values(array_diff($imageUrls, $alreadyStored));
 
-        foreach ($imageUrls as $candidateUrl) {
-            $imagePayload = RemoteImageDownloader::fetch(
-                $candidateUrl,
-                (string) (data_get($result, 'image.content_type') ?: data_get($result, 'images.0.content_type', ''))
-            );
-
-            if ($imagePayload) {
-                $imageUrl = $candidateUrl;
-                break;
-            }
-        }
-
-        if (! $imagePayload) {
-            $record->markAsFailed(__('Failed to download generated image.'));
-            $restoreCredits();
-
+        if ($pendingUrls === []) {
             return;
         }
 
-        $storedPath = $this->storeImageBinary($record, $imagePayload, $imageUrl, $saveDimensions);
-        if ($storedPath === null) {
-            $record->markAsFailed(__('Failed to download generated image.'));
-            $restoreCredits();
+        $contentType = (string) (data_get($result, 'image.content_type') ?: data_get($result, 'images.0.content_type', ''));
+
+        $storedPaths = [];
+        $storedUrls = [];
+
+        foreach ($pendingUrls as $candidateUrl) {
+            $imagePayload = RemoteImageDownloader::fetch($candidateUrl, $contentType);
+            if (! $imagePayload) {
+                continue;
+            }
+
+            $storedPath = $this->storeImageBinary($record, $imagePayload, $candidateUrl, $saveDimensions);
+            if ($storedPath === null) {
+                continue;
+            }
+
+            $storedPaths[] = $storedPath;
+            $storedUrls[] = $candidateUrl;
+        }
+
+        if ($storedPaths === []) {
+            // Only hard-fail when we have nothing stored yet; otherwise wait for the next poll.
+            if ($alreadyStored === []) {
+                $record->markAsFailed(__('Failed to download generated image.'));
+                $restoreCredits();
+            }
 
             return;
         }
 
         $record->markAsCompleted(
-            [$storedPath],
+            $storedPaths,
             [
-                'model'  => $record->model,
-                'count'  => $record->params['image_count'] ?? 1,
-                'params' => $record->params ?? [],
+                'model'              => $record->model,
+                'count'              => $record->params['image_count'] ?? 1,
+                'params'             => $record->params ?? [],
+                'stored_result_urls' => array_values(array_unique(array_merge($alreadyStored, $storedUrls))),
             ]
         );
     }
@@ -366,6 +375,15 @@ class PendingImageGenerationPollService
         foreach (data_get($result, 'images', []) as $image) {
             if ($url = data_get($image, 'url')) {
                 $urls[] = (string) $url;
+            }
+        }
+
+        // Providers like Kie.ai (e.g. WAN multi-image) return every generated image under resultUrls.
+        foreach (data_get($result, 'resultUrls', []) as $url) {
+            if (is_string($url) && $url !== '') {
+                $urls[] = $url;
+            } elseif ($nested = data_get($url, 'resultUrl')) {
+                $urls[] = (string) $nested;
             }
         }
 

@@ -2552,5 +2552,21 @@
 	"Duplicated The Document Successfully": "Duplicated The Document Successfully",
 	"Name Updated Successfully": "Name Updated Successfully",
 	"Could not save the Canvas data": "Could not save the Canvas data",
-	"Updating Cart": "Updating Cart"
+	"Updating Cart": "Updating Cart",
+	"GPT Image (Text to Image)": "GPT Image (Text to Image)",
+	"GPT Image (Image to Image)": "GPT Image (Image to Image)",
+	"GPT Image 2 (Text to Image)": "GPT Image 2 (Text to Image)",
+	"GPT Image 2 (Image to Image)": "GPT Image 2 (Image to Image)",
+	"Seedream 5 Lite (Text to Image)": "Seedream 5 Lite (Text to Image)",
+	"Seedream 5 Lite (Image to Image)": "Seedream 5 Lite (Image to Image)",
+	"FLUX.1 Kontext": "FLUX.1 Kontext",
+	"FLUX.1 Kontext Pro": "FLUX.1 Kontext Pro",
+	"FLUX.1 Kontext Max": "FLUX.1 Kontext Max",
+	"Original (preserve input)": "Original (preserve input)",
+	"Describe the image you want to generate (English only)": "Describe the image you want to generate (English only)",
+	"Enable Translation": "Enable Translation",
+	"Prompt Upsampling": "Prompt Upsampling",
+	"Safety Tolerance": "Safety Tolerance",
+	"Only one image is allowed.": "Only one image is allowed.",
+	"Replace Image": "Replace Image"
 }

@@ -49,7 +49,21 @@ class AIImageClient
      */
     public static function checkStatus(string $requestId, string $entity): ?array
     {
-        $entityEnum = EntityEnum::fromSlug($entity) ?? throw new InvalidArgumentException("Unsupported entity: {$entity}");
+        // Flux Kontext has its own Kie endpoint — must not use jobs/recordInfo or Fal.ai.
+        if (self::isFluxKontextSlug($entity)) {
+            return self::normalizeFluxKontextPollResult(
+                KieAIImageService::checkFluxKontext($requestId)
+            );
+        }
+
+        $entityEnum = EntityEnum::fromSlug($entity);
+
+        if (in_array($entityEnum, [EntityEnum::FLUX1_KONTEXT_PRO, EntityEnum::FLUX1_KONTEXT_MAX], true)) {
+            return self::normalizeFluxKontextPollResult(
+                KieAIImageService::checkFluxKontext($requestId)
+            );
+        }
+
         // Legacy generator models use different backends than their EngineEnum might suggest.
         // Mirror /dashboard/user/openai/generator/ai_image_generator backends here.
         if (static::isLegacyKieModel($entityEnum)) {
@@ -124,6 +138,10 @@ class AIImageClient
 
     protected static function resolveService(string $modelSlug): ImageGeneratorInterface
     {
+        if (self::isFluxKontextSlug($modelSlug)) {
+            return app(\App\Services\Ai\Images\LegacyAiImageGeneratorService::class);
+        }
+
         $entity = EntityEnum::fromSlug($modelSlug) ?? EntityEnum::DALL_E_2;
 
         // Legacy generator Kie-backed models (and PiAPI/ZImage) should NOT be routed by EngineEnum.
@@ -132,6 +150,34 @@ class AIImageClient
         }
 
         return static::resolveServiceByEngine($entity->engine());
+    }
+
+    public static function isFluxKontextSlug(string $modelSlug): bool
+    {
+        $modelSlug = trim($modelSlug);
+
+        return $modelSlug === 'flux1-kontext'
+            || str_starts_with($modelSlug, 'flux1-kontext-');
+    }
+
+    /**
+     * @param  array<string,mixed>|null  $result
+     * @return array<string,mixed>|null
+     */
+    private static function normalizeFluxKontextPollResult(?array $result): ?array
+    {
+        if ($result === null) {
+            return null;
+        }
+
+        if (($result['state'] ?? null) === 'failed') {
+            return [
+                'status' => 'FAILED',
+                'error'  => $result['errorMsg'] ?? null,
+            ];
+        }
+
+        return $result;
     }
 
     protected static function resolveServiceByEngine(EngineEnum $engine): ImageGeneratorInterface
@@ -146,7 +192,8 @@ class AIImageClient
 
     public static function usesLegacyKieBackend(EntityEnum $entityEnum): bool
     {
-        return self::isLegacyKieModel($entityEnum);
+        return self::isLegacyKieModel($entityEnum)
+            || in_array($entityEnum, [EntityEnum::FLUX1_KONTEXT_PRO, EntityEnum::FLUX1_KONTEXT_MAX], true);
     }
 
     private static function isLegacyKieModel(EntityEnum $entityEnum): bool
@@ -156,6 +203,16 @@ class AIImageClient
             EntityEnum::GPT_IMAGE_15_I2I_HIGH,
             EntityEnum::GPT_IMAGE_15_T2I_MEDIUM,
             EntityEnum::GPT_IMAGE_15_T2I_HIGH,
+            EntityEnum::GPT_IMAGE_2_T2I_1K,
+            EntityEnum::GPT_IMAGE_2_T2I_2K,
+            EntityEnum::GPT_IMAGE_2_T2I_4K,
+            EntityEnum::GPT_IMAGE_2_I2I_1K,
+            EntityEnum::GPT_IMAGE_2_I2I_2K,
+            EntityEnum::GPT_IMAGE_2_I2I_4K,
+            EntityEnum::SEEDREAM_5_LITE_T2I_BASIC,
+            EntityEnum::SEEDREAM_5_LITE_T2I_HIGH,
+            EntityEnum::SEEDREAM_5_LITE_I2I_BASIC,
+            EntityEnum::SEEDREAM_5_LITE_I2I_HIGH,
             EntityEnum::IDEOGRAM_V3_T2I_TURBO,
             EntityEnum::IDEOGRAM_V3_T2I_BALANCED,
             EntityEnum::IDEOGRAM_V3_T2I_QUALITY,
@@ -187,6 +244,9 @@ class AIImageClient
             EntityEnum::NANO_BANANA_2_1K,
             EntityEnum::NANO_BANANA_2_2K,
             EntityEnum::NANO_BANANA_2_4K,
+            EntityEnum::WAN_27_IMAGE_PRO_1K,
+            EntityEnum::WAN_27_IMAGE_PRO_2K,
+            EntityEnum::WAN_27_IMAGE_PRO_4K,
         ], true);
     }
 

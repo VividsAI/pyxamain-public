@@ -184,8 +184,11 @@
                                 <span x-show="!uploadingImages.length">
                                     @lang('Browse Files')
                                 </span>
-                                <span x-show="uploadingImages.length">
+                                <span x-show="uploadingImages.length && (!isSingleImageOnlyInput() || canAddMoreImages())">
                                     @lang('Add More')
+                                </span>
+                                <span x-show="uploadingImages.length && isSingleImageOnlyInput() && !canAddMoreImages()">
+                                    @lang('Replace Image')
                                 </span>
                             </x-button>
                             <x-button
@@ -284,6 +287,38 @@
                     });
                 },
 
+                isSingleImageOnlyInput() {
+                    return this.input?.single_image_only === true;
+                },
+
+                maxImageCount() {
+                    if (this.isSingleImageOnlyInput()) {
+                        return 1;
+                    }
+
+                    if (!this.input?.multiple) {
+                        return 0;
+                    }
+
+                    const max = Number(this.input?.max ?? 0);
+
+                    return max > 0 ? max : 16;
+                },
+
+                canAddMoreImages() {
+                    if (this.isSingleImageOnlyInput()) {
+                        return this.uploadingImages.length < 1;
+                    }
+
+                    const maxCount = this.maxImageCount();
+
+                    if (maxCount <= 0) {
+                        return true;
+                    }
+
+                    return this.uploadingImages.length < maxCount;
+                },
+
                 async loadImageFromUrl(url, name = 'image.png') {
                     try {
                         const response = await fetch(url);
@@ -308,6 +343,7 @@
                             src: URL.createObjectURL(file),
                             name: name
                         }];
+                        this.notifyReferenceChanged();
                     } catch (error) {
                         console.error('Failed to load image from URL:', error);
                         if (window.toastr) {
@@ -326,31 +362,68 @@
 
                 handleUploadingMultiImages(files) {
                     const newFilesArray = Array.from(files);
-                    const dataTransfer = new DataTransfer();
 
-                    // Add existing stored files first
-                    this.storedFiles.forEach(file => {
+                    if (this.isSingleImageOnlyInput()) {
+                        const dataTransfer = new DataTransfer();
+                        const candidateFiles = newFilesArray.slice(0, 1);
+
+                        if (newFilesArray.length > 1) {
+                            window.toastr?.warning?.('{{ __('Only one image is allowed.') }}');
+                        }
+
+                        for (const file of candidateFiles) {
+                            if (!file.type.startsWith('image/')) {
+                                window.toastr?.error?.('{{ __('Please upload a valid image file.') }}');
+                                this.clearImageInputs();
+                                return dataTransfer.files;
+                            }
+
+                            const maxSize = 26214400;
+                            if (file.size > maxSize) {
+                                window.toastr?.error?.('{{ __('File size must not exceed 25MB:') }} ' + file.name);
+                                continue;
+                            }
+
+                            dataTransfer.items.add(file);
+                        }
+
+                        this.$refs.formFileInput.files = dataTransfer.files;
+                        this.storedFiles = Array.from(dataTransfer.files);
+                        this.uploadingImages = this.storedFiles.map((file) => ({
+                            src: URL.createObjectURL(file),
+                            name: file.name,
+                        }));
+                        this.notifyReferenceChanged();
+
+                        return dataTransfer.files;
+                    }
+
+                    const dataTransfer = new DataTransfer();
+                    const maxCount = this.maxImageCount();
+
+                    this.storedFiles.forEach((file) => {
                         dataTransfer.items.add(file);
                     });
 
-                    // Add new files (if not duplicates)
-                    newFilesArray.forEach(file => {
+                    newFilesArray.forEach((file) => {
+                        if (maxCount > 0 && dataTransfer.files.length >= maxCount) {
+                            return;
+                        }
+
                         if (!file.type.startsWith('image/')) {
-                            toastr.error('Please upload a valid image file.');
+                            window.toastr?.error?.('{{ __('Please upload a valid image file.') }}');
                             this.clearImageInputs();
                             return;
                         }
 
-                        // Check file size (25MB = 26214400 bytes)
                         const maxSize = 26214400;
                         if (file.size > maxSize) {
-                            toastr.error('File size must not exceed 25MB: ' + file.name);
+                            window.toastr?.error?.('{{ __('File size must not exceed 25MB:') }} ' + file.name);
                             return;
                         }
 
-                        // Check for duplicates by name and size
                         const isDuplicate = this.storedFiles.some(
-                            existingFile => existingFile.name === file.name && existingFile.size === file.size
+                            (existingFile) => existingFile.name === file.name && existingFile.size === file.size
                         );
 
                         if (!isDuplicate) {
@@ -358,19 +431,21 @@
                         }
                     });
 
-                    // Update the file input
                     this.$refs.formFileInput.files = dataTransfer.files;
-
-                    // Store the actual File objects in our array (not the FileList reference)
                     this.storedFiles = Array.from(dataTransfer.files);
-
-                    // Update preview images
-                    this.uploadingImages = this.storedFiles.map(file => ({
+                    this.uploadingImages = this.storedFiles.map((file) => ({
                         src: URL.createObjectURL(file),
-                        name: file.name
+                        name: file.name,
                     }));
+                    this.notifyReferenceChanged();
 
                     return dataTransfer.files;
+                },
+
+                notifyReferenceChanged() {
+                    window.dispatchEvent(new CustomEvent('ai-image-pro-reference-changed', {
+                        detail: { count: this.uploadingImages.length },
+                    }));
                 },
 
                 handleFileChange(event) {
@@ -397,6 +472,7 @@
 
                     this.$refs.formFileInput.files = dataTransfer.files;
                     this.uploadingImages.splice(index, 1);
+                    this.notifyReferenceChanged();
                 },
 
                 clearImageInputs() {
@@ -407,6 +483,8 @@
                         const dataTransfer = new DataTransfer();
                         this.$refs.formFileInput.files = dataTransfer.files;
                     }
+
+                    this.notifyReferenceChanged();
                 }
             }));
         });

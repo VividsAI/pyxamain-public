@@ -1913,13 +1913,13 @@ public function updateTextModelsToUnlimited(Request $request)
                 'gpt-5__4',
             ],
             'deep_seek' => [
-                'deepseek-reasoner',
+                'deepseek-v4-pro',
             ],
             'anthropic' => [
                 'claude-sonnet-4-6',
             ],
             'gemini' => [
-                'gemini-3__1-pro-preview',
+                'gemini-3__5-flash',
             ],
             'serper' => [
                 'serper',

@@ -8,9 +8,9 @@
     </x-navbar.label>
 </x-navbar.item>
 
-<x-navbar.item class="pb-navbar-link-pb pe-navbar-link-pe ps-navbar-link-ps pt-navbar-link-pt group-[&.navbar-shrinked]/body:hidden">
+<x-navbar.item class="px-2 py-2 group-[&.navbar-shrinked]/body:hidden">
     <x-credit-list
         modal-trigger-pos="block"
-        expanded-modal-trigger="true"
+        expanded-modal-trigger
     />
 </x-navbar.item>

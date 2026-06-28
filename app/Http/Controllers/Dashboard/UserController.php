@@ -42,7 +42,6 @@ use App\Models\UserFavorite;
 use App\Models\UserOpenai;
 use App\Models\UserOpenaiChat;
 use App\Models\UserOrder;
-use App\Models\Voice\ElevenlabVoice;
 use App\Services\Dashboard\UserDashboardService;
 use App\Services\ElevenlabsService;
 use App\Services\GatewaySelector;
@@ -782,6 +781,8 @@ class UserController extends Controller
 
     public function openAIGenerator(Request $request, $slug)
     {
+        abort_if($slug === 'ai_vision', 404);
+
         if (
             $slug === 'ai_image_generator'
             && MarketplaceHelper::isRegistered('ai-image-pro')
@@ -813,44 +814,12 @@ class UserController extends Controller
             ->withPath(route('dashboard.user.openai.generator', $slug))
             ->appends($request->only('per_page'));
 
-        $elevenlabVoice = [];
         $elevenlabs = null;
-        $matchedVoices = [];
         $elevenlabServiceVoice = [];
         if ($openai->type === 'voiceover' || $openai->type === 'isolator') {
-            $elevenlabs = ElevenlabVoice::query()
-                ->select('voice_id', 'name')
-                ->where('status', 1)
-                ->where('user_id', Auth::id())
-                ->whereNotNull('voice_id')
-                ->get();
-
-            $service = new ElevenlabsService;
-            if (! is_array($service->getVoices()) && ! empty($service->getVoices())) {
-                $elevenlabVoice = json_decode($service->getVoices(), true);
-            }
-
-            $userVoiceIds = $elevenlabs->pluck('voice_id')->toArray();
-            $filteredServiceVoices = [];
-            foreach ($elevenlabVoice as $v) {
-                $vid = $v['voice_id'] ?? null;
-                $category = $v['category'] ?? null;
-
-                if (! $vid) {
-                    continue;
-                }
-
-                if (in_array($vid, $userVoiceIds, true) || $category === 'premade') {
-                    $filteredServiceVoices[] = [
-                        'voice_id'    => $vid,
-                        'name'        => $v['name'] ?? null,
-                        'preview_url' => $v['preview_url'] ?? null,
-                        'category'    => $category,
-                    ];
-                }
-            }
-            $collectionVoices = $service->getCollection();
-            $elevenlabServiceVoice = array_merge($filteredServiceVoices, $collectionVoices);
+            $voiceData = (new ElevenlabsService)->resolveVoiceoverVoices(Auth::id());
+            $elevenlabs = $voiceData['elevenlabs'];
+            $elevenlabServiceVoice = $voiceData['elevenlabServiceVoice'];
         }
 
         $viewData = compact('openai', 'userOpenai', 'elevenlabs', 'elevenlabServiceVoice');
@@ -980,6 +949,8 @@ class UserController extends Controller
 
     public function openAIGeneratorWorkbook($slug)
     {
+        abort_if($slug === 'ai_vision', 404);
+
         $openai = OpenAIGenerator::whereSlug($slug)->firstOrFail();
         $settings2 = SettingTwo::getCache();
         $apiUrl = base64_encode('https://api.openai.com/v1/chat/completions');

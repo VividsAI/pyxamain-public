@@ -16,6 +16,7 @@ use App\Models\Setting;
 use App\Models\SettingTwo;
 use App\Models\User;
 use App\Models\UserOpenai;
+use App\Services\ElevenlabsService;
 use Carbon\Carbon;
 use Exception;
 use Google\ApiCore\ApiException;
@@ -26,6 +27,7 @@ use Google\Cloud\TextToSpeech\V1\SynthesisInput;
 use Google\Cloud\TextToSpeech\V1\TextToSpeechClient;
 use Google\Cloud\TextToSpeech\V1\VoiceSelectionParams;
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -109,6 +111,8 @@ class TTSController extends Controller
 
         $azureService = $this->hasAzureSpeech($speeches) ? new AzureService : null;
         $speechifyService = $this->hasSpeechifySpeech($speeches) ? new SpeechifyService : null;
+        $elevenlabsService = null;
+        $elevenlabsVoiceIds = null;
 
         foreach ($speeches as $speech) {
             if (strlen($speech['content']) > 2000) {
@@ -123,8 +127,23 @@ class TTSController extends Controller
                 return $this->sendErrorResponse(__('Insufficient credits to generate audio.'));
             }
 
+            if ($speech['platform'] === EngineEnum::ELEVENLABS->value) {
+                $elevenlabsService ??= new ElevenlabsService;
+                $elevenlabsVoiceIds ??= $elevenlabsService->getVoiceIdSet();
+
+                if ($elevenlabsVoiceIds !== [] && ! isset($elevenlabsVoiceIds[$speech['voice']])) {
+                    return $this->sendErrorResponse(__('The selected voice is no longer available. Please choose a different voice and try again.'));
+                }
+            }
+
             try {
                 $audioContent = $this->processSpeech($speech, $azureService, $speechifyService);
+            } catch (ClientException $e) {
+                if ($speech['platform'] === EngineEnum::ELEVENLABS->value) {
+                    return $this->sendErrorResponse(ElevenlabsService::resolveApiErrorMessage($e));
+                }
+
+                return $this->sendErrorResponse(__('Failed to connect to the AI service') . ': ' . $e->getMessage());
             } catch (ApiException|GuzzleException $e) {
                 return $this->sendErrorResponse(__('Failed to connect to the AI service') . ': ' . $e->getMessage());
             }

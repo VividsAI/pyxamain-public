@@ -1406,7 +1406,7 @@ class MenuService
                 'type'             => 'item',
                 'extension'        => null,
                 'active_condition' => null,
-                'show_condition'   => (bool) Helper::setting('feature_ai_vision', null, $setting),
+                'show_condition'   => false,
             ],
             'ai_realtime_voice_chat' => [
                 'parent_key'       => null,

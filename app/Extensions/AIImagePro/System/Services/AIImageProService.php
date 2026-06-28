@@ -41,6 +41,21 @@ class AIImageProService
             EntityEnum::GPT_IMAGE_15_I2I_HIGH,
             EntityEnum::GPT_IMAGE_15_T2I_MEDIUM,
             EntityEnum::GPT_IMAGE_15_T2I_HIGH,
+            EntityEnum::GPT_IMAGE_2_T2I_1K,
+            EntityEnum::GPT_IMAGE_2_T2I_2K,
+            EntityEnum::GPT_IMAGE_2_T2I_4K,
+            EntityEnum::GPT_IMAGE_2_I2I_1K,
+            EntityEnum::GPT_IMAGE_2_I2I_2K,
+            EntityEnum::GPT_IMAGE_2_I2I_4K,
+            EntityEnum::SEEDREAM_5_LITE_T2I_BASIC,
+            EntityEnum::SEEDREAM_5_LITE_T2I_HIGH,
+            EntityEnum::SEEDREAM_5_LITE_I2I_BASIC,
+            EntityEnum::SEEDREAM_5_LITE_I2I_HIGH,
+            EntityEnum::FLUX1_KONTEXT_PRO,
+            EntityEnum::FLUX1_KONTEXT_MAX,
+            EntityEnum::WAN_27_IMAGE_PRO_1K,
+            EntityEnum::WAN_27_IMAGE_PRO_2K,
+            EntityEnum::WAN_27_IMAGE_PRO_4K,
             EntityEnum::IDEOGRAM_V3_T2I_TURBO,
             EntityEnum::IDEOGRAM_V3_T2I_BALANCED,
             EntityEnum::IDEOGRAM_V3_T2I_QUALITY,
@@ -118,6 +133,30 @@ class AIImageProService
             $creditsMap['gpt-image-t2i'] = $creditsMap['gpt-image-1.5-text-to-image/medium'];
             $unlimitedMap['gpt-image-t2i'] = $unlimitedMap['gpt-image-1.5-text-to-image/medium'] ?? false;
         }
+        if (isset($creditsMap['gpt-image-2-text-to-image-1k'])) {
+            $creditsMap['gpt-image-2-text-to-image'] = $creditsMap['gpt-image-2-text-to-image-1k'];
+            $unlimitedMap['gpt-image-2-text-to-image'] = $unlimitedMap['gpt-image-2-text-to-image-1k'] ?? false;
+        }
+        if (isset($creditsMap['gpt-image-2-image-to-image-1k'])) {
+            $creditsMap['gpt-image-2-image-to-image'] = $creditsMap['gpt-image-2-image-to-image-1k'];
+            $unlimitedMap['gpt-image-2-image-to-image'] = $unlimitedMap['gpt-image-2-image-to-image-1k'] ?? false;
+        }
+        if (isset($creditsMap['seedream/5-lite-text-to-image-basic'])) {
+            $creditsMap['seedream/5-lite-text-to-image'] = $creditsMap['seedream/5-lite-text-to-image-basic'];
+            $unlimitedMap['seedream/5-lite-text-to-image'] = $unlimitedMap['seedream/5-lite-text-to-image-basic'] ?? false;
+        }
+        if (isset($creditsMap['seedream/5-lite-image-to-image-basic'])) {
+            $creditsMap['seedream/5-lite-image-to-image'] = $creditsMap['seedream/5-lite-image-to-image-basic'];
+            $unlimitedMap['seedream/5-lite-image-to-image'] = $unlimitedMap['seedream/5-lite-image-to-image-basic'] ?? false;
+        }
+        if (isset($creditsMap['flux1-kontext-pro'])) {
+            $creditsMap['flux1-kontext'] = $creditsMap['flux1-kontext-pro'];
+            $unlimitedMap['flux1-kontext'] = $unlimitedMap['flux1-kontext-pro'] ?? false;
+        }
+        if (isset($creditsMap['wan/2-7-image-pro-2k'])) {
+            $creditsMap['wan/2-7-image-pro'] = $creditsMap['wan/2-7-image-pro-2k'];
+            $unlimitedMap['wan/2-7-image-pro'] = $unlimitedMap['wan/2-7-image-pro-2k'] ?? false;
+        }
 
         if (isset($creditsMap['ideogram/v3-text-to-image/BALANCED'])) {
             $creditsMap['ideogram-v3'] = $creditsMap['ideogram/v3-text-to-image/BALANCED'];
@@ -147,9 +186,15 @@ class AIImageProService
         return match ($modelSlug) {
             'nano-banana-pro'     => EntityEnum::NANO_BANANA_PRO_1K->value,
             'nano-banana-2'       => EntityEnum::NANO_BANANA_2_1K->value,
-            'gpt-image'           => EntityEnum::GPT_IMAGE_15_I2I_MEDIUM->value,
-            'gpt-image-t2i'       => EntityEnum::GPT_IMAGE_15_T2I_MEDIUM->value,
-            'ideogram-v3'         => EntityEnum::IDEOGRAM_V3_T2I_BALANCED->value,
+            'gpt-image'                  => EntityEnum::GPT_IMAGE_15_I2I_MEDIUM->value,
+            'gpt-image-t2i'              => EntityEnum::GPT_IMAGE_15_T2I_MEDIUM->value,
+            'gpt-image-2-text-to-image'  => EntityEnum::GPT_IMAGE_2_T2I_1K->value,
+            'gpt-image-2-image-to-image' => EntityEnum::GPT_IMAGE_2_I2I_1K->value,
+            'seedream/5-lite-text-to-image' => EntityEnum::SEEDREAM_5_LITE_T2I_BASIC->value,
+            'seedream/5-lite-image-to-image' => EntityEnum::SEEDREAM_5_LITE_I2I_BASIC->value,
+            'flux1-kontext'              => EntityEnum::FLUX1_KONTEXT_PRO->value,
+            'wan/2-7-image-pro'          => EntityEnum::WAN_27_IMAGE_PRO_2K->value,
+            'ideogram-v3'                => EntityEnum::IDEOGRAM_V3_T2I_BALANCED->value,
             'ideogram-character'  => EntityEnum::IDEOGRAM_CHARACTER_BALANCED_1->value,
             'imagen-4-fast'       => EntityEnum::IMAGEN_4_FAST_1->value,
             default               => $modelSlug,
@@ -283,7 +328,7 @@ class AIImageProService
         // GPT Image (quality-grouped) - mirrors legacy tabs "GPT Image" and "GPT Image (T2I)"
         $models['gpt-image'] = [
             'slug'   => 'gpt-image',
-            'label'  => __('GPT Image'),
+            'label'  => __('GPT Image (Image to Image)'),
             'engine' => 'kie',
             'inputs' => [
                 self::promptInput(),
@@ -302,7 +347,7 @@ class AIImageProService
 
         $models['gpt-image-t2i'] = [
             'slug'   => 'gpt-image-t2i',
-            'label'  => __('GPT Image (T2I)'),
+            'label'  => __('GPT Image (Text to Image)'),
             'engine' => 'kie',
             'inputs' => [
                 self::promptInput(),
@@ -316,6 +361,126 @@ class AIImageProService
                     ['value' => '2:3', 'label' => '2:3'],
                 ], '1:1'),
             ],
+        ];
+
+        $models['gpt-image-2-text-to-image'] = [
+            'slug'   => 'gpt-image-2-text-to-image',
+            'label'  => __('GPT Image 2 (Text to Image)'),
+            'engine' => 'kie',
+            'inputs' => [
+                self::promptInput(),
+                self::selectInput('aspect_ratio', __('Aspect Ratio'), [
+                    ['value' => '1:1', 'label' => '1:1 (Square)'],
+                    ['value' => '3:2', 'label' => '3:2'],
+                    ['value' => '2:3', 'label' => '2:3'],
+                    ['value' => '4:3', 'label' => '4:3'],
+                    ['value' => '3:4', 'label' => '3:4'],
+                    ['value' => '5:4', 'label' => '5:4'],
+                    ['value' => '4:5', 'label' => '4:5'],
+                    ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                    ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                    ['value' => '2:1', 'label' => '2:1'],
+                    ['value' => '1:2', 'label' => '1:2'],
+                    ['value' => '21:9', 'label' => '21:9 (Ultra Wide)'],
+                    ['value' => '9:21', 'label' => '9:21'],
+                ], '1:1'),
+                self::selectInput('resolution', __('Resolution'), [
+                    ['value' => '1K', 'label' => '1K'],
+                    ['value' => '2K', 'label' => '2K'],
+                    ['value' => '4K', 'label' => '4K'],
+                ], '1K'),
+            ],
+        ];
+
+        $models['gpt-image-2-image-to-image'] = [
+            'slug'   => 'gpt-image-2-image-to-image',
+            'label'  => __('GPT Image 2 (Image to Image)'),
+            'engine' => 'kie',
+            'inputs' => [
+                self::promptInput(),
+                self::referenceImageInput(true, true),
+                self::selectInput('aspect_ratio', __('Aspect Ratio'), [
+                    ['value' => '1:1', 'label' => '1:1 (Square)'],
+                    ['value' => '3:2', 'label' => '3:2'],
+                    ['value' => '2:3', 'label' => '2:3'],
+                    ['value' => '4:3', 'label' => '4:3'],
+                    ['value' => '3:4', 'label' => '3:4'],
+                    ['value' => '5:4', 'label' => '5:4'],
+                    ['value' => '4:5', 'label' => '4:5'],
+                    ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                    ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                    ['value' => '2:1', 'label' => '2:1'],
+                    ['value' => '1:2', 'label' => '1:2'],
+                    ['value' => '21:9', 'label' => '21:9 (Ultra Wide)'],
+                    ['value' => '9:21', 'label' => '9:21'],
+                ], '1:1'),
+                self::selectInput('resolution', __('Resolution'), [
+                    ['value' => '1K', 'label' => '1K'],
+                    ['value' => '2K', 'label' => '2K'],
+                    ['value' => '4K', 'label' => '4K'],
+                ], '1K'),
+            ],
+        ];
+
+        $models['seedream/5-lite-text-to-image'] = [
+            'slug'   => 'seedream/5-lite-text-to-image',
+            'label'  => __('Seedream 5 Lite (Text to Image)'),
+            'engine' => 'kie',
+            'inputs' => [
+                array_merge(self::promptInput(), ['max' => 3000]),
+                self::selectInput('aspect_ratio', __('Aspect Ratio'), [
+                    ['value' => '1:1', 'label' => '1:1 (Square)'],
+                    ['value' => '4:3', 'label' => '4:3'],
+                    ['value' => '3:4', 'label' => '3:4'],
+                    ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                    ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                    ['value' => '2:3', 'label' => '2:3'],
+                    ['value' => '3:2', 'label' => '3:2'],
+                    ['value' => '21:9', 'label' => '21:9 (Ultra Wide)'],
+                ], '1:1'),
+                self::selectInput('quality', __('Quality'), [
+                    ['value' => 'basic', 'label' => __('Basic (2K)')],
+                    ['value' => 'high', 'label' => __('High (3K)')],
+                ], 'basic'),
+            ],
+        ];
+
+        $models['seedream/5-lite-image-to-image'] = [
+            'slug'   => 'seedream/5-lite-image-to-image',
+            'label'  => __('Seedream 5 Lite (Image to Image)'),
+            'engine' => 'kie',
+            'inputs' => [
+                array_merge(self::promptInput(), ['max' => 3000]),
+                self::referenceImageInput(true, true, 14),
+                self::selectInput('aspect_ratio', __('Aspect Ratio'), [
+                    ['value' => '1:1', 'label' => '1:1 (Square)'],
+                    ['value' => '4:3', 'label' => '4:3'],
+                    ['value' => '3:4', 'label' => '3:4'],
+                    ['value' => '16:9', 'label' => '16:9 (Landscape)'],
+                    ['value' => '9:16', 'label' => '9:16 (Portrait)'],
+                    ['value' => '2:3', 'label' => '2:3'],
+                    ['value' => '3:2', 'label' => '3:2'],
+                    ['value' => '21:9', 'label' => '21:9 (Ultra Wide)'],
+                ], '1:1'),
+                self::selectInput('quality', __('Quality'), [
+                    ['value' => 'basic', 'label' => __('Basic (2K)')],
+                    ['value' => 'high', 'label' => __('High (4K)')],
+                ], 'basic'),
+            ],
+        ];
+
+        $models['flux1-kontext'] = [
+            'slug'   => 'flux1-kontext',
+            'label'  => __('FLUX.1 Kontext'),
+            'engine' => 'kie',
+            'inputs' => self::fluxKontextInputs(includeTierSelect: true),
+        ];
+
+        $models['wan/2-7-image-pro'] = [
+            'slug'   => 'wan/2-7-image-pro',
+            'label'  => __('Wan 2.7 Image Pro'),
+            'engine' => 'kie',
+            'inputs' => self::wan27ImageProInputs(includeResolution: true),
         ];
 
         // Ideogram (speed/num grouped) - mirrors legacy tabs "Ideogram V3" and "Ideogram Character"
@@ -420,6 +585,21 @@ class AIImageProService
                 EntityEnum::GPT_IMAGE_15_I2I_HIGH,
                 EntityEnum::GPT_IMAGE_15_T2I_MEDIUM,
                 EntityEnum::GPT_IMAGE_15_T2I_HIGH,
+                EntityEnum::GPT_IMAGE_2_T2I_1K,
+                EntityEnum::GPT_IMAGE_2_T2I_2K,
+                EntityEnum::GPT_IMAGE_2_T2I_4K,
+                EntityEnum::GPT_IMAGE_2_I2I_1K,
+                EntityEnum::GPT_IMAGE_2_I2I_2K,
+                EntityEnum::GPT_IMAGE_2_I2I_4K,
+                EntityEnum::SEEDREAM_5_LITE_T2I_BASIC,
+                EntityEnum::SEEDREAM_5_LITE_T2I_HIGH,
+                EntityEnum::SEEDREAM_5_LITE_I2I_BASIC,
+                EntityEnum::SEEDREAM_5_LITE_I2I_HIGH,
+                EntityEnum::FLUX1_KONTEXT_PRO,
+                EntityEnum::FLUX1_KONTEXT_MAX,
+                EntityEnum::WAN_27_IMAGE_PRO_1K,
+                EntityEnum::WAN_27_IMAGE_PRO_2K,
+                EntityEnum::WAN_27_IMAGE_PRO_4K,
                 EntityEnum::IDEOGRAM_V3_T2I_TURBO,
                 EntityEnum::IDEOGRAM_V3_T2I_BALANCED,
                 EntityEnum::IDEOGRAM_V3_T2I_QUALITY,
@@ -472,6 +652,21 @@ class AIImageProService
                 EntityEnum::GPT_IMAGE_15_I2I_HIGH,
                 EntityEnum::GPT_IMAGE_15_T2I_MEDIUM,
                 EntityEnum::GPT_IMAGE_15_T2I_HIGH,
+                EntityEnum::GPT_IMAGE_2_T2I_1K,
+                EntityEnum::GPT_IMAGE_2_T2I_2K,
+                EntityEnum::GPT_IMAGE_2_T2I_4K,
+                EntityEnum::GPT_IMAGE_2_I2I_1K,
+                EntityEnum::GPT_IMAGE_2_I2I_2K,
+                EntityEnum::GPT_IMAGE_2_I2I_4K,
+                EntityEnum::SEEDREAM_5_LITE_T2I_BASIC,
+                EntityEnum::SEEDREAM_5_LITE_T2I_HIGH,
+                EntityEnum::SEEDREAM_5_LITE_I2I_BASIC,
+                EntityEnum::SEEDREAM_5_LITE_I2I_HIGH,
+                EntityEnum::FLUX1_KONTEXT_PRO,
+                EntityEnum::FLUX1_KONTEXT_MAX,
+                EntityEnum::WAN_27_IMAGE_PRO_1K,
+                EntityEnum::WAN_27_IMAGE_PRO_2K,
+                EntityEnum::WAN_27_IMAGE_PRO_4K,
                 EntityEnum::IDEOGRAM_V3_T2I_TURBO,
                 EntityEnum::IDEOGRAM_V3_T2I_BALANCED,
                 EntityEnum::IDEOGRAM_V3_T2I_QUALITY,
@@ -517,8 +712,16 @@ class AIImageProService
             EntityEnum::NANO_BANANA_PRO_1K, EntityEnum::NANO_BANANA_PRO_2K, EntityEnum::NANO_BANANA_PRO_4K => __('Nano Banana Pro'),
             EntityEnum::NANO_BANANA_2_1K, EntityEnum::NANO_BANANA_2_2K, EntityEnum::NANO_BANANA_2_4K => __('Nano Banana 2'),
 
-            EntityEnum::GPT_IMAGE_15_I2I_MEDIUM, EntityEnum::GPT_IMAGE_15_I2I_HIGH => __('GPT Image'),
-            EntityEnum::GPT_IMAGE_15_T2I_MEDIUM, EntityEnum::GPT_IMAGE_15_T2I_HIGH => __('GPT Image (T2I)'),
+            EntityEnum::GPT_IMAGE_15_I2I_MEDIUM, EntityEnum::GPT_IMAGE_15_I2I_HIGH => __('GPT Image (Image to Image)'),
+            EntityEnum::GPT_IMAGE_15_T2I_MEDIUM, EntityEnum::GPT_IMAGE_15_T2I_HIGH => __('GPT Image (Text to Image)'),
+            EntityEnum::GPT_IMAGE_2_T2I_1K, EntityEnum::GPT_IMAGE_2_T2I_2K, EntityEnum::GPT_IMAGE_2_T2I_4K => __('GPT Image 2 (Text to Image)'),
+            EntityEnum::GPT_IMAGE_2_I2I_1K, EntityEnum::GPT_IMAGE_2_I2I_2K, EntityEnum::GPT_IMAGE_2_I2I_4K => __('GPT Image 2 (Image to Image)'),
+            EntityEnum::SEEDREAM_5_LITE_T2I_BASIC, EntityEnum::SEEDREAM_5_LITE_T2I_HIGH => __('Seedream 5 Lite (Text to Image)'),
+            EntityEnum::SEEDREAM_5_LITE_I2I_BASIC, EntityEnum::SEEDREAM_5_LITE_I2I_HIGH => __('Seedream 5 Lite (Image to Image)'),
+
+            EntityEnum::FLUX1_KONTEXT_PRO, EntityEnum::FLUX1_KONTEXT_MAX => __('FLUX.1 Kontext'),
+
+            EntityEnum::WAN_27_IMAGE_PRO_1K, EntityEnum::WAN_27_IMAGE_PRO_2K, EntityEnum::WAN_27_IMAGE_PRO_4K => __('Wan 2.7 Image Pro'),
 
             EntityEnum::IDEOGRAM_V3_T2I_TURBO, EntityEnum::IDEOGRAM_V3_T2I_BALANCED, EntityEnum::IDEOGRAM_V3_T2I_QUALITY => __('Ideogram V3'),
 
@@ -629,6 +832,36 @@ class AIImageProService
                 self::negativePromptInput(),
                 self::seedInput(),
             ],
+
+            EntityEnum::GPT_IMAGE_2_T2I_1K, EntityEnum::GPT_IMAGE_2_T2I_2K, EntityEnum::GPT_IMAGE_2_T2I_4K => [
+                self::promptInput(),
+                self::aspectRatioSelect(['1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21']),
+                self::negativePromptInput(),
+                self::seedInput(),
+            ],
+
+            EntityEnum::GPT_IMAGE_2_I2I_1K, EntityEnum::GPT_IMAGE_2_I2I_2K, EntityEnum::GPT_IMAGE_2_I2I_4K => [
+                self::promptInput(),
+                self::referenceImageInput(true, true),
+                self::aspectRatioSelect(['1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '2:1', '1:2', '21:9', '9:21']),
+                self::negativePromptInput(),
+                self::seedInput(),
+            ],
+
+            EntityEnum::SEEDREAM_5_LITE_T2I_BASIC, EntityEnum::SEEDREAM_5_LITE_T2I_HIGH => [
+                array_merge(self::promptInput(), ['max' => 3000]),
+                self::aspectRatioSelect(['1:1', '4:3', '3:4', '16:9', '9:16', '2:3', '3:2', '21:9']),
+            ],
+
+            EntityEnum::SEEDREAM_5_LITE_I2I_BASIC, EntityEnum::SEEDREAM_5_LITE_I2I_HIGH => [
+                array_merge(self::promptInput(), ['max' => 3000]),
+                self::referenceImageInput(true, true, 14),
+                self::aspectRatioSelect(['1:1', '4:3', '3:4', '16:9', '9:16', '2:3', '3:2', '21:9']),
+            ],
+
+            EntityEnum::FLUX1_KONTEXT_PRO, EntityEnum::FLUX1_KONTEXT_MAX => self::fluxKontextInputs(includeTierSelect: false),
+
+            EntityEnum::WAN_27_IMAGE_PRO_1K, EntityEnum::WAN_27_IMAGE_PRO_2K, EntityEnum::WAN_27_IMAGE_PRO_4K => self::wan27ImageProInputs(includeResolution: false),
 
             EntityEnum::IDEOGRAM_V3_T2I_TURBO, EntityEnum::IDEOGRAM_V3_T2I_BALANCED, EntityEnum::IDEOGRAM_V3_T2I_QUALITY => [
                 self::promptInput(),
@@ -922,11 +1155,24 @@ class AIImageProService
                     break;
 
                 case 'file':
-                    $inputRules[] = 'file';
-                    if (isset($input['accept']) && str_contains($input['accept'], 'image')) {
-                        $inputRules[] = 'image';
-                        $inputRules[] = 'mimes:jpeg,jpg,png,webp';
-                        $inputRules[] = 'max:25600'; // 25MB
+                case 'image':
+                    if ($input['multiple'] ?? false) {
+                        $isRequired = (bool) ($input['required'] ?? false);
+                        $inputRules = $isRequired
+                            ? ['required', 'array', 'min:1']
+                            : ['nullable', 'array'];
+                        $maxFiles = (int) ($input['max'] ?? 16);
+                        if ($maxFiles > 0) {
+                            $inputRules[] = 'max:' . $maxFiles;
+                        }
+                        $rules[$name . '.*'] = ['required', 'file', 'image', 'mimes:jpeg,jpg,png,webp', 'max:25600'];
+                    } else {
+                        $inputRules[] = 'file';
+                        if (! isset($input['accept']) || str_contains((string) ($input['accept'] ?? ''), 'image')) {
+                            $inputRules[] = 'image';
+                            $inputRules[] = 'mimes:jpeg,jpg,png,webp';
+                            $inputRules[] = 'max:25600'; // 25MB
+                        }
                     }
 
                     break;
@@ -940,6 +1186,13 @@ class AIImageProService
                     $inputRules[] = 'numeric';
 
                     break;
+
+                case 'color_palette':
+                    $rules[$name] = ['nullable', 'array'];
+                    $rules[$name . '.*.hex'] = ['required_with:' . $name, 'string', 'regex:/^#[0-9A-Fa-f]{6}$/'];
+                    $rules[$name . '.*.ratio'] = ['required_with:' . $name, 'string'];
+
+                    continue 2;
             }
 
             $rules[$name] = $inputRules;
@@ -994,6 +1247,114 @@ class AIImageProService
     }
 
     // INPUT BUILDERS
+    /**
+     * @return list<array<string,mixed>>
+     */
+    private static function fluxKontextInputs(bool $includeTierSelect = true): array
+    {
+        $fluxKontextSafetyOptions = array_map(
+            static fn (int $value) => ['value' => (string) $value, 'label' => (string) $value],
+            range(0, 6)
+        );
+
+        $inputs = [
+            array_merge(self::referenceImageInput(false, false, 1), [
+                'single_image_only' => true,
+            ]),
+            array_merge(self::promptInput(), [
+                'placeholder' => __('Describe the image you want to generate (English only)'),
+            ]),
+            self::checkboxInput('enable_translation', __('Enable Translation'), true),
+            self::selectInput('aspect_ratio', __('Ratio'), [
+                ['value' => '16:9', 'label' => '16:9'],
+                ['value' => '21:9', 'label' => '21:9'],
+                ['value' => '4:3', 'label' => '4:3'],
+                ['value' => '1:1', 'label' => '1:1'],
+                ['value' => '3:4', 'label' => '3:4'],
+                ['value' => '9:16', 'label' => '9:16'],
+                ['value' => 'original', 'label' => __('Original (preserve input)')],
+            ], '16:9'),
+            self::selectInput('output_format', __('Output Format'), [
+                ['value' => 'jpeg', 'label' => 'JPEG'],
+                ['value' => 'png', 'label' => 'PNG'],
+            ], 'jpeg', false),
+        ];
+
+        if ($includeTierSelect) {
+            $inputs[] = self::selectInput('tier', __('Model'), [
+                ['value' => 'pro', 'label' => __('Pro')],
+                ['value' => 'max', 'label' => __('Max')],
+            ], 'pro');
+        }
+
+        $inputs[] = self::checkboxInput('prompt_upsampling', __('Prompt Upsampling'), false);
+        $inputs[] = array_merge(self::selectInput('safety_tolerance', __('Safety Tolerance'), $fluxKontextSafetyOptions, '2', false), [
+            'advanced' => true,
+        ]);
+
+        return $inputs;
+    }
+
+    /**
+     * @return list<array<string,mixed>>
+     */
+    private static function wan27ImageProInputs(bool $includeResolution = true): array
+    {
+        $inputs = [
+            self::promptInput(),
+            self::referenceImageInput(true, false, 9),
+            // Kie API: aspect_ratio only when input_urls is empty.
+            self::aspectRatioSelect(['1:1', '16:9', '4:3', '21:9', '3:4', '9:16', '8:1', '1:8']),
+            self::selectInput('n', __('Number of images'), [
+                ['value' => '1', 'label' => '1'],
+                ['value' => '2', 'label' => '2'],
+                ['value' => '3', 'label' => '3'],
+                ['value' => '4', 'label' => '4'],
+                ['value' => '5', 'label' => '5'],
+                ['value' => '6', 'label' => '6'],
+                ['value' => '7', 'label' => '7'],
+                ['value' => '8', 'label' => '8'],
+                ['value' => '9', 'label' => '9'],
+                ['value' => '10', 'label' => '10'],
+                ['value' => '11', 'label' => '11'],
+                ['value' => '12', 'label' => '12'],
+            ], '1'),
+            self::checkboxInput('thinking_mode', __('Thinking Mode'), false),
+            self::checkboxInput('watermark', __('Watermark'), false),
+        ];
+
+        if ($includeResolution) {
+            $inputs[] = self::selectInput('resolution', __('Resolution'), [
+                ['value' => '1K', 'label' => '1K'],
+                ['value' => '2K', 'label' => '2K'],
+                ['value' => '4K', 'label' => '4K'],
+            ], '2K');
+        }
+
+        $inputs[] = array_merge(self::seedInput(), [
+            'default' => 0,
+            'max'     => 2147483647,
+            'tooltip' => __('Random seed (0–2147483647). Same seed + prompt yields similar results.'),
+        ]);
+        $inputs[] = self::colorPaletteInput();
+
+        return $inputs;
+    }
+
+    private static function colorPaletteInput(): array
+    {
+        return [
+            'type'       => 'color_palette',
+            'name'       => 'color_palette',
+            'label'      => __('Color Palette'),
+            'required'   => false,
+            'advanced'   => true,
+            'default'    => [],
+            'min_colors' => 3,
+            'max_colors' => 10,
+        ];
+    }
+
     private static function promptInput(): array
     {
         return [
@@ -1129,7 +1490,7 @@ class AIImageProService
         ];
     }
 
-    private static function referenceImageInput(bool $multiple = false, bool $required = false): array
+    private static function referenceImageInput(bool $multiple = false, bool $required = false, int $max = 16): array
     {
         return [
             'type'        => 'image',
@@ -1139,6 +1500,7 @@ class AIImageProService
             'placeholder' => __('Upload an image to guide...'),
             'required'    => $required,
             'accept'      => 'image/*',
+            'max'         => $max,
         ];
     }
 

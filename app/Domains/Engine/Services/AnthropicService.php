@@ -27,6 +27,8 @@ class AnthropicService
     public ?string $model = null;
     public array $tools = [];
 
+    public ?int $maxTokens = null;
+
     public const ENDPOINT = 'https://api.anthropic.com/v1/messages';
 
     public function stream(): PromiseInterface|Response
@@ -110,7 +112,7 @@ class AnthropicService
 
         $body = Helper::arrayMerge($system, [
             'model'      => $this->resolveModel(),
-            'max_tokens' => (int) setting('anthropic_max_output_length', 1024),
+            'max_tokens' => $this->maxTokens ?? max(4096, (int) setting('anthropic_max_output_length', 4096)),
             'messages'   => $this->messages,
             'stream'     => $this->isStream(),
         ], [
@@ -208,6 +210,14 @@ class AnthropicService
 
         return $this;
     }
+
+    public function setMaxTokens(int $maxTokens): self
+    {
+        $this->maxTokens = $maxTokens;
+
+        return $this;
+    }
+
     public function setTools(array $tools): self
     {
         $this->tools = $tools;

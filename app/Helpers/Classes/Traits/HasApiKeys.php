@@ -166,7 +166,6 @@ trait HasApiKeys
             $apiKeys = explode(',', setting('deepseek_api_secret', ''));
         }
         config(['deepseek.api_key' => $apiKeys[array_rand($apiKeys)]]);
-        config(['deepseek.request_timeout' => 120]);
 
         return config('deepseek.api_key');
     }

@@ -66,6 +66,19 @@ class UserOpenai extends Model
         'output_url',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(static function (self $entry): void {
+            if (is_string($entry->title)) {
+                $entry->title = Str::limit($entry->title, 255, '');
+            }
+
+            if (is_string($entry->slug)) {
+                $entry->slug = Str::limit($entry->slug, 255, '');
+            }
+        });
+    }
+
     // STORAGE
     public const STORAGE_LOCAL = 'public';
 

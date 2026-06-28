@@ -82,6 +82,10 @@ class AIImageProController extends Controller
     {
         $validated = $request->validated();
         $requestedImageCount = (int) ($validated['image_count'] ?? 1);
+        $modelKey = (string) ($validated['model'] ?? '');
+        if (str_starts_with($modelKey, 'wan/2-7-image-pro')) {
+            $requestedImageCount = max(1, (int) ($validated['n'] ?? 1));
+        }
         $isAjax = $request->expectsJson() || $request->ajax();
 
         // Check daily limit for guests
@@ -160,8 +164,13 @@ class AIImageProController extends Controller
 
         if ($request->hasFile('image_reference')) {
             $files = $request->file('image_reference');
+            $modelKey = (string) ($validated['model'] ?? '');
+            $singleImageOnly = in_array($modelKey, ['flux1-kontext-pro', 'flux1-kontext-max'], true);
 
             if (is_array($files)) {
+                if ($singleImageOnly) {
+                    $files = array_slice(array_values(array_filter($files)), 0, 1);
+                }
                 $validated['image_reference'] = array_values(array_filter(array_map(
                     static fn ($file) => $file ? getSelectedOrUploadedFile($file, $isFullUrl) : null,
                     $files

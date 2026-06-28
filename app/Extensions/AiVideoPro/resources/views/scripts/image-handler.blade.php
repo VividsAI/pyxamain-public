@@ -1,10 +1,45 @@
 <script>
+	function notifyFilePickerSelection(id, input) {
+		const files = input?.files ? Array.from(input.files) : [];
+		const fileName = formatSelectedFileNames(input, files);
+		document.dispatchEvent(new CustomEvent('ai-video-pro-file-selected', {
+			detail: { id, fileName, files },
+		}));
+	}
+
 	function setFilePickerHasFileState(id, hasFile) {
 		const input = $('#' + id)[0];
 		if (!input) return;
 		const label = $(input).closest('label.lqd-filepicker-label');
 		if (!label.length) return;
 		label.toggleClass('has-file', !!hasFile);
+	}
+
+	function allowsMultipleFileInput(input) {
+		return input && (input.multiple || String(input.id || '').startsWith('kling_elements_media_'));
+	}
+
+	function getMaxFileCount(input) {
+		const max = parseInt(input?.dataset?.maxCount || '3', 10);
+		return Number.isFinite(max) && max > 0 ? max : 3;
+	}
+
+	function trimFilesToLimit(input, files) {
+		const dataTransfer = new DataTransfer();
+		const maxCount = getMaxFileCount(input);
+		const list = Array.from(files || []).slice(0, maxCount);
+		list.forEach((file) => dataTransfer.items.add(file));
+		input.files = dataTransfer.files;
+		return list;
+	}
+
+	function formatSelectedFileNames(input, files) {
+		const list = Array.from(files || []);
+		if (!list.length) return '';
+		if (allowsMultipleFileInput(input)) {
+			return list.map((file) => file.name).join(', ');
+		}
+		return list[0].name;
 	}
 
 	function clearSelectedFile(id, ev) {
@@ -21,8 +56,11 @@
 		if (form && input.name === 'kling26_video') {
 			form.querySelectorAll('input[name="kling26_video_url"], input[name="kling26_video_known_duration"]').forEach((el) => el.remove());
 		}
-		$('#' + id).closest('label').find(".file-name").text('');
+		if (form && input.name === 'happyhorse_video') {
+			form.querySelectorAll('input[name="happyhorse_video_url"], input[name="happyhorse_video_known_duration"]').forEach((el) => el.remove());
+		}
 		setFilePickerHasFileState(id, false);
+		notifyFilePickerSelection(id, input);
 		// Trigger change so Alpine model-specific validation clears too (audio, ref video, etc.)
 		input.dispatchEvent(new Event('change', { bubbles: true }));
 	}
@@ -33,33 +71,28 @@
 		if (!input) return;
 		const files = ev.dataTransfer.files;
 
-		// For generic file pickers, allow only single file.
-		// Kling 3 Elements support multiple files, so skip this restriction for their inputs.
-		if (!id.startsWith('kling_elements_media_')) {
+		if (!allowsMultipleFileInput(input)) {
 			if (files.length > 1) {
 				toastr.warning('{{ __("Please select only one file") }}');
 				return;
 			}
-		}
-
-		// Create a new FileList with only the first file
-		const dataTransfer = new DataTransfer();
-		if (id.startsWith('kling_elements_media_')) {
-			// For Kling elements, keep all dropped files; Alpine handler will enforce limits.
-			Array.from(files).forEach(f => dataTransfer.items.add(f));
-		} else {
+			const dataTransfer = new DataTransfer();
 			dataTransfer.items.add(files[0]);
+			input.files = dataTransfer.files;
+		} else {
+			const kept = trimFilesToLimit(input, files);
+			if (files.length > kept.length) {
+				toastr.warning('{{ __("Maximum number of files reached.") }}');
+			}
 		}
-		input.files = dataTransfer.files;
 
 		if (typeof resizeImage === 'function') {
 			resizeImage();
 		}
 
-		const fileName = files[0].name;
-		$('#' + id).closest('label').find(".file-name").text(fileName);
+		const fileName = formatSelectedFileNames(input, input.files);
 		setFilePickerHasFileState(id, !!fileName);
-		// Trigger change so Alpine/Kling audio validation runs when applicable
+		notifyFilePickerSelection(id, input);
 		input.dispatchEvent(new Event('change', { bubbles: true }));
 	}
 
@@ -72,22 +105,20 @@
 		if (!input) return;
 		const files = input.files;
 
-		// For generic file pickers, allow only single file.
-		// Kling 3 Elements can handle multiple files; Alpine logic enforces its own limits there.
-		if (!id.startsWith('kling_elements_media_')) {
+		if (!allowsMultipleFileInput(input)) {
 			if (files.length > 1) {
 				toastr.warning('{{ __("Please select only one file") }}');
-				// Reset to only first file
 				const dataTransfer = new DataTransfer();
 				dataTransfer.items.add(files[0]);
 				input.files = dataTransfer.files;
 			}
+		} else if (files.length > getMaxFileCount(input)) {
+			toastr.warning('{{ __("Maximum number of files reached.") }}');
+			trimFilesToLimit(input, files);
 		}
 
-		const fileName = files.length > 0
-			? (id.startsWith('kling_elements_media_') ? Array.from(files).map(f => f.name).join(', ') : files[0].name)
-			: '';
-		$('#' + id).closest('label').find(".file-name").text(fileName);
+		const fileName = formatSelectedFileNames(input, input.files);
 		setFilePickerHasFileState(id, !!fileName);
+		notifyFilePickerSelection(id, input);
 	}
 </script>

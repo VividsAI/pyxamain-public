@@ -677,6 +677,7 @@
             >
                 <div class="lqd-docs-list grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5 lg:max-xl:grid-cols-3">
                     @foreach ($favoriteOpenAis ?? [] as $entry)
+                        @continue(isset($entry->slug) && $entry->slug === 'ai_vision')
                         @php
                             $upgrade = false;
                             if ($entry->premium == 1 && $plan_type === 'regular') {

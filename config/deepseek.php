@@ -19,9 +19,19 @@ return [
     | Request Timeout
     |--------------------------------------------------------------------------
     |
-    | The timeout may be used to specify the maximum number of seconds to wait
-    | for a response. By default, the client will time out after 30 seconds.
+    | Non-streaming DeepSeek requests (completions, model list, etc.).
     */
 
-    'request_timeout' => env('DEEPSEEK_REQUEST_TIMEOUT', 30),
+    'request_timeout' => env('DEEPSEEK_REQUEST_TIMEOUT', 300),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Stream Timeout
+    |--------------------------------------------------------------------------
+    |
+    | SSE chat/completions streams. 0 = no read cap (only connect_timeout applies).
+    | Long reasoning replies can exceed 30–120s; keep at 0 unless you need a hard cap.
+    */
+
+    'stream_timeout' => env('DEEPSEEK_STREAM_TIMEOUT', 0),
 ];

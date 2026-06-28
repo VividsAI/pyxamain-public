@@ -499,6 +499,25 @@
                         this.updateSelectionLabel();
                         this.setLocalStorage();
                     },
+                    syncWebSearchForPerplexityModel() {
+                        const hasPerplexity = this.selectedModels.some(model => model?.value === 'perplexity');
+
+                        if (!hasPerplexity) {
+                            return;
+                        }
+
+                        const realtimeCheckbox = document.getElementById('realtime');
+
+                        if (realtimeCheckbox && !realtimeCheckbox.checked) {
+                            realtimeCheckbox.checked = true;
+                        }
+
+                        const chatsStore = Alpine.store('chatsV2');
+
+                        if (chatsStore?.addToolSelection) {
+                            chatsStore.addToolSelection('realtime');
+                        }
+                    },
                     updateSelectionLabel() {
                         if (this.selectedModels.length === 0) {
                             this.selectedModelLabel = '{{ __('None') }}';
@@ -528,6 +547,7 @@
                         this.setLocalStorage();
                         this.setCouncilModeStorage();
                         this.updateSelectionLabel();
+                        this.syncWebSearchForPerplexityModel();
                     },
                     onCouncilModeChange(enabled) {
                         this.councilMode = enabled;

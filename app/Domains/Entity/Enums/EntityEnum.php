@@ -244,6 +244,7 @@ enum EntityEnum: string
     case GEMINI_2_5_FLASH_PREVIEW_05_20 = 'gemini-2.5-flash-preview-05-20';
     case GEMINI_3_PRO_PREVIEW = 'gemini-3-pro-preview';
     case GEMINI_3_1_PRO_PREVIEW = 'gemini-3.1-pro-preview';
+    case GEMINI_3_5_FLASH = 'gemini-3.5-flash';
     case GEMINI_2_5_PRO = 'gemini-2.5-pro';
     case GEMINI_DEEP_RESEARCH = 'gemini-deep-research';
     case GEMINI_2_0_FLASH = 'gemini-2.0-flash';
@@ -271,6 +272,8 @@ enum EntityEnum: string
     case DEEPSEEK_CHAT = 'deepseek-chat';
 
     case DEEPSEEK_REASONER = 'deepseek-reasoner';
+
+    case DEEPSEEK_V4_PRO = 'deepseek-v4-pro';
 
     case UNSPLASH = 'unsplash';
 
@@ -521,6 +524,33 @@ enum EntityEnum: string
     case WAN_2_6_V2V_10S_720P = 'wan-2-6-video-to-video-10s-720p';
     case WAN_2_6_V2V_10S_1080P = 'wan-2-6-video-to-video-10s-1080p';
 
+    case WAN_2_7_TEXT_TO_VIDEO = 'wan/2-7-text-to-video';
+    case WAN_2_7_TEXT_TO_VIDEO_720P = 'wan/2-7-text-to-video-720p';
+    case WAN_2_7_TEXT_TO_VIDEO_1080P = 'wan/2-7-text-to-video-1080p';
+    case WAN_2_7_IMAGE_TO_VIDEO = 'wan/2-7-image-to-video';
+    case WAN_2_7_IMAGE_TO_VIDEO_720P = 'wan/2-7-image-to-video-720p';
+    case WAN_2_7_IMAGE_TO_VIDEO_1080P = 'wan/2-7-image-to-video-1080p';
+    case WAN_2_7_R2V = 'wan/2-7-r2v';
+    case WAN_2_7_R2V_720P = 'wan/2-7-r2v-720p';
+    case WAN_2_7_R2V_1080P = 'wan/2-7-r2v-1080p';
+    case WAN_2_7_VIDEO_EDIT = 'wan/2-7-videoedit';
+    case WAN_2_7_VIDEO_EDIT_720P = 'wan/2-7-videoedit-720p';
+    case WAN_2_7_VIDEO_EDIT_1080P = 'wan/2-7-videoedit-1080p';
+
+    case GEMINI_OMNI_VIDEO = 'gemini-omni-video';
+    case GEMINI_OMNI_VIDEO_4S_720P = 'gemini-omni-video-4s-720p';
+    case GEMINI_OMNI_VIDEO_4S_1080P = 'gemini-omni-video-4s-1080p';
+    case GEMINI_OMNI_VIDEO_4S_4K = 'gemini-omni-video-4s-4k';
+    case GEMINI_OMNI_VIDEO_6S_720P = 'gemini-omni-video-6s-720p';
+    case GEMINI_OMNI_VIDEO_6S_1080P = 'gemini-omni-video-6s-1080p';
+    case GEMINI_OMNI_VIDEO_6S_4K = 'gemini-omni-video-6s-4k';
+    case GEMINI_OMNI_VIDEO_8S_720P = 'gemini-omni-video-8s-720p';
+    case GEMINI_OMNI_VIDEO_8S_1080P = 'gemini-omni-video-8s-1080p';
+    case GEMINI_OMNI_VIDEO_8S_4K = 'gemini-omni-video-8s-4k';
+    case GEMINI_OMNI_VIDEO_10S_720P = 'gemini-omni-video-10s-720p';
+    case GEMINI_OMNI_VIDEO_10S_1080P = 'gemini-omni-video-10s-1080p';
+    case GEMINI_OMNI_VIDEO_10S_4K = 'gemini-omni-video-10s-4k';
+
     case BYTEDANCE_V1_PRO_IMAGE_TO_VIDEO = 'bytedance/v1-pro-image-to-video';
     case BYTEDANCE_V1_PRO_ITV_5S_480P = 'bytedance/v1-pro-image-to-video-5s-480p';
     case BYTEDANCE_V1_PRO_ITV_5S_720P = 'bytedance/v1-pro-image-to-video-5s-720p';
@@ -586,6 +616,19 @@ enum EntityEnum: string
     case RUNWAY_ITV_5S_1080P = 'runway-image-to-video-5s-1080p';
     case RUNWAY_ITV_10S_720P = 'runway-image-to-video-10s-720p';
 
+    case HAPPYHORSE_TEXT_TO_VIDEO = 'happyhorse/text-to-video';
+    case HAPPYHORSE_TEXT_TO_VIDEO_720P = 'happyhorse/text-to-video-720p';
+    case HAPPYHORSE_TEXT_TO_VIDEO_1080P = 'happyhorse/text-to-video-1080p';
+    case HAPPYHORSE_IMAGE_TO_VIDEO = 'happyhorse/image-to-video';
+    case HAPPYHORSE_IMAGE_TO_VIDEO_720P = 'happyhorse/image-to-video-720p';
+    case HAPPYHORSE_IMAGE_TO_VIDEO_1080P = 'happyhorse/image-to-video-1080p';
+    case HAPPYHORSE_REFERENCE_TO_VIDEO = 'happyhorse/reference-to-video';
+    case HAPPYHORSE_REFERENCE_TO_VIDEO_720P = 'happyhorse/reference-to-video-720p';
+    case HAPPYHORSE_REFERENCE_TO_VIDEO_1080P = 'happyhorse/reference-to-video-1080p';
+    case HAPPYHORSE_VIDEO_EDIT = 'happyhorse/video-edit';
+    case HAPPYHORSE_VIDEO_EDIT_720P = 'happyhorse/video-edit-720p';
+    case HAPPYHORSE_VIDEO_EDIT_1080P = 'happyhorse/video-edit-1080p';
+
     case HAIPER = 'haiper';
 
     case MINIMAX = 'minimax';
@@ -637,6 +680,51 @@ enum EntityEnum: string
 
     /** GPT Image 1.5 text-to-image (Kie.ai): quality high */
     case GPT_IMAGE_15_T2I_HIGH = 'gpt-image-1.5-text-to-image/high';
+
+    /** GPT Image 2 text-to-image (Kie.ai): resolution 1K */
+    case GPT_IMAGE_2_T2I_1K = 'gpt-image-2-text-to-image-1k';
+
+    /** GPT Image 2 text-to-image (Kie.ai): resolution 2K */
+    case GPT_IMAGE_2_T2I_2K = 'gpt-image-2-text-to-image-2k';
+
+    /** GPT Image 2 text-to-image (Kie.ai): resolution 4K */
+    case GPT_IMAGE_2_T2I_4K = 'gpt-image-2-text-to-image-4k';
+
+    /** GPT Image 2 image-to-image (Kie.ai): resolution 1K */
+    case GPT_IMAGE_2_I2I_1K = 'gpt-image-2-image-to-image-1k';
+
+    /** GPT Image 2 image-to-image (Kie.ai): resolution 2K */
+    case GPT_IMAGE_2_I2I_2K = 'gpt-image-2-image-to-image-2k';
+
+    /** GPT Image 2 image-to-image (Kie.ai): resolution 4K */
+    case GPT_IMAGE_2_I2I_4K = 'gpt-image-2-image-to-image-4k';
+
+    /** Seedream 5 Lite text-to-image (Kie.ai): quality basic */
+    case SEEDREAM_5_LITE_T2I_BASIC = 'seedream/5-lite-text-to-image-basic';
+
+    /** Seedream 5 Lite text-to-image (Kie.ai): quality high */
+    case SEEDREAM_5_LITE_T2I_HIGH = 'seedream/5-lite-text-to-image-high';
+
+    /** Seedream 5 Lite image-to-image (Kie.ai): quality basic */
+    case SEEDREAM_5_LITE_I2I_BASIC = 'seedream/5-lite-image-to-image-basic';
+
+    /** Seedream 5 Lite image-to-image (Kie.ai): quality high */
+    case SEEDREAM_5_LITE_I2I_HIGH = 'seedream/5-lite-image-to-image-high';
+
+    /** FLUX.1 Kontext (Kie.ai): Pro tier */
+    case FLUX1_KONTEXT_PRO = 'flux1-kontext-pro';
+
+    /** FLUX.1 Kontext (Kie.ai): Max tier */
+    case FLUX1_KONTEXT_MAX = 'flux1-kontext-max';
+
+    /** Wan 2.7 Image Pro (Kie.ai): 1K resolution */
+    case WAN_27_IMAGE_PRO_1K = 'wan/2-7-image-pro-1k';
+
+    /** Wan 2.7 Image Pro (Kie.ai): 2K resolution */
+    case WAN_27_IMAGE_PRO_2K = 'wan/2-7-image-pro-2k';
+
+    /** Wan 2.7 Image Pro (Kie.ai): 4K resolution */
+    case WAN_27_IMAGE_PRO_4K = 'wan/2-7-image-pro-4k';
 
     // Fall AI video to video
     case VIDEO_UPSCALER = 'video-upscaler';
@@ -878,6 +966,7 @@ enum EntityEnum: string
             self::GEMINI_TEXT_EMBEDDING_004      => __('Gemini Text Embeding 004'),
             self::GEMINI_3_PRO_PREVIEW             => __('Gemini 3 Pro Preview The most intelligent model family to date, built on a foundation of state-of-the-art reasoning.'),
             self::GEMINI_3_1_PRO_PREVIEW           => __('Gemini 3.1 Pro Preview Refined performance and reliability, thinking, multimodal, function calling, structured outputs.'),
+            self::GEMINI_3_5_FLASH                 => __('Gemini 3.5 Flash Most intelligent model built for speed, combining frontier intelligence with superior search and grounding.'),
             self::GEMINI_2_5_FLASH_PREVIEW_05_20   => __('Gemini 2.5 Flash Preview 05-20 Adaptive thinking, cost efficiency'),
             self::GEMINI_2_5_PRO                   => __('Gemini 2.5 Pro Preview Enhanced thinking and reasoning, multimodal understanding, advanced coding, and more'),
             self::GEMINI_DEEP_RESEARCH             => __('Gemini Deep Research (Multi-step web research with detailed reports)'),
@@ -891,6 +980,7 @@ enum EntityEnum: string
             // Deepseek
             self::DEEPSEEK_CHAT     => __('Deepseek Chat'),
             self::DEEPSEEK_REASONER => __('Deepseek DeepSeek-R1'),
+            self::DEEPSEEK_V4_PRO   => __('DeepSeek V4 Pro Frontier intelligence with thinking mode, tool calls, and multimodal input.'),
             // Unsplash
             self::UNSPLASH => __('Unsplash for AI Article Wizard'),
             // Pexels
@@ -923,8 +1013,23 @@ enum EntityEnum: string
             // GPT Image 1.5 image-to-image (Kie.ai)
             self::GPT_IMAGE_15_I2I_MEDIUM => __('GPT Image (Medium)'),
             self::GPT_IMAGE_15_I2I_HIGH   => __('GPT Image (High)'),
-            self::GPT_IMAGE_15_T2I_MEDIUM => __('GPT Image T2I (Medium)'),
-            self::GPT_IMAGE_15_T2I_HIGH   => __('GPT Image T2I (High)'),
+            self::GPT_IMAGE_15_T2I_MEDIUM => __('GPT Image Text to Image (Medium)'),
+            self::GPT_IMAGE_15_T2I_HIGH   => __('GPT Image Text to Image (High)'),
+            self::GPT_IMAGE_2_T2I_1K      => __('GPT Image 2 Text to Image 1K'),
+            self::GPT_IMAGE_2_T2I_2K      => __('GPT Image 2 Text to Image 2K'),
+            self::GPT_IMAGE_2_T2I_4K      => __('GPT Image 2 Text to Image 4K'),
+            self::GPT_IMAGE_2_I2I_1K      => __('GPT Image 2 Image to Image 1K'),
+            self::GPT_IMAGE_2_I2I_2K      => __('GPT Image 2 Image to Image 2K'),
+            self::GPT_IMAGE_2_I2I_4K      => __('GPT Image 2 Image to Image 4K'),
+            self::SEEDREAM_5_LITE_T2I_BASIC => __('Seedream 5 Lite Text to Image (Basic)'),
+            self::SEEDREAM_5_LITE_T2I_HIGH  => __('Seedream 5 Lite Text to Image (High)'),
+            self::SEEDREAM_5_LITE_I2I_BASIC => __('Seedream 5 Lite Image to Image (Basic)'),
+            self::SEEDREAM_5_LITE_I2I_HIGH  => __('Seedream 5 Lite Image to Image (High)'),
+            self::FLUX1_KONTEXT_PRO         => __('FLUX.1 Kontext Pro'),
+            self::FLUX1_KONTEXT_MAX         => __('FLUX.1 Kontext Max'),
+            self::WAN_27_IMAGE_PRO_1K       => __('Wan 2.7 Image Pro 1K'),
+            self::WAN_27_IMAGE_PRO_2K       => __('Wan 2.7 Image Pro 2K'),
+            self::WAN_27_IMAGE_PRO_4K       => __('Wan 2.7 Image Pro 4K'),
             // X AI
             self::GROK_2_1212                 => __('Grok 2 1212'),
             self::GROK_2_VISION_1212          => __('Grok 2 Vision 1212'),
@@ -1065,6 +1170,31 @@ enum EntityEnum: string
             self::WAN_2_6_V2V_5S_1080P                  => __('Wan 2.6 Video to Video - 5s - 1080p'),
             self::WAN_2_6_V2V_10S_720P                  => __('Wan 2.6 Video to Video - 10s - 720p'),
             self::WAN_2_6_V2V_10S_1080P                 => __('Wan 2.6 Video to Video - 10s - 1080p'),
+            self::WAN_2_7_TEXT_TO_VIDEO                  => __('Wan 2.7 Text to Video'),
+            self::WAN_2_7_TEXT_TO_VIDEO_720P             => __('Wan 2.7 Text to Video - 720p'),
+            self::WAN_2_7_TEXT_TO_VIDEO_1080P            => __('Wan 2.7 Text to Video - 1080p'),
+            self::WAN_2_7_IMAGE_TO_VIDEO                 => __('Wan 2.7 Image to Video'),
+            self::WAN_2_7_IMAGE_TO_VIDEO_720P            => __('Wan 2.7 Image to Video - 720p'),
+            self::WAN_2_7_IMAGE_TO_VIDEO_1080P           => __('Wan 2.7 Image to Video - 1080p'),
+            self::WAN_2_7_R2V                            => __('Wan 2.7 Reference to Video'),
+            self::WAN_2_7_R2V_720P                       => __('Wan 2.7 Reference to Video - 720p'),
+            self::WAN_2_7_R2V_1080P                      => __('Wan 2.7 Reference to Video - 1080p'),
+            self::WAN_2_7_VIDEO_EDIT                     => __('Wan 2.7 Video Edit'),
+            self::WAN_2_7_VIDEO_EDIT_720P                => __('Wan 2.7 Video Edit - 720p'),
+            self::WAN_2_7_VIDEO_EDIT_1080P               => __('Wan 2.7 Video Edit - 1080p'),
+            self::GEMINI_OMNI_VIDEO                      => __('Gemini Omni Video'),
+            self::GEMINI_OMNI_VIDEO_4S_720P              => __('Gemini Omni Video - 4s - 720p'),
+            self::GEMINI_OMNI_VIDEO_4S_1080P             => __('Gemini Omni Video - 4s - 1080p'),
+            self::GEMINI_OMNI_VIDEO_4S_4K                => __('Gemini Omni Video - 4s - 4k'),
+            self::GEMINI_OMNI_VIDEO_6S_720P              => __('Gemini Omni Video - 6s - 720p'),
+            self::GEMINI_OMNI_VIDEO_6S_1080P             => __('Gemini Omni Video - 6s - 1080p'),
+            self::GEMINI_OMNI_VIDEO_6S_4K                => __('Gemini Omni Video - 6s - 4k'),
+            self::GEMINI_OMNI_VIDEO_8S_720P              => __('Gemini Omni Video - 8s - 720p'),
+            self::GEMINI_OMNI_VIDEO_8S_1080P             => __('Gemini Omni Video - 8s - 1080p'),
+            self::GEMINI_OMNI_VIDEO_8S_4K                => __('Gemini Omni Video - 8s - 4k'),
+            self::GEMINI_OMNI_VIDEO_10S_720P             => __('Gemini Omni Video - 10s - 720p'),
+            self::GEMINI_OMNI_VIDEO_10S_1080P            => __('Gemini Omni Video - 10s - 1080p'),
+            self::GEMINI_OMNI_VIDEO_10S_4K               => __('Gemini Omni Video - 10s - 4k'),
             self::BYTEDANCE_V1_PRO_IMAGE_TO_VIDEO       => __('Bytedance V1 Pro Image to Video'),
             self::BYTEDANCE_V1_PRO_ITV_5S_480P          => __('Bytedance V1 Pro Image to Video - 5s - 480p'),
             self::BYTEDANCE_V1_PRO_ITV_5S_720P          => __('Bytedance V1 Pro Image to Video - 5s - 720p'),
@@ -1122,6 +1252,18 @@ enum EntityEnum: string
             self::RUNWAY_ITV_5S_720P   => __('Runway Image to Video - 5s - 720p'),
             self::RUNWAY_ITV_5S_1080P  => __('Runway Image to Video - 5s - 1080p'),
             self::RUNWAY_ITV_10S_720P  => __('Runway Image to Video - 10s - 720p'),
+            self::HAPPYHORSE_TEXT_TO_VIDEO              => __('HappyHorse Text to Video'),
+            self::HAPPYHORSE_TEXT_TO_VIDEO_720P         => __('HappyHorse Text to Video - 720p'),
+            self::HAPPYHORSE_TEXT_TO_VIDEO_1080P        => __('HappyHorse Text to Video - 1080p'),
+            self::HAPPYHORSE_IMAGE_TO_VIDEO             => __('HappyHorse Image to Video'),
+            self::HAPPYHORSE_IMAGE_TO_VIDEO_720P        => __('HappyHorse Image to Video - 720p'),
+            self::HAPPYHORSE_IMAGE_TO_VIDEO_1080P       => __('HappyHorse Image to Video - 1080p'),
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO         => __('HappyHorse Reference to Video'),
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO_720P    => __('HappyHorse Reference to Video - 720p'),
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO_1080P   => __('HappyHorse Reference to Video - 1080p'),
+            self::HAPPYHORSE_VIDEO_EDIT                   => __('HappyHorse Video Edit'),
+            self::HAPPYHORSE_VIDEO_EDIT_720P            => __('HappyHorse Video Edit - 720p'),
+            self::HAPPYHORSE_VIDEO_EDIT_1080P           => __('HappyHorse Video Edit - 1080p'),
             self::HAIPER                                 => __('Haiper'),
             self::MINIMAX                                => __('Minimax'),
             self::VIDEO_UPSCALER                         => __('Video Upscaler'),
@@ -1279,7 +1421,7 @@ enum EntityEnum: string
             self::VOYAGE_LARGE_2,
             self::VOYAGE_CODE_2 => EngineEnum::ANTHROPIC,
             // Deepseek
-            self::DEEPSEEK_CHAT, self::DEEPSEEK_REASONER => EngineEnum::DEEP_SEEK,
+            self::DEEPSEEK_CHAT, self::DEEPSEEK_REASONER, self::DEEPSEEK_V4_PRO => EngineEnum::DEEP_SEEK,
             // Clipdrop
             self::CLIPDROP => EngineEnum::CLIPDROP,
             // Novita
@@ -1297,6 +1439,7 @@ enum EntityEnum: string
             // Gemini
             self::GEMINI_3_PRO_PREVIEW,
             self::GEMINI_3_1_PRO_PREVIEW,
+            self::GEMINI_3_5_FLASH,
             self::GEMINI_2_5_FLASH_PREVIEW_05_20,
             self::GEMINI_2_5_PRO,
             self::GEMINI_DEEP_RESEARCH,
@@ -1361,6 +1504,14 @@ enum EntityEnum: string
             self::WAN_2_6_TEXT_TO_VIDEO, self::WAN_2_6_TTV_5S_720P, self::WAN_2_6_TTV_5S_1080P, self::WAN_2_6_TTV_10S_720P, self::WAN_2_6_TTV_10S_1080P, self::WAN_2_6_TTV_15S_720P, self::WAN_2_6_TTV_15S_1080P,
             self::WAN_2_6_IMAGE_TO_VIDEO, self::WAN_2_6_ITV_5S_720P, self::WAN_2_6_ITV_5S_1080P, self::WAN_2_6_ITV_10S_720P, self::WAN_2_6_ITV_10S_1080P, self::WAN_2_6_ITV_15S_720P, self::WAN_2_6_ITV_15S_1080P,
             self::WAN_2_6_VIDEO_TO_VIDEO, self::WAN_2_6_V2V_5S_720P, self::WAN_2_6_V2V_5S_1080P, self::WAN_2_6_V2V_10S_720P, self::WAN_2_6_V2V_10S_1080P,
+            self::WAN_2_7_TEXT_TO_VIDEO, self::WAN_2_7_TEXT_TO_VIDEO_720P, self::WAN_2_7_TEXT_TO_VIDEO_1080P,
+            self::WAN_2_7_IMAGE_TO_VIDEO, self::WAN_2_7_IMAGE_TO_VIDEO_720P, self::WAN_2_7_IMAGE_TO_VIDEO_1080P,
+            self::WAN_2_7_R2V, self::WAN_2_7_R2V_720P, self::WAN_2_7_R2V_1080P,
+            self::WAN_2_7_VIDEO_EDIT, self::WAN_2_7_VIDEO_EDIT_720P, self::WAN_2_7_VIDEO_EDIT_1080P,
+            self::GEMINI_OMNI_VIDEO, self::GEMINI_OMNI_VIDEO_4S_720P, self::GEMINI_OMNI_VIDEO_4S_1080P, self::GEMINI_OMNI_VIDEO_4S_4K,
+            self::GEMINI_OMNI_VIDEO_6S_720P, self::GEMINI_OMNI_VIDEO_6S_1080P, self::GEMINI_OMNI_VIDEO_6S_4K,
+            self::GEMINI_OMNI_VIDEO_8S_720P, self::GEMINI_OMNI_VIDEO_8S_1080P, self::GEMINI_OMNI_VIDEO_8S_4K,
+            self::GEMINI_OMNI_VIDEO_10S_720P, self::GEMINI_OMNI_VIDEO_10S_1080P, self::GEMINI_OMNI_VIDEO_10S_4K,
             self::BYTEDANCE_V1_PRO_IMAGE_TO_VIDEO, self::BYTEDANCE_V1_PRO_ITV_5S_480P, self::BYTEDANCE_V1_PRO_ITV_5S_720P, self::BYTEDANCE_V1_PRO_ITV_5S_1080P, self::BYTEDANCE_V1_PRO_ITV_10S_480P, self::BYTEDANCE_V1_PRO_ITV_10S_720P, self::BYTEDANCE_V1_PRO_ITV_10S_1080P,
             self::BYTEDANCE_V1_PRO_FAST_IMAGE_TO_VIDEO, self::BYTEDANCE_V1_PRO_FAST_ITV_5S_720P, self::BYTEDANCE_V1_PRO_FAST_ITV_5S_1080P, self::BYTEDANCE_V1_PRO_FAST_ITV_10S_720P, self::BYTEDANCE_V1_PRO_FAST_ITV_10S_1080P,
             self::BYTEDANCE_V1_PRO_TEXT_TO_VIDEO, self::BYTEDANCE_V1_PRO_TTV_5S_480P, self::BYTEDANCE_V1_PRO_TTV_5S_720P, self::BYTEDANCE_V1_PRO_TTV_5S_1080P, self::BYTEDANCE_V1_PRO_TTV_10S_480P, self::BYTEDANCE_V1_PRO_TTV_10S_720P, self::BYTEDANCE_V1_PRO_TTV_10S_1080P,
@@ -1375,7 +1526,11 @@ enum EntityEnum: string
             self::MJ_API_IMAGE_TO_VIDEO, self::MJ_API_FAST,
             self::RUNWAY_TEXT_TO_VIDEO, self::RUNWAY_TTV_5S_720P, self::RUNWAY_TTV_5S_1080P, self::RUNWAY_TTV_10S_720P,
             self::RUNWAY_IMAGE_TO_VIDEO, self::RUNWAY_ITV_5S_720P, self::RUNWAY_ITV_5S_1080P, self::RUNWAY_ITV_10S_720P,
-            self::HAIPER, self::MINIMAX, self::PYXAL, self::GPT_IMAGE_15_I2I_MEDIUM, self::GPT_IMAGE_15_I2I_HIGH, self::GPT_IMAGE_15_T2I_MEDIUM, self::GPT_IMAGE_15_T2I_HIGH, self::IDEOGRAM_V3_T2I_TURBO, self::IDEOGRAM_V3_T2I_BALANCED, self::IDEOGRAM_V3_T2I_QUALITY,
+            self::HAPPYHORSE_TEXT_TO_VIDEO, self::HAPPYHORSE_TEXT_TO_VIDEO_720P, self::HAPPYHORSE_TEXT_TO_VIDEO_1080P,
+            self::HAPPYHORSE_IMAGE_TO_VIDEO, self::HAPPYHORSE_IMAGE_TO_VIDEO_720P, self::HAPPYHORSE_IMAGE_TO_VIDEO_1080P,
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO, self::HAPPYHORSE_REFERENCE_TO_VIDEO_720P, self::HAPPYHORSE_REFERENCE_TO_VIDEO_1080P,
+            self::HAPPYHORSE_VIDEO_EDIT, self::HAPPYHORSE_VIDEO_EDIT_720P, self::HAPPYHORSE_VIDEO_EDIT_1080P,
+            self::HAIPER, self::MINIMAX, self::PYXAL, self::GPT_IMAGE_15_I2I_MEDIUM, self::GPT_IMAGE_15_I2I_HIGH, self::GPT_IMAGE_15_T2I_MEDIUM, self::GPT_IMAGE_15_T2I_HIGH, self::GPT_IMAGE_2_T2I_1K, self::GPT_IMAGE_2_T2I_2K, self::GPT_IMAGE_2_T2I_4K, self::GPT_IMAGE_2_I2I_1K, self::GPT_IMAGE_2_I2I_2K, self::GPT_IMAGE_2_I2I_4K, self::SEEDREAM_5_LITE_T2I_BASIC, self::SEEDREAM_5_LITE_T2I_HIGH, self::SEEDREAM_5_LITE_I2I_BASIC, self::SEEDREAM_5_LITE_I2I_HIGH, self::FLUX1_KONTEXT_PRO, self::FLUX1_KONTEXT_MAX, self::WAN_27_IMAGE_PRO_1K, self::WAN_27_IMAGE_PRO_2K, self::WAN_27_IMAGE_PRO_4K, self::IDEOGRAM_V3_T2I_TURBO, self::IDEOGRAM_V3_T2I_BALANCED, self::IDEOGRAM_V3_T2I_QUALITY,
             self::FAL_SORA2_I2V_720_4S, self::FAL_SORA2_I2V_720_8S, self::FAL_SORA2_I2V_720_12S,
             self::FAL_SORA2_TTV_720_4S, self::FAL_SORA2_TTV_720_8S, self::FAL_SORA2_TTV_720_12S,
             self::FAL_SORA2_PRO_I2V_720_4S, self::FAL_SORA2_PRO_I2V_720_8S, self::FAL_SORA2_PRO_I2V_720_12S,
@@ -1562,6 +1717,7 @@ enum EntityEnum: string
             // Gemini
             self::GEMINI_3_PRO_PREVIEW             => Gemini\Gemini3ProPreviewDriver::class,
             self::GEMINI_3_1_PRO_PREVIEW           => Gemini\Gemini31ProPreviewDriver::class,
+            self::GEMINI_3_5_FLASH                 => Gemini\Gemini35FlashDriver::class,
             self::GEMINI_2_5_FLASH_PREVIEW_05_20   => Gemini\Gemini25FlashPreview0417Driver::class,
             self::GEMINI_2_5_PRO                   => Gemini\Gemini25ProExp0325Driver::class,
             self::GEMINI_DEEP_RESEARCH             => Gemini\GeminiDeepResearchDriver::class,
@@ -1575,6 +1731,7 @@ enum EntityEnum: string
             // Deepseek
             self::DEEPSEEK_CHAT     => Deepseek\DeepseekChatDriver::class,
             self::DEEPSEEK_REASONER => Deepseek\DeepseekReasonerDriver::class,
+            self::DEEPSEEK_V4_PRO   => Deepseek\DeepseekV4ProDriver::class,
             // Others
             self::CLIPDROP                 => ClipDropDriver::class,
             self::NOVITA                   => NovitaDriver::class,
@@ -1685,6 +1842,21 @@ enum EntityEnum: string
             self::GPT_IMAGE_15_I2I_HIGH                 => FalAI\GptImage15I2IHighDriver::class,
             self::GPT_IMAGE_15_T2I_MEDIUM               => FalAI\GptImage15T2IMediumDriver::class,
             self::GPT_IMAGE_15_T2I_HIGH                 => FalAI\GptImage15T2IHighDriver::class,
+            self::GPT_IMAGE_2_T2I_1K                    => FalAI\GptImage2T2I1kDriver::class,
+            self::GPT_IMAGE_2_T2I_2K                    => FalAI\GptImage2T2I2kDriver::class,
+            self::GPT_IMAGE_2_T2I_4K                    => FalAI\GptImage2T2I4kDriver::class,
+            self::GPT_IMAGE_2_I2I_1K                    => FalAI\GptImage2I2I1kDriver::class,
+            self::GPT_IMAGE_2_I2I_2K                    => FalAI\GptImage2I2I2kDriver::class,
+            self::GPT_IMAGE_2_I2I_4K                    => FalAI\GptImage2I2I4kDriver::class,
+            self::SEEDREAM_5_LITE_T2I_BASIC               => FalAI\Seedream5LiteT2IBasicDriver::class,
+            self::SEEDREAM_5_LITE_T2I_HIGH                => FalAI\Seedream5LiteT2IHighDriver::class,
+            self::SEEDREAM_5_LITE_I2I_BASIC               => FalAI\Seedream5LiteI2IBasicDriver::class,
+            self::SEEDREAM_5_LITE_I2I_HIGH                => FalAI\Seedream5LiteI2IHighDriver::class,
+            self::FLUX1_KONTEXT_PRO                        => FalAI\Flux1KontextProDriver::class,
+            self::FLUX1_KONTEXT_MAX                        => FalAI\Flux1KontextMaxDriver::class,
+            self::WAN_27_IMAGE_PRO_1K                      => FalAI\Wan27ImagePro1kDriver::class,
+            self::WAN_27_IMAGE_PRO_2K                      => FalAI\Wan27ImagePro2kDriver::class,
+            self::WAN_27_IMAGE_PRO_4K                      => FalAI\Wan27ImagePro4kDriver::class,
             self::FLUX_PRO_1_1                           => FalAI\FluxPro11Driver::class,
             self::FLUX_REALISM                           => FalAI\FluxRealismDriver::class,
             self::FLUX_SCHNELL                           => FalAI\FluxSchnellDriver::class,
@@ -1752,6 +1924,31 @@ enum EntityEnum: string
             self::WAN_2_6_V2V_5S_1080P                  => FalAI\Wan26\Granular\Wan26V2V5s1080pDriver::class,
             self::WAN_2_6_V2V_10S_720P                  => FalAI\Wan26\Granular\Wan26V2V10s720pDriver::class,
             self::WAN_2_6_V2V_10S_1080P                 => FalAI\Wan26\Granular\Wan26V2V10s1080pDriver::class,
+            self::WAN_2_7_TEXT_TO_VIDEO                  => FalAI\Wan27\Wan27TextToVideoDriver::class,
+            self::WAN_2_7_TEXT_TO_VIDEO_720P             => FalAI\Wan27\Granular\Wan27TextToVideo720pDriver::class,
+            self::WAN_2_7_TEXT_TO_VIDEO_1080P            => FalAI\Wan27\Granular\Wan27TextToVideo1080pDriver::class,
+            self::WAN_2_7_IMAGE_TO_VIDEO                 => FalAI\Wan27\Wan27ImageToVideoDriver::class,
+            self::WAN_2_7_IMAGE_TO_VIDEO_720P            => FalAI\Wan27\Granular\Wan27ImageToVideo720pDriver::class,
+            self::WAN_2_7_IMAGE_TO_VIDEO_1080P           => FalAI\Wan27\Granular\Wan27ImageToVideo1080pDriver::class,
+            self::WAN_2_7_R2V                            => FalAI\Wan27\Wan27R2VDriver::class,
+            self::WAN_2_7_R2V_720P                       => FalAI\Wan27\Granular\Wan27R2V720pDriver::class,
+            self::WAN_2_7_R2V_1080P                      => FalAI\Wan27\Granular\Wan27R2V1080pDriver::class,
+            self::WAN_2_7_VIDEO_EDIT                     => FalAI\Wan27\Wan27VideoEditDriver::class,
+            self::WAN_2_7_VIDEO_EDIT_720P                => FalAI\Wan27\Granular\Wan27VideoEdit720pDriver::class,
+            self::WAN_2_7_VIDEO_EDIT_1080P               => FalAI\Wan27\Granular\Wan27VideoEdit1080pDriver::class,
+            self::GEMINI_OMNI_VIDEO                      => FalAI\GeminiOmni\GeminiOmniVideoDriver::class,
+            self::GEMINI_OMNI_VIDEO_4S_720P              => FalAI\GeminiOmni\Granular\GeminiOmniVideo4s720pDriver::class,
+            self::GEMINI_OMNI_VIDEO_4S_1080P             => FalAI\GeminiOmni\Granular\GeminiOmniVideo4s1080pDriver::class,
+            self::GEMINI_OMNI_VIDEO_4S_4K                => FalAI\GeminiOmni\Granular\GeminiOmniVideo4s4kDriver::class,
+            self::GEMINI_OMNI_VIDEO_6S_720P              => FalAI\GeminiOmni\Granular\GeminiOmniVideo6s720pDriver::class,
+            self::GEMINI_OMNI_VIDEO_6S_1080P             => FalAI\GeminiOmni\Granular\GeminiOmniVideo6s1080pDriver::class,
+            self::GEMINI_OMNI_VIDEO_6S_4K                => FalAI\GeminiOmni\Granular\GeminiOmniVideo6s4kDriver::class,
+            self::GEMINI_OMNI_VIDEO_8S_720P              => FalAI\GeminiOmni\Granular\GeminiOmniVideo8s720pDriver::class,
+            self::GEMINI_OMNI_VIDEO_8S_1080P             => FalAI\GeminiOmni\Granular\GeminiOmniVideo8s1080pDriver::class,
+            self::GEMINI_OMNI_VIDEO_8S_4K                => FalAI\GeminiOmni\Granular\GeminiOmniVideo8s4kDriver::class,
+            self::GEMINI_OMNI_VIDEO_10S_720P             => FalAI\GeminiOmni\Granular\GeminiOmniVideo10s720pDriver::class,
+            self::GEMINI_OMNI_VIDEO_10S_1080P            => FalAI\GeminiOmni\Granular\GeminiOmniVideo10s1080pDriver::class,
+            self::GEMINI_OMNI_VIDEO_10S_4K               => FalAI\GeminiOmni\Granular\GeminiOmniVideo10s4kDriver::class,
             self::BYTEDANCE_V1_PRO_IMAGE_TO_VIDEO       => FalAI\BytedanceV1ProImageToVideoDriver::class,
             self::BYTEDANCE_V1_PRO_ITV_5S_480P          => FalAI\BytedanceV1Pro\Granular\BytedanceV1ProItv5s480pDriver::class,
             self::BYTEDANCE_V1_PRO_ITV_5S_720P          => FalAI\BytedanceV1Pro\Granular\BytedanceV1ProItv5s720pDriver::class,
@@ -1804,6 +2001,18 @@ enum EntityEnum: string
             self::RUNWAY_ITV_5S_720P   => FalAI\Runway\RunwayITV5s720pDriver::class,
             self::RUNWAY_ITV_5S_1080P  => FalAI\Runway\RunwayITV5s1080pDriver::class,
             self::RUNWAY_ITV_10S_720P  => FalAI\Runway\RunwayITV10s720pDriver::class,
+            self::HAPPYHORSE_TEXT_TO_VIDEO              => FalAI\Happyhorse\HappyhorseTextToVideoDriver::class,
+            self::HAPPYHORSE_TEXT_TO_VIDEO_720P         => FalAI\Happyhorse\Granular\HappyhorseTextToVideo720pDriver::class,
+            self::HAPPYHORSE_TEXT_TO_VIDEO_1080P        => FalAI\Happyhorse\Granular\HappyhorseTextToVideo1080pDriver::class,
+            self::HAPPYHORSE_IMAGE_TO_VIDEO             => FalAI\Happyhorse\HappyhorseImageToVideoDriver::class,
+            self::HAPPYHORSE_IMAGE_TO_VIDEO_720P        => FalAI\Happyhorse\Granular\HappyhorseImageToVideo720pDriver::class,
+            self::HAPPYHORSE_IMAGE_TO_VIDEO_1080P       => FalAI\Happyhorse\Granular\HappyhorseImageToVideo1080pDriver::class,
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO         => FalAI\Happyhorse\HappyhorseReferenceToVideoDriver::class,
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO_720P    => FalAI\Happyhorse\Granular\HappyhorseReferenceToVideo720pDriver::class,
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO_1080P   => FalAI\Happyhorse\Granular\HappyhorseReferenceToVideo1080pDriver::class,
+            self::HAPPYHORSE_VIDEO_EDIT                   => FalAI\Happyhorse\HappyhorseVideoEditDriver::class,
+            self::HAPPYHORSE_VIDEO_EDIT_720P            => FalAI\Happyhorse\Granular\HappyhorseVideoEdit720pDriver::class,
+            self::HAPPYHORSE_VIDEO_EDIT_1080P           => FalAI\Happyhorse\Granular\HappyhorseVideoEdit1080pDriver::class,
             self::HAIPER                                 => FalAI\HaiperDriver::class,
             self::MINIMAX                                => FalAI\MinimaxDriver::class,
             self::VIDEO_UPSCALER                         => FalAI\VideoUpscalerDriver::class,
@@ -1956,6 +2165,7 @@ enum EntityEnum: string
             // Deepseek
             self::DEEPSEEK_CHAT     => 0.00000147,
             self::DEEPSEEK_REASONER => 0.00000292,
+            self::DEEPSEEK_V4_PRO   => 0.00000876,
 
             // Others
             self::CLIPDROP        => 0.5,
@@ -1978,6 +2188,7 @@ enum EntityEnum: string
             self::GEMINI_TEXT_EMBEDDING_004      => 0.00001,
             self::GEMINI_3_PRO_PREVIEW             => 0.0001197,
             self::GEMINI_3_1_PRO_PREVIEW           => 0.0001197,
+            self::GEMINI_3_5_FLASH                 => 0.00000798,
             self::GEMINI_2_5_FLASH_PREVIEW_05_20   => 0.00000333,
             self::GEMINI_2_5_PRO                   => 0.00001333,
             self::GEMINI_DEEP_RESEARCH             => 0.00001333,
@@ -2024,6 +2235,21 @@ enum EntityEnum: string
             self::GPT_IMAGE_15_I2I_HIGH   => 0.04,
             self::GPT_IMAGE_15_T2I_MEDIUM => 0.02,
             self::GPT_IMAGE_15_T2I_HIGH   => 0.04,
+            self::GPT_IMAGE_2_T2I_1K      => 0.015,
+            self::GPT_IMAGE_2_T2I_2K      => 0.025,
+            self::GPT_IMAGE_2_T2I_4K      => 0.04,
+            self::GPT_IMAGE_2_I2I_1K      => 0.015,
+            self::GPT_IMAGE_2_I2I_2K      => 0.025,
+            self::GPT_IMAGE_2_I2I_4K      => 0.04,
+            self::SEEDREAM_5_LITE_T2I_BASIC => 0.0275,
+            self::SEEDREAM_5_LITE_T2I_HIGH  => 0.0275,
+            self::SEEDREAM_5_LITE_I2I_BASIC => 0.0275,
+            self::SEEDREAM_5_LITE_I2I_HIGH  => 0.0275,
+            self::FLUX1_KONTEXT_PRO         => 0.025,
+            self::FLUX1_KONTEXT_MAX         => 0.05,
+            self::WAN_27_IMAGE_PRO_1K       => 0.04,
+            self::WAN_27_IMAGE_PRO_2K       => 0.06,
+            self::WAN_27_IMAGE_PRO_4K       => 0.08,
             self::IDEOGRAM_V3_T2I_TURBO   => 0.0175,
             self::IDEOGRAM_V3_T2I_BALANCED => 0.035,
             self::IDEOGRAM_V3_T2I_QUALITY => 0.05,
@@ -2132,6 +2358,19 @@ enum EntityEnum: string
             self::WAN_2_6_ITV_15S_720P, self::WAN_2_6_ITV_15S_1080P => 1.05,
             self::WAN_2_6_VIDEO_TO_VIDEO, self::WAN_2_6_V2V_5S_720P, self::WAN_2_6_V2V_5S_1080P => 0.35,
             self::WAN_2_6_V2V_10S_720P, self::WAN_2_6_V2V_10S_1080P => 0.70,
+            self::WAN_2_7_TEXT_TO_VIDEO, self::WAN_2_7_TEXT_TO_VIDEO_720P,
+            self::WAN_2_7_IMAGE_TO_VIDEO, self::WAN_2_7_IMAGE_TO_VIDEO_720P,
+            self::WAN_2_7_R2V, self::WAN_2_7_R2V_720P,
+            self::WAN_2_7_VIDEO_EDIT, self::WAN_2_7_VIDEO_EDIT_720P => 0.08,
+            self::WAN_2_7_TEXT_TO_VIDEO_1080P, self::WAN_2_7_IMAGE_TO_VIDEO_1080P, self::WAN_2_7_R2V_1080P, self::WAN_2_7_VIDEO_EDIT_1080P => 0.12,
+            self::GEMINI_OMNI_VIDEO, self::GEMINI_OMNI_VIDEO_4S_720P, self::GEMINI_OMNI_VIDEO_4S_1080P => 0.225,
+            self::GEMINI_OMNI_VIDEO_6S_720P, self::GEMINI_OMNI_VIDEO_6S_1080P => 0.30,
+            self::GEMINI_OMNI_VIDEO_8S_720P, self::GEMINI_OMNI_VIDEO_8S_1080P => 0.375,
+            self::GEMINI_OMNI_VIDEO_10S_720P, self::GEMINI_OMNI_VIDEO_10S_1080P => 0.45,
+            self::GEMINI_OMNI_VIDEO_4S_4K => 0.525,
+            self::GEMINI_OMNI_VIDEO_6S_4K => 0.60,
+            self::GEMINI_OMNI_VIDEO_8S_4K => 0.675,
+            self::GEMINI_OMNI_VIDEO_10S_4K => 0.75,
             self::BYTEDANCE_V1_PRO_IMAGE_TO_VIDEO, self::BYTEDANCE_V1_PRO_ITV_5S_480P, self::BYTEDANCE_V1_PRO_ITV_5S_720P, self::BYTEDANCE_V1_PRO_ITV_5S_1080P => 0.30,
             self::BYTEDANCE_V1_PRO_ITV_10S_480P, self::BYTEDANCE_V1_PRO_ITV_10S_720P, self::BYTEDANCE_V1_PRO_ITV_10S_1080P => 0.60,
             self::BYTEDANCE_V1_LITE_IMAGE_TO_VIDEO, self::BYTEDANCE_V1_LITE_ITV_5S_480P, self::BYTEDANCE_V1_LITE_ITV_5S_720P, self::BYTEDANCE_V1_LITE_ITV_5S_1080P => 0.30,
@@ -2154,6 +2393,12 @@ enum EntityEnum: string
             self::MJ_API_IMAGE_TO_VIDEO => 0.30,
             self::RUNWAY_TEXT_TO_VIDEO, self::RUNWAY_TTV_5S_720P, self::RUNWAY_TTV_5S_1080P, self::RUNWAY_TTV_10S_720P,
             self::RUNWAY_IMAGE_TO_VIDEO, self::RUNWAY_ITV_5S_720P, self::RUNWAY_ITV_5S_1080P, self::RUNWAY_ITV_10S_720P => 0.15,
+            self::HAPPYHORSE_TEXT_TO_VIDEO, self::HAPPYHORSE_TEXT_TO_VIDEO_720P,
+            self::HAPPYHORSE_IMAGE_TO_VIDEO, self::HAPPYHORSE_IMAGE_TO_VIDEO_720P,
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO, self::HAPPYHORSE_REFERENCE_TO_VIDEO_720P,
+            self::HAPPYHORSE_VIDEO_EDIT, self::HAPPYHORSE_VIDEO_EDIT_720P => 0.14,
+            self::HAPPYHORSE_TEXT_TO_VIDEO_1080P, self::HAPPYHORSE_IMAGE_TO_VIDEO_1080P,
+            self::HAPPYHORSE_REFERENCE_TO_VIDEO_1080P, self::HAPPYHORSE_VIDEO_EDIT_1080P => 0.24,
             self::IDEOGRAM => 0.6,
             self::KLING_2_6_PRO_TTV, self::KLING_2_6_PRO_ITV => 1.4,
             self::KLING_2_6_PRO_MOTION_CONTROL      => 1.12,
@@ -2426,6 +2671,7 @@ enum EntityEnum: string
                 self::GPT_5_4_NANO,
                 self::DEEPSEEK_CHAT,
                 self::DEEPSEEK_REASONER,
+                self::DEEPSEEK_V4_PRO,
             ]
         };
     }

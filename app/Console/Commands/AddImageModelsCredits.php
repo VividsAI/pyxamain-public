@@ -36,10 +36,7 @@ class AddImageModelsCredits extends Command
                     $credits = $user->entity_credits ?? [];
                     $changed = false;
 
-                    $mjApiFastUnlimited = filter_var(
-                        data_get($credits, 'fal_ai.features/mj-api-fast.isUnlimited'),
-                        FILTER_VALIDATE_BOOLEAN
-                    );
+
 
                     foreach ($perModelCredits as $engine => $engineModels) {
                         $credits[$engine] ??= [];
@@ -56,12 +53,6 @@ class AddImageModelsCredits extends Command
                         }
                     }
 
-                    if ($mjApiFastUnlimited) {
-                        $credits['piapi'] ??= [];
-                        $credits['piapi']['midjourney'] ??= [];
-                        $credits['piapi']['midjourney']['isUnlimited'] = true;
-                        $changed = true;
-                    }
 
                     if ($changed && ! $dryRun) {
                         $user->updateQuietly([
@@ -86,44 +77,59 @@ class AddImageModelsCredits extends Command
     {
    
         return [
-            'piapi' => [
-              'midjourney'  => 28,
-            ],
+            // 'piapi' => [
+            //   'midjourney'  => 28,
+            // ],
             'fal_ai' => [
-                'flux/schnell' => 1,
-                'nano-banana' => 3,
-                'nano-banana-pro/1k' => 8,
-                'nano-banana-pro/2k' => 8,
-                'nano-banana-pro/4k' => 14,
-                'nano-banana-2/1k' => 5,
-                'nano-banana-2/2k' => 8,
-                'nano-banana-2/4k' => 12,
-                                'features/mj-api-fast' => 8,
-                'pyxal' => 1,
-                'imagen4' => 4,
+                // 'flux/schnell' => 1,
+                // 'nano-banana' => 3,
+                // 'nano-banana-pro/1k' => 8,
+                // 'nano-banana-pro/2k' => 8,
+                // 'nano-banana-pro/4k' => 14,
+                // 'nano-banana-2/1k' => 5,
+                // 'nano-banana-2/2k' => 8,
+                // 'nano-banana-2/4k' => 12,
+                //                 'features/mj-api-fast' => 8,
+                // 'pyxal' => 1,
+                // 'imagen4' => 4,
                 'gpt-image-1__5/medium' => 4,
                 'gpt-image-1__5/high' => 22,
                 'gpt-image-1__5-text-to-image/medium' => 4,
                 'gpt-image-1__5-text-to-image/high' => 22,
-                'ideogram/v3-text-to-image/TURBO' => 4,
-                'ideogram/v3-text-to-image/BALANCED' => 7,
-                'ideogram/v3-text-to-image/QUALITY' => 10,
-                'ideogram/character/turbo/1' => 12,
-                'ideogram/character/turbo/2' => 24,
-                'ideogram/character/turbo/3' => 36,
-                'ideogram/character/turbo/4' => 48,
-                'ideogram/character/balanced/1' => 18,
-                'ideogram/character/balanced/2' => 36,
-                'ideogram/character/balanced/3' => 54,
-                'ideogram/character/balanced/4' => 72,
-                'ideogram/character/quality/1' => 24,
-                'ideogram/character/quality/2' => 48,
-                'ideogram/character/quality/3' => 72,
-                'ideogram/character/quality/4' => 96,
-                'google/imagen4-fast/1' => 4,
-                'google/imagen4-fast/2' => 8,
-                'google/imagen4-fast/3' => 12,
-                'google/imagen4-fast/4' => 16,
+                'gpt-image-2-text-to-image-1k' => 3,
+                'gpt-image-2-text-to-image-2k' => 5,
+                'gpt-image-2-text-to-image-4k' => 8,
+                'gpt-image-2-image-to-image-1k' => 3,
+                'gpt-image-2-image-to-image-2k' => 5,
+                'gpt-image-2-image-to-image-4k' => 8,
+                'seedream/5-lite-text-to-image-basic' => 6,
+                'seedream/5-lite-text-to-image-high' => 6,
+                'seedream/5-lite-image-to-image-basic' => 6,
+                'seedream/5-lite-image-to-image-high' => 6,
+                'flux1-kontext-pro' => 4,
+                'flux1-kontext-max' => 8,
+                'wan/2-7-image-pro-1k' => 5,
+                'wan/2-7-image-pro-2k' => 5,
+                'wan/2-7-image-pro-4k' => 12,
+                // 'ideogram/v3-text-to-image/TURBO' => 4,
+                // 'ideogram/v3-text-to-image/BALANCED' => 7,
+                // 'ideogram/v3-text-to-image/QUALITY' => 10,
+                // 'ideogram/character/turbo/1' => 12,
+                // 'ideogram/character/turbo/2' => 24,
+                // 'ideogram/character/turbo/3' => 36,
+                // 'ideogram/character/turbo/4' => 48,
+                // 'ideogram/character/balanced/1' => 18,
+                // 'ideogram/character/balanced/2' => 36,
+                // 'ideogram/character/balanced/3' => 54,
+                // 'ideogram/character/balanced/4' => 72,
+                // 'ideogram/character/quality/1' => 24,
+                // 'ideogram/character/quality/2' => 48,
+                // 'ideogram/character/quality/3' => 72,
+                // 'ideogram/character/quality/4' => 96,
+                // 'google/imagen4-fast/1' => 4,
+                // 'google/imagen4-fast/2' => 8,
+                // 'google/imagen4-fast/3' => 12,
+                // 'google/imagen4-fast/4' => 16,
             ],
         ];
     }

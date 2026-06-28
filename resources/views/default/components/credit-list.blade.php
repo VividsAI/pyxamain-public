@@ -26,6 +26,11 @@
 		$base_class .= ' pe-12';
 		$modal_trigger_base_class .= ' absolute end-0 top-0 size-9 shrink-0 p-0 outline-heading-foreground/10 hover:bg-primary hover:text-primary-foreground';
 	}
+
+	if ($attributes->has('expanded-modal-trigger')) {
+		$base_class = str_replace('mx-2', 'mx-0 w-full min-w-0', $base_class);
+		$modal_trigger_base_class .= ' w-full min-w-0 justify-start gap-1.5 whitespace-nowrap rounded-xl !px-2.5 !py-2 text-[11px] leading-none font-medium !shadow-none hover:!translate-y-0 hover:!shadow-none';
+	}
 @endphp
 
 @if ($showType === 'directly')
@@ -220,6 +225,7 @@
 				@twMerge(
 					'static',
 					$modalTriggerPos === 'inline' ? '-mt-3' : '',
+					$attributes->has('expanded-modal-trigger') ? 'w-full' : '',
 					$attributes->get('class:modal')),
 			])
 			title="{{ __('Your Credit List') }}"
@@ -227,7 +233,7 @@
 		>
 			<x-slot:trigger
 				class="{{ @twMerge($modal_trigger_base_class, $attributes->get('class:modal-trigger')) }}"
-				variant="{{ $attributes->has('modal-trigger-variant') ? $attributes->get('modal-trigger-variant') : 'outline' }}"
+				variant="{{ $attributes->has('modal-trigger-variant') ? $attributes->get('modal-trigger-variant') : ($attributes->has('expanded-modal-trigger') ? 'ghost-shadow' : 'outline') }}"
 				disable-focus
 				@click="loadCredits{{ $random }}()"
 				title="{{ __('View Your Credits') }}"
@@ -236,7 +242,8 @@
 					{{ $trigger_label }}
 				@else
 					@if ($attributes->has('expanded-modal-trigger'))
-						{{ __('View Your Credits') }}
+						<x-tabler-coins class="size-3.5 shrink-0 opacity-80" />
+						<span class="whitespace-nowrap">{{ __('View Your Credits') }}</span>
 					@else
 						<x-tabler-eye class="size-4"/>
 					@endif

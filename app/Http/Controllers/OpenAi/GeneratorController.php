@@ -156,18 +156,26 @@ class GeneratorController extends Controller
         $chat_bot = $this->determineChatBot($chatParams['chatbot_front_model']);
         $default_ai_engine = $this->determineAiEngine($chat_bot, $chatParams['chatbot_front_model']);
 
-        $usePerplexityStream = $chatParams['realtime']
-            && setting('default_realtime') === 'perplexity'
-            && ! empty(setting('perplexity_key'))
+        $isPerplexityModel = ($chatParams['chatbot_front_model'] ?? '') === EntityEnum::PERPLEXITY->value
+            || $chat_bot === EntityEnum::PERPLEXITY->value;
+        $usePerplexityWebSearch = $chatParams['realtime'] && setting('default_realtime') === 'perplexity';
+        $usePerplexityStream = (
+            $usePerplexityWebSearch || $isPerplexityModel
+        ) && ! empty(setting('perplexity_key'))
             && ! $chatParams['contain_images'];
 
         if ($usePerplexityStream) {
-            $history = $this->buildChatHistory($chatParams, $message->user_openai_chat_id, true, $message->id);
+            $history = $this->buildChatHistory(
+                $chatParams,
+                $message->user_openai_chat_id,
+                $usePerplexityWebSearch,
+                $message->id
+            );
             if ($this->realtimeCreditsFailed) {
                 return $this->streamErrorResponse($message->id, __('Insufficient credits for realtime search. Please check your credits and try again.'));
             }
 
-            return $this->streamPerplexityRealtime($chatParams, $message, $history, $tempChatActive);
+            return $this->streamPerplexityRealtime($chatParams, $message, $history, $usePerplexityWebSearch);
         }
 
         $history = $this->buildChatHistory($chatParams, $message->user_openai_chat_id, false, $message->id);
@@ -514,7 +522,7 @@ class GeneratorController extends Controller
         }
 
         $history = $this->addFileOrInstructionsToHistory($history, $category, $chat_id, $chatParams['prompt'], $systemRole);
-        $history = $this->addPreviousMessagesToHistory($history, $chat, $chatParams['assistant']);
+        $history = $this->addPreviousMessagesToHistory($history, $chat, $chatParams['assistant'], $chatParams);
         $history = $this->checkBrandVoice($chatParams['chat_brand_voice'], $chatParams['brand_voice_prod'], $history);
 
         return $this->addCurrentPromptToHistory($history, $chatParams, $systemRole, $realtimePromptOnly);
@@ -814,7 +822,7 @@ class GeneratorController extends Controller
         return $category->instructions;
     }
 
-    private function addPreviousMessagesToHistory(array $history, $chat, $assistant): array
+    private function addPreviousMessagesToHistory(array $history, $chat, $assistant, array &$chatParams = []): array
     {
         $historyCharLimit = 100000;
         $batchSize = 20;
@@ -863,6 +871,7 @@ class GeneratorController extends Controller
         $selectedMessages = $selectedMessages->reverse()->values();
 
         $contain_images = $this->checkIfHistoryContainsImages($selectedMessages);
+      
         $count = count($selectedMessages);
 
         // Include even a single prior turn so context is not lost in short chats.
@@ -1017,11 +1026,12 @@ class GeneratorController extends Controller
     }
 
     /**
-     * Stream Perplexity API response in real time (no other LLM). Used when realtime + Perplexity is selected.
+     * Stream Perplexity API response in real time (no other LLM).
+     * Used when Perplexity is selected as the chat model, or when web search uses Perplexity.
      *
      * @throws GuzzleException
      */
-    private function streamPerplexityRealtime(array $chatParams, UserOpenaiChatMessage $message, array $history): StreamedResponse
+    private function streamPerplexityRealtime(array $chatParams, UserOpenaiChatMessage $message, array $history, bool $withWebSearch = true): StreamedResponse
     {
         $driver = EntityFacade::driver(EntityEnum::PERPLEXITY);
         $token = setting('perplexity_key') ?? ($this->settings_two->perplexity_api_key ?? null);
@@ -1033,7 +1043,7 @@ class GeneratorController extends Controller
         $this->streamService->prepareStreamEnvironment();
 
         $model = 'sonar-pro';
-        $historyMessages = $this->buildPerplexityMessagesForRealtimeStream($history);
+        $historyMessages = $this->buildPerplexityMessagesForRealtimeStream($history, $withWebSearch);
         $historyMessages = $this->sanitizePerplexityMessages($historyMessages, $chatParams['prompt'] ?? '');
 
         $client = new Client();
@@ -1048,10 +1058,12 @@ class GeneratorController extends Controller
             'stream'     => true,
             'max_tokens' => 4096,
         ];
-        $webSearchOptions = [];
-        $webSearchOptions['search_context_size'] = 'high';
-        $webSearchOptions['search_recency_filter'] = 'day';
-        $body['web_search_options'] = $webSearchOptions;
+        if ($withWebSearch) {
+            $body['web_search_options'] = [
+                'search_context_size'   => 'high',
+                'search_recency_filter' => 'day',
+            ];
+        }
 
         return response()->stream(function () use ($client, $headers, $body, $message, $driver) {
             $chat_id = $message->user_openai_chat_id;
@@ -1431,7 +1443,7 @@ class GeneratorController extends Controller
      * voice, and AIChatProMemory instructions on every realtime turn — surfacing as "context missing"
      * to the user.
      */
-    private function buildPerplexityMessagesForRealtimeStream(array $history): array
+    private function buildPerplexityMessagesForRealtimeStream(array $history, bool $withWebSearch = true): array
     {
         // Budget by characters, not message count, so we keep walking back when recent
         // turns are short and stop early when they're long.
@@ -1460,9 +1472,11 @@ class GeneratorController extends Controller
             ->values()
             ->all();
 
-        $realtimeDirective = 'Answer the user\'s latest question using web search. Be accurate and concise. '
-            . 'Use the prior conversation as context when interpreting follow-ups (pronouns like "it"/"that" '
+        $contextDirective = 'Use the prior conversation as context when interpreting follow-ups (pronouns like "it"/"that" '
             . 'or comparisons like "what about X" refer to earlier turns).';
+        $realtimeDirective = $withWebSearch
+            ? 'Answer the user\'s latest question using web search. Be accurate and concise. ' . $contextDirective
+            : 'Answer the user\'s latest question helpfully and accurately. ' . $contextDirective;
 
         $combinedSystem = empty($systemMessages)
             ? $realtimeDirective

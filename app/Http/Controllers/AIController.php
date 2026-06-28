@@ -43,6 +43,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use JsonException;
 use OpenAI;
+use OpenAI\Exceptions\ErrorException as OpenAIErrorException;
 use OpenAI\Laravel\Facades\OpenAI as FacadesOpenAI;
 use RuntimeException;
 use Throwable;
@@ -66,6 +67,9 @@ class AIController extends Controller
     private const UPLOAD_DISK = 'r2';
 
     private const RANDOM_STRING_LENGTH = 12;
+
+    /** OpenAI Whisper API max upload size (25 MB). */
+    private const WHISPER_MAX_FILE_SIZE_KB = 25600;
 
     public function __construct(BedrockRuntimeService $bedrockService)
     {
@@ -1296,11 +1300,11 @@ class AIController extends Controller
      */
     public function audioOutput($file, $post, $user): JsonResponse
     {
-        if (Helper::appIsDemo()) {
-            request()->validate([
-                'file' => 'max:51200', // 50MB
-            ]);
+        request()->validate([
+            'file' => 'required|file|max:' . self::WHISPER_MAX_FILE_SIZE_KB,
+        ]);
 
+        if (Helper::appIsDemo()) {
             $clientIp = Helper::getRequestIp();
             $rateLimiter = new RateLimiter('ai_speech_to_text_rate_limit', 1);
 
@@ -1330,11 +1334,34 @@ class AIController extends Controller
         $file->move($path, $file_name);
         $fullPath = $path . $file_name;
 
-        $response = FacadesOpenAI::audio()->transcribe([
-            'file'            => fopen($fullPath, 'rb'),
-            'model'           => EntityEnum::WHISPER_1->value,
-            'response_format' => 'verbose_json',
-        ]);
+        try {
+            $response = FacadesOpenAI::audio()->transcribe([
+                'file'            => fopen($fullPath, 'rb'),
+                'model'           => EntityEnum::WHISPER_1->value,
+                'response_format' => 'verbose_json',
+            ]);
+        } catch (OpenAIErrorException $e) {
+            @unlink($fullPath);
+
+            $message = str_contains($e->getMessage(), 'Maximum content size limit')
+                ? __('Audio file exceeds the 25 MB limit. Please upload a smaller file.')
+                : __('Speech to text failed. Please try again.');
+
+            return response()->json([
+                'status'  => 'error',
+                'errors'  => [$message],
+                'message' => $message,
+            ], 413);
+        } catch (Throwable $e) {
+            @unlink($fullPath);
+            Log::error('Speech to text failed', ['exception' => $e]);
+
+            return response()->json([
+                'status'  => 'error',
+                'errors'  => [__('Speech to text failed. Please try again.')],
+                'message' => __('Speech to text failed. Please try again.'),
+            ], 500);
+        }
 
         $text = $response->text;
 

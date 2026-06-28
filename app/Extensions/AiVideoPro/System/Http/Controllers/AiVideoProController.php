@@ -7,6 +7,8 @@ use App\Domains\Entity\Enums\EntityEnum;
 use App\Domains\Entity\Facades\Entity;
 use App\Extensions\AiVideoPro\System\Http\Requests\StoreAiVideoProRequest;
 use App\Extensions\AiVideoPro\System\Models\UserFall;
+use App\Extensions\AiVideoPro\System\Support\GeminiOmniAudioVoices;
+use App\Extensions\AiVideoPro\System\Support\VideoGenerationUserMessages;
 use App\Extensions\AiVideoPro\System\Services\KieAIService;
 use App\Extensions\AiVideoPro\System\Services\PiAPIService;
 use App\Extensions\AiVideoPro\System\Services\ModelConfigurationService;
@@ -17,18 +19,21 @@ use App\Helpers\Classes\Helper;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Packages\FalAI\FalAIService as PackageFalAIService;
+use App\Support\PlanPerModelCreditMaps;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class AiVideoProController extends Controller
 {
@@ -107,6 +112,7 @@ class AiVideoProController extends Controller
         ] = $this->buildVideoModelMetadata($models);
 
         $lumaLabsAudioExtraCredits = self::LUMA_LABS_AI_AUDIO_EXTRA_VIDEO_CREDITS;
+        $geminiOmniAudioVoices = GeminiOmniAudioVoices::all();
 
         return view('ai-video-pro::index', compact([
             'list',
@@ -119,6 +125,7 @@ class AiVideoProController extends Controller
             'modelLogos',
             'featureSubOptions',
             'lumaLabsAudioExtraCredits',
+            'geminiOmniAudioVoices',
         ]));
     }
 
@@ -266,6 +273,16 @@ class AiVideoProController extends Controller
             }
         }
 
+        // For Gemini Omni Video: duration × resolution granular entities
+        foreach ([4, 6, 8, 10] as $seconds) {
+            foreach (['720p', '1080p', '4k'] as $resolution) {
+                $granular = ModelConfigurationService::getGeminiOmniVideoGranularEntity($seconds, $resolution);
+                if ($granular) {
+                    $videoEntityEnums->push($granular);
+                }
+            }
+        }
+
         // For Infinitalk From Audio: add granular entities (480p, 720p)
         foreach (['480p', '720p'] as $resolution) {
             $granular = ModelConfigurationService::getInfinitalkGranularEntity($resolution);
@@ -282,6 +299,26 @@ class AiVideoProController extends Controller
             EntityEnum::RUNWAY_ITV_5S_720P,
             EntityEnum::RUNWAY_ITV_5S_1080P,
             EntityEnum::RUNWAY_ITV_10S_720P,
+        );
+
+        // For HappyHorse: resolution-only entities (credits per second)
+        $videoEntityEnums->push(
+            EntityEnum::HAPPYHORSE_TEXT_TO_VIDEO_720P,
+            EntityEnum::HAPPYHORSE_TEXT_TO_VIDEO_1080P,
+            EntityEnum::HAPPYHORSE_IMAGE_TO_VIDEO_720P,
+            EntityEnum::HAPPYHORSE_IMAGE_TO_VIDEO_1080P,
+            EntityEnum::HAPPYHORSE_REFERENCE_TO_VIDEO_720P,
+            EntityEnum::HAPPYHORSE_REFERENCE_TO_VIDEO_1080P,
+            EntityEnum::HAPPYHORSE_VIDEO_EDIT_720P,
+            EntityEnum::HAPPYHORSE_VIDEO_EDIT_1080P,
+            EntityEnum::WAN_2_7_TEXT_TO_VIDEO_720P,
+            EntityEnum::WAN_2_7_TEXT_TO_VIDEO_1080P,
+            EntityEnum::WAN_2_7_IMAGE_TO_VIDEO_720P,
+            EntityEnum::WAN_2_7_IMAGE_TO_VIDEO_1080P,
+            EntityEnum::WAN_2_7_R2V_720P,
+            EntityEnum::WAN_2_7_R2V_1080P,
+            EntityEnum::WAN_2_7_VIDEO_EDIT_720P,
+            EntityEnum::WAN_2_7_VIDEO_EDIT_1080P,
         );
 
         // For Kling AI Avatar: add both Standard and Pro
@@ -373,6 +410,7 @@ class AiVideoProController extends Controller
         // Get model credits from user's entity_credits
         $modelCreditsMap   = [];
         $modelUnlimitedMap = [];
+        $defaultVideoCredits = PlanPerModelCreditMaps::videoModelCredits()['fal_ai'] ?? [];
 
         foreach ($uniqueVideoDrivers as $driverInfo) {
             try {
@@ -382,6 +420,9 @@ class AiVideoProController extends Controller
 
                 // Get credit value (already an integer from entity_credits)
                 $creditValue = (int) ($credit['credit'] ?? 0);
+                if ($creditValue === 0 && isset($defaultVideoCredits[$entityEnum->value])) {
+                    $creditValue = (int) $defaultVideoCredits[$entityEnum->value];
+                }
                 $isUnlimited = $credit['isUnlimited'] ?? false;
 
                 $modelCreditsMap[$entityEnum->value]   = $creditValue;
@@ -431,6 +472,25 @@ class AiVideoProController extends Controller
                 $modelLogos['fal-sora'] = asset('themes/default/assets/img/ai-video-models/sora.' . $soraExt);
             }
         }
+        if (! isset($modelLogos['wan-2-7'])) {
+            $wanPng = $logoDir . DIRECTORY_SEPARATOR . 'wan.png';
+            $wanSvg = $logoDir . DIRECTORY_SEPARATOR . 'wan.svg';
+            $wanExt = is_file($wanPng) ? 'png' : (is_file($wanSvg) ? 'svg' : null);
+            if ($wanExt !== null) {
+                $modelLogos['wan-2-7'] = asset('themes/default/assets/img/ai-video-models/wan.' . $wanExt);
+            }
+        }
+        if (! isset($modelLogos['gemini-omni'])) {
+            foreach (['gemini-omni', 'veo', 'gemini'] as $logoKey) {
+                $png = $logoDir . DIRECTORY_SEPARATOR . $logoKey . '.png';
+                $svg = $logoDir . DIRECTORY_SEPARATOR . $logoKey . '.svg';
+                $ext = is_file($png) ? 'png' : (is_file($svg) ? 'svg' : null);
+                if ($ext !== null) {
+                    $modelLogos['gemini-omni'] = asset('themes/default/assets/img/ai-video-models/' . $logoKey . '.' . $ext);
+                    break;
+                }
+            }
+        }
 
         // Per-feature sub-options (duration, resolution, aspect ratio) for Select Feature picker
         $featureSubOptions = ModelConfigurationService::getFeatureSubOptions($models);
@@ -456,6 +516,8 @@ class AiVideoProController extends Controller
 
         $validated = $request->validated();
 
+        KieAIService::prepareLongRunningRequest();
+
         // Kling AI Avatar Pro uses "audio_url*" / "image_url*"; normalize to "audio_url" / "image_url" for controller/handlers
         if (($validated['action'] ?? '') === 'kling-ai-avatar') {
             $audioFile = $validated['audio_url'] ?? $validated['audio_url*'] ?? $request->file('audio_url*') ?? $request->file('audio_url');
@@ -477,6 +539,52 @@ class AiVideoProController extends Controller
             }
         }
 
+        if (($validated['action'] ?? '') === 'happyhorse' && str_contains((string) ($validated['feature'] ?? ''), 'reference-to-video')) {
+            $referenceImages = $validated['happyhorse_reference_image'] ?? $request->file('happyhorse_reference_image') ?? [];
+            if (! is_array($referenceImages)) {
+                $referenceImages = $referenceImages ? [$referenceImages] : [];
+            }
+            $referenceImages = array_values(array_filter($referenceImages));
+            if (! empty($referenceImages)) {
+                $validated['happyhorse_reference_image'] = $referenceImages;
+            }
+        }
+
+        if (($validated['action'] ?? '') === 'gemini-omni') {
+            $referenceImages = $validated['gemini_omni_image_urls'] ?? $request->file('gemini_omni_image_urls') ?? [];
+            if (! is_array($referenceImages)) {
+                $referenceImages = $referenceImages ? [$referenceImages] : [];
+            }
+            $referenceImages = array_values(array_filter($referenceImages));
+            if (! empty($referenceImages)) {
+                $validated['gemini_omni_image_urls'] = $referenceImages;
+            }
+        }
+
+        if (($validated['action'] ?? '') === 'wan-2-7' && str_contains((string) ($validated['feature'] ?? ''), '2-7-r2v')) {
+            foreach (['wan27_reference_image', 'wan27_reference_video'] as $field) {
+                $files = $validated[$field] ?? $request->file($field) ?? [];
+                if (! is_array($files)) {
+                    $files = $files ? [$files] : [];
+                }
+                $files = array_values(array_filter($files));
+                if (! empty($files)) {
+                    $validated[$field] = $files;
+                }
+            }
+        }
+
+        if (($validated['action'] ?? '') === 'happyhorse' && str_contains((string) ($validated['feature'] ?? ''), 'video-edit')) {
+            $editReferenceImages = $validated['happyhorse_edit_reference_image'] ?? $request->file('happyhorse_edit_reference_image') ?? [];
+            if (! is_array($editReferenceImages)) {
+                $editReferenceImages = $editReferenceImages ? [$editReferenceImages] : [];
+            }
+            $editReferenceImages = array_values(array_filter($editReferenceImages));
+            if (! empty($editReferenceImages)) {
+                $validated['happyhorse_edit_reference_image'] = $editReferenceImages;
+            }
+        }
+
         if (($validated['action'] ?? '') === 'luma-labs') {
             foreach (['luma_labs_audio', 'luma_labs_audio_prompt', 'luma_labs_audio_negative_prompt'] as $field) {
                 if ($request->has($field)) {
@@ -487,7 +595,7 @@ class AiVideoProController extends Controller
 
         // Check API key based on action
         $action = $validated['action'] ?? null;
-        if (in_array($action, ['sora', 'veo', 'wan', 'infinitalk', 'kling-ai-avatar', 'kling-motion-control', 'mj-api', 'bytedance-v1-pro', 'bytedance-v1-pro-fast', 'bytedance-v1-lite', 'runway'], true)) {
+        if (in_array($action, ['sora', 'veo', 'wan', 'wan-2-7', 'gemini-omni', 'infinitalk', 'kling-ai-avatar', 'kling-motion-control', 'mj-api', 'bytedance-v1-pro', 'bytedance-v1-pro-fast', 'bytedance-v1-lite', 'runway', 'happyhorse'], true)) {
             if (! ApiHelper::setKieAIKey() || ApiHelper::setKieAIKey() === 'empty') {
                 return $this->errorResponse(__('Please set Kie.ai API key.'));
             }
@@ -535,6 +643,60 @@ class AiVideoProController extends Controller
                 return $this->errorResponse($refVideoResult['error']);
             }
             $creditOverride = $refVideoResult['credits_required'];
+        }
+
+        if ($action === 'wan-2-7') {
+            $wan27Feature = (string) ($validated['feature'] ?? '');
+            if (str_contains($wan27Feature, 'videoedit')) {
+                $videoEditResult = $this->validateWan27VideoEditForCredits($validated);
+                if ($videoEditResult['error'] !== null) {
+                    return $this->errorResponse($videoEditResult['error']);
+                }
+                $creditOverride = $videoEditResult['credits_required'];
+            } else {
+                $wan27MaxDuration = str_contains($wan27Feature, '2-7-r2v') ? 10 : 15;
+                $duration = (int) ($validated['wan27_duration'] ?? 5);
+                if ($duration < 2 || $duration > $wan27MaxDuration) {
+                    return $this->errorResponse(
+                        $wan27MaxDuration === 10
+                            ? __('Duration must be between 2 and 10 seconds for Wan 2.7 Reference to Video.')
+                            : __('Duration must be between 2 and 15 seconds for Wan 2.7.')
+                    );
+                }
+                $driverForWan27 = Entity::driver($entityEnum)->forUser(auth()->user());
+                if ($driverForWan27->isUnlimitedCredit()) {
+                    $creditOverride = 0;
+                } else {
+                    $creditData = $driverForWan27->getCredit();
+                    $creditPerSecond = (int) ($creditData['credit'] ?? 0);
+                    $creditOverride = (int) round($duration) * $creditPerSecond;
+                }
+            }
+        }
+
+        // HappyHorse: duration-based credits = round(duration) × credit_per_second (by resolution)
+        if ($action === 'happyhorse') {
+            $happyhorseFeature = (string) ($validated['feature'] ?? '');
+            if (str_contains($happyhorseFeature, 'video-edit')) {
+                $videoEditResult = $this->validateHappyhorseVideoEditForCredits($validated);
+                if ($videoEditResult['error'] !== null) {
+                    return $this->errorResponse($videoEditResult['error']);
+                }
+                $creditOverride = $videoEditResult['credits_required'];
+            } else {
+                $duration = (int) ($validated['happyhorse_duration'] ?? 5);
+                if ($duration < 3 || $duration > 15) {
+                    return $this->errorResponse(__('Duration must be between 3 and 15 seconds for HappyHorse.'));
+                }
+                $driverForHappyhorse = Entity::driver($entityEnum)->forUser(auth()->user());
+                if ($driverForHappyhorse->isUnlimitedCredit()) {
+                    $creditOverride = 0;
+                } else {
+                    $creditData = $driverForHappyhorse->getCredit();
+                    $creditPerSecond = (int) ($creditData['credit'] ?? 0);
+                    $creditOverride = (int) round($duration) * $creditPerSecond;
+                }
+            }
         }
 
         // Kling 3 Video: duration-based credits (single-shot = default 5s, or sum of multi_shots durations)
@@ -590,30 +752,26 @@ class AiVideoProController extends Controller
    
         try {
             return $this->processGeneration($validated, $entityEnum, $driver, $creditDeductionResult['deductedAmount']);
-        } catch (Exception $e) {
-            Log::error('Video generation failed', [
-                'error'   => $e->getMessage(),
-                'action'  => $validated['action'],
-                'feature' => $validated['feature'],
-                'user_id' => auth()->id(),
-            ]);
-
-            // Restore video credits if generation fails (only if we deducted them)
-            if ($creditDeductionResult['deductedAmount'] > 0) {
-                auth()->user()->increment('video_credits', $creditDeductionResult['deductedAmount']);
-            }
-
-            return $this->errorResponse(__('Generation failed: ') . $e->getMessage());
+        } catch (Throwable $e) {
+            return $this->handleUncaughtGenerationFailure(
+                $e,
+                $validated,
+                $creditDeductionResult['deductedAmount']
+            );
         }
     }
 
     private function processGeneration(array $validated, EntityEnum $entityEnum, $driver, int $modelCreditCost = 0): RedirectResponse
     {
+        KieAIService::prepareLongRunningRequest();
+
         $handlers = [
             'sora'                 => 'handleSora',
             'veo'                  => 'handleVeo',
             'grok-imagine-video'   => 'handleGrokImagineVideo',
             'wan'                  => 'handleWan',
+            'wan-2-7'              => 'handleWan27',
+            'gemini-omni'          => 'handleGeminiOmni',
             'infinitalk'           => 'handleInfinitalk',
             'kling-ai-avatar'      => 'handleKlingAiAvatar',
             'kling-motion-control' => 'handleKlingMotionControl',
@@ -623,6 +781,7 @@ class AiVideoProController extends Controller
             'bytedance-v1-pro-fast'=> 'handleBytedanceV1ProFast',
             'bytedance-v1-lite'    => 'handleBytedanceV1Lite',
             'runway'               => 'handleRunway',
+            'happyhorse'           => 'handleHappyhorse',
             'kling'                => 'handleKling',
             'luma-dream-machine'   => 'handleLumaDreamMachine',
             'luma-labs'            => 'handleLumaLabs',
@@ -754,6 +913,28 @@ class AiVideoProController extends Controller
             $granular = str_contains($feature, 'image-to-video')
                 ? ModelConfigurationService::getRunwayItvDurationResolutionEntity($seconds, $resolution)
                 : ModelConfigurationService::getRunwayTtvDurationResolutionEntity($seconds, $resolution);
+
+            return $granular ?? EntityEnum::fromSlug($feature);
+        }
+
+        if ($action === 'happyhorse') {
+            $resolution = $validated['happyhorse_resolution'] ?? '1080p';
+            $granular = ModelConfigurationService::getHappyhorseGranularEntity($feature, $resolution);
+
+            return $granular ?? EntityEnum::fromSlug($feature);
+        }
+
+        if ($action === 'wan-2-7') {
+            $resolution = $validated['wan27_resolution'] ?? '1080p';
+            $granular = ModelConfigurationService::getWan27GranularEntity($feature, $resolution);
+
+            return $granular ?? EntityEnum::fromSlug($feature);
+        }
+
+        if ($action === 'gemini-omni') {
+            $seconds = (int) ($validated['gemini_omni_duration'] ?? 8);
+            $resolution = $validated['gemini_omni_resolution'] ?? '720p';
+            $granular = ModelConfigurationService::getGeminiOmniVideoGranularEntity($seconds, $resolution);
 
             return $granular ?? EntityEnum::fromSlug($feature);
         }
@@ -1012,6 +1193,18 @@ class AiVideoProController extends Controller
             'max_seconds_by'  => ['param' => 'character_orientation', 'image' => 10, 'video' => 30],
             'tolerance'       => 0.5,
         ],
+        'happyhorse-video-edit' => [
+            'min_seconds' => 3,
+            'max_seconds' => 60,
+            'tolerance'   => 0.5,
+            'label'       => 'Source video',
+        ],
+        'wan27-video-edit' => [
+            'min_seconds' => 2,
+            'max_seconds' => 10,
+            'tolerance'   => 0.5,
+            'label'       => 'Source video',
+        ],
     ];
 
     private const VIDEO_DURATION_TOLERANCE_DEFAULT = 0.5;
@@ -1107,22 +1300,28 @@ class AiVideoProController extends Controller
         $minSeconds = $config['min_seconds'];
         $maxSeconds = $config['max_seconds'];
         $maxAllowed = $maxSeconds + $config['tolerance'];
+        $videoLabel = $config['label'] ?? __('Reference video');
 
         if ($durationSeconds < $minSeconds) {
-            return __('Reference video must be at least :min seconds. Your file is :duration seconds.', [
+            return __(':label must be at least :min seconds. Your file is :duration seconds.', [
+                'label'    => $videoLabel,
                 'min'      => $minSeconds,
                 'duration' => round($durationSeconds, 1),
             ]);
         }
         if ($durationSeconds > $maxAllowed) {
-            $replace = ['max' => $maxSeconds, 'duration' => round($durationSeconds, 1)];
+            $replace = [
+                'label'    => $videoLabel,
+                'max'      => $maxSeconds,
+                'duration' => round($durationSeconds, 1),
+            ];
             if ($orientationLabel !== null) {
                 $replace['orientation'] = $orientationLabel;
             }
 
             return $orientationLabel !== null
-                ? __('Reference video must not exceed :max seconds for :orientation orientation. Your file is :duration seconds.', $replace)
-                : __('Reference video must not exceed :max seconds. Your file is :duration seconds.', $replace);
+                ? __(':label must not exceed :max seconds for :orientation orientation. Your file is :duration seconds.', $replace)
+                : __(':label must not exceed :max seconds. Your file is :duration seconds.', $replace);
         }
 
         return null;
@@ -1210,6 +1409,177 @@ class AiVideoProController extends Controller
             'error'            => null,
             'duration_seconds' => round($durationSeconds, 2),
             'credits_required' => $creditsRequired,
+        ];
+    }
+
+    /**
+     * HappyHorse Video Edit: validate source video duration and compute credits.
+     * Billing: credit_per_second × source video duration (same as other HappyHorse models).
+     *
+     * @return array{error: ?string, duration_seconds: ?float, credits_required: ?int}
+     */
+    private function validateHappyhorseVideoEditForCredits(array $validated): array
+    {
+        $videoFile = $validated['happyhorse_video'] ?? null;
+        if (! $videoFile instanceof UploadedFile) {
+            return [
+                'error'            => __('Source video is required for HappyHorse Video Edit.'),
+                'duration_seconds' => null,
+                'credits_required' => null,
+            ];
+        }
+
+        $path = $videoFile->getRealPath();
+        if (! $path || ! is_readable($path)) {
+            return [
+                'error'            => __('Could not read the uploaded source video.'),
+                'duration_seconds' => null,
+                'credits_required' => null,
+            ];
+        }
+
+        $config = $this->getVideoDurationValidationConfig('happyhorse-video-edit');
+        if ($config === null) {
+            return [
+                'error'            => __('Video duration validation is not configured for this model.'),
+                'duration_seconds' => null,
+                'credits_required' => null,
+            ];
+        }
+
+        $videoUrl = request()->input('happyhorse_video_url') ?: request()->input('video_url');
+        $knownDuration = request()->input('happyhorse_video_known_duration');
+        $knownDuration = is_numeric($knownDuration) ? (float) $knownDuration : null;
+        $error = $this->validateVideoDurationWithConfig($path, $config, null, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
+        if ($error !== null) {
+            $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
+
+            return [
+                'error'            => $error,
+                'duration_seconds' => $durationSeconds !== null ? round($durationSeconds, 2) : null,
+                'credits_required' => null,
+            ];
+        }
+
+        $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
+        if ($durationSeconds === null) {
+            return [
+                'error'            => __('Could not detect source video duration.'),
+                'duration_seconds' => null,
+                'credits_required' => null,
+            ];
+        }
+
+        $entityEnum = $this->resolveEntityForCredits($validated);
+        $driver = Entity::driver($entityEnum)->forUser(auth()->user());
+        if ($driver->isUnlimitedCredit()) {
+            return [
+                'error'            => null,
+                'duration_seconds' => round($durationSeconds, 2),
+                'credits_required' => 0,
+            ];
+        }
+
+        $creditData = $driver->getCredit();
+        $creditPerSecond = (int) ($creditData['credit'] ?? 0);
+        $billedSeconds = (int) round($durationSeconds);
+
+        return [
+            'error'            => null,
+            'duration_seconds' => round($durationSeconds, 2),
+            'credits_required' => $billedSeconds * $creditPerSecond,
+        ];
+    }
+
+    /**
+     * Wan 2.7 Video Edit: validate source video and compute credits from billed output duration.
+     *
+     * @return array{error: ?string, duration_seconds: ?float, credits_required: ?int, billed_seconds: ?int}
+     */
+    private function validateWan27VideoEditForCredits(array $validated): array
+    {
+        $videoFile = $validated['wan27_video'] ?? null;
+        if (! $videoFile instanceof UploadedFile) {
+            return [
+                'error'            => __('Source video is required for Wan 2.7 Video Edit.'),
+                'duration_seconds' => null,
+                'credits_required' => null,
+                'billed_seconds'   => null,
+            ];
+        }
+
+        $path = $videoFile->getRealPath();
+        if (! $path || ! is_readable($path)) {
+            return [
+                'error'            => __('Could not read the uploaded source video.'),
+                'duration_seconds' => null,
+                'credits_required' => null,
+                'billed_seconds'   => null,
+            ];
+        }
+
+        $config = $this->getVideoDurationValidationConfig('wan27-video-edit');
+        if ($config === null) {
+            return [
+                'error'            => __('Video duration validation is not configured for this model.'),
+                'duration_seconds' => null,
+                'credits_required' => null,
+                'billed_seconds'   => null,
+            ];
+        }
+
+        $videoUrl = request()->input('wan27_video_url') ?: request()->input('video_url');
+        $knownDuration = request()->input('wan27_video_known_duration');
+        $knownDuration = is_numeric($knownDuration) ? (float) $knownDuration : null;
+        $error = $this->validateVideoDurationWithConfig($path, $config, null, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
+        if ($error !== null) {
+            $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
+
+            return [
+                'error'            => $error,
+                'duration_seconds' => $durationSeconds !== null ? round($durationSeconds, 2) : null,
+                'credits_required' => null,
+                'billed_seconds'   => null,
+            ];
+        }
+
+        $durationSeconds = $this->detectReferenceVideoDurationSeconds($path, is_string($videoUrl) ? $videoUrl : null, $knownDuration);
+        if ($durationSeconds === null) {
+            return [
+                'error'            => __('Could not detect source video duration.'),
+                'duration_seconds' => null,
+                'credits_required' => null,
+                'billed_seconds'   => null,
+            ];
+        }
+
+        $outputDuration = (int) ($validated['wan27_duration'] ?? 5);
+        $sourceSeconds = (int) round($durationSeconds);
+        if ($outputDuration > 0) {
+            $billedSeconds = min($outputDuration, $sourceSeconds);
+        } else {
+            $billedSeconds = $sourceSeconds;
+        }
+
+        $entityEnum = $this->resolveEntityForCredits($validated);
+        $driver = Entity::driver($entityEnum)->forUser(auth()->user());
+        if ($driver->isUnlimitedCredit()) {
+            return [
+                'error'            => null,
+                'duration_seconds' => round($durationSeconds, 2),
+                'credits_required' => 0,
+                'billed_seconds'   => $billedSeconds,
+            ];
+        }
+
+        $creditData = $driver->getCredit();
+        $creditPerSecond = (int) ($creditData['credit'] ?? 0);
+
+        return [
+            'error'            => null,
+            'duration_seconds' => round($durationSeconds, 2),
+            'credits_required' => $billedSeconds * $creditPerSecond,
+            'billed_seconds'   => $billedSeconds,
         ];
     }
 
@@ -1326,6 +1696,11 @@ class AiVideoProController extends Controller
             'kling26_mode'                => 'nullable|string|in:720p,1080p',
             'video_url'                   => 'nullable|string|max:2048',
             'kling26_video_known_duration' => 'nullable|numeric|min:0|max:600',
+            'happyhorse_resolution'        => 'nullable|string|in:720p,1080p',
+            'happyhorse_video_known_duration' => 'nullable|numeric|min:0|max:60',
+            'wan27_resolution'             => 'nullable|string|in:720p,1080p',
+            'wan27_duration'               => 'nullable|integer|min:0|max:10',
+            'wan27_video_known_duration'   => 'nullable|numeric|min:0|max:10',
         ]);
 
         $featureKey = $request->input('feature');
@@ -1388,6 +1763,49 @@ class AiVideoProController extends Controller
                 $creditData = $driver->getCredit();
                 $creditPerSecond = (int) ($creditData['credit'] ?? 0);
                 $billedSeconds = (int) round($durationSeconds);
+                $payload['credits_required'] = $billedSeconds * $creditPerSecond;
+            } else {
+                $payload['credits_required'] = 0;
+            }
+        }
+
+        // HappyHorse Video Edit: credits = rate × source video duration
+        if ($featureKey === 'happyhorse-video-edit' && $durationSeconds !== null) {
+            $validatedForEntity = [
+                'action'               => 'happyhorse',
+                'feature'              => EntityEnum::HAPPYHORSE_VIDEO_EDIT->value,
+                'happyhorse_resolution'=> $request->input('happyhorse_resolution', '1080p'),
+            ];
+            $entityEnum = $this->resolveEntityForCredits($validatedForEntity);
+            $driver = Entity::driver($entityEnum)->forUser(auth()->user());
+            $billedSeconds = (int) round($durationSeconds);
+            $payload['billed_seconds'] = $billedSeconds;
+            if (! $driver->isUnlimitedCredit()) {
+                $creditData = $driver->getCredit();
+                $creditPerSecond = (int) ($creditData['credit'] ?? 0);
+                $payload['credits_required'] = $billedSeconds * $creditPerSecond;
+            } else {
+                $payload['credits_required'] = 0;
+            }
+        }
+
+        // Wan 2.7 Video Edit: credits = rate × billed output duration (clip or full source)
+        if ($featureKey === 'wan27-video-edit' && $durationSeconds !== null) {
+            $validatedForEntity = [
+                'action'          => 'wan-2-7',
+                'feature'         => EntityEnum::WAN_2_7_VIDEO_EDIT->value,
+                'wan27_resolution'=> $request->input('wan27_resolution', '1080p'),
+                'wan27_duration'  => $request->input('wan27_duration', 5),
+            ];
+            $entityEnum = $this->resolveEntityForCredits($validatedForEntity);
+            $driver = Entity::driver($entityEnum)->forUser(auth()->user());
+            $outputDuration = (int) ($request->input('wan27_duration') ?? 5);
+            $sourceSeconds = (int) round($durationSeconds);
+            $billedSeconds = $outputDuration > 0 ? min($outputDuration, $sourceSeconds) : $sourceSeconds;
+            $payload['billed_seconds'] = $billedSeconds;
+            if (! $driver->isUnlimitedCredit()) {
+                $creditData = $driver->getCredit();
+                $creditPerSecond = (int) ($creditData['credit'] ?? 0);
                 $payload['credits_required'] = $billedSeconds * $creditPerSecond;
             } else {
                 $payload['credits_required'] = 0;
@@ -1878,6 +2296,503 @@ class AiVideoProController extends Controller
         return $this->successResponse(__('Wan 2.6 video generation started successfully.'));
     }
 
+    private function handleGeminiOmni(array $validated, EntityEnum $entityEnum, $driver, int $modelCreditCost = 0): RedirectResponse
+    {
+        $prompt = trim($validated['prompt'] ?? '');
+        if ($prompt === '') {
+            return $this->failedGenerationResponse(__('Prompt is required for Gemini Omni Video.'), $modelCreditCost);
+        }
+
+        $payload = [
+            'prompt'                  => $prompt,
+            'gemini_omni_duration'    => $validated['gemini_omni_duration'] ?? '8',
+            'gemini_omni_resolution'  => $validated['gemini_omni_resolution'] ?? '720p',
+            'gemini_omni_aspect_ratio'=> $validated['gemini_omni_aspect_ratio'] ?? '16:9',
+            'gemini_omni_audio_ids'   => $validated['gemini_omni_audio_ids'] ?? null,
+            'gemini_omni_character_ids' => $validated['gemini_omni_character_ids'] ?? null,
+            'gemini_omni_video_start' => $validated['gemini_omni_video_start'] ?? 0,
+            'gemini_omni_video_end'   => $validated['gemini_omni_video_end'] ?? 10,
+        ];
+
+        if (isset($validated['gemini_omni_seed']) && $validated['gemini_omni_seed'] !== '' && $validated['gemini_omni_seed'] !== null) {
+            $payload['gemini_omni_seed'] = $validated['gemini_omni_seed'];
+        }
+
+        $referenceImages = [];
+        $rawImages = $validated['gemini_omni_image_urls'] ?? [];
+        if (! is_array($rawImages)) {
+            $rawImages = $rawImages ? [$rawImages] : [];
+        }
+        foreach (array_slice(array_values(array_filter($rawImages)), 0, 7) as $file) {
+            if ($file instanceof UploadedFile) {
+                try {
+                    $referenceImages[] = KieAIService::uploadGeminiOmniVideoImage($file);
+                } catch (RuntimeException $e) {
+                    return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+                }
+            }
+        }
+        if ($referenceImages !== []) {
+            $payload['gemini_omni_image_urls'] = $referenceImages;
+        }
+
+        $videoFile = $validated['gemini_omni_video'] ?? null;
+        if ($videoFile instanceof UploadedFile) {
+            try {
+                $payload['gemini_omni_video_url'] = KieAIService::uploadGeminiOmniVideoSource($videoFile);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        try {
+            $response = KieAIService::generateGeminiOmniVideo($payload);
+        } catch (Exception $e) {
+            Log::error('Kie.ai Gemini Omni Video generation failed', [
+                'error'   => $e->getMessage(),
+                'user_id' => auth()->id(),
+            ]);
+
+            return $this->failedGenerationResponse(__('Gemini Omni Video generation failed: ') . $e->getMessage(), $modelCreditCost);
+        }
+
+        if ($this->isErrorResponse($response)) {
+            return $this->failedGenerationResponse(
+                $response['error']['message'] ?? $response['message'] ?? $response['msg'] ?? __('Gemini Omni Video generation failed'),
+                $modelCreditCost
+            );
+        }
+
+        $normalizedResponse = $response;
+        if (isset($response['data']['taskId'])) {
+            $normalizedResponse['request_id'] = $response['data']['taskId'];
+            $normalizedResponse['status'] = 'IN_QUEUE';
+        }
+
+        $previewUrl = $payload['gemini_omni_image_urls'][0] ?? $payload['gemini_omni_video_url'] ?? null;
+
+        $this->createUserFall(
+            auth()->id(),
+            $validated['prompt'] ?? null,
+            $entityEnum->value,
+            $normalizedResponse,
+            $previewUrl,
+            $modelCreditCost
+        );
+
+        return $this->successResponse(__('Gemini Omni Video generation started successfully.'));
+    }
+
+    private function handleWan27(array $validated, EntityEnum $entityEnum, $driver, int $modelCreditCost = 0): RedirectResponse
+    {
+        $feature = (string) ($validated['feature'] ?? EntityEnum::WAN_2_7_TEXT_TO_VIDEO->value);
+        if (str_contains($feature, '2-7-r2v')) {
+            return $this->handleWan27R2v($validated, $entityEnum, $modelCreditCost);
+        }
+        if (str_contains($feature, 'videoedit')) {
+            return $this->handleWan27VideoEdit($validated, $entityEnum, $modelCreditCost);
+        }
+        if (str_contains($feature, 'image-to-video')) {
+            return $this->handleWan27ImageToVideo($validated, $entityEnum, $modelCreditCost);
+        }
+
+        return $this->handleWan27TextToVideo($validated, $entityEnum, $modelCreditCost);
+    }
+
+    private function handleWan27TextToVideo(array $validated, EntityEnum $entityEnum, int $modelCreditCost = 0): RedirectResponse
+    {
+        $duration = (int) ($validated['wan27_duration'] ?? 5);
+        if ($duration < 2 || $duration > 15) {
+            return $this->failedGenerationResponse(__('Duration must be between 2 and 15 seconds for Wan 2.7.'), $modelCreditCost);
+        }
+
+        $prompt = trim($validated['prompt'] ?? '');
+        if ($prompt === '') {
+            return $this->failedGenerationResponse(__('Prompt is required for Wan 2.7 Text to Video.'), $modelCreditCost);
+        }
+
+        $payload = [
+            'feature'               => $validated['feature'] ?? EntityEnum::WAN_2_7_TEXT_TO_VIDEO->value,
+            'prompt'                => $prompt,
+            'wan27_duration'        => $duration,
+            'wan27_resolution'      => $validated['wan27_resolution'] ?? '1080p',
+            'wan27_ratio'           => $validated['wan27_ratio'] ?? '16:9',
+            'wan27_negative_prompt' => $validated['wan27_negative_prompt'] ?? '',
+            'wan27_watermark'       => $validated['wan27_watermark'] ?? false,
+        ];
+
+        if (isset($validated['wan27_seed']) && $validated['wan27_seed'] !== '' && $validated['wan27_seed'] !== null) {
+            $payload['wan27_seed'] = $validated['wan27_seed'];
+        }
+
+        $audioFile = $validated['wan27_audio_url'] ?? null;
+        if ($audioFile instanceof UploadedFile) {
+            try {
+                $payload['wan27_audio_url'] = KieAIService::uploadWan27Audio($audioFile);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        try {
+            $response = KieAIService::generateWan27TextToVideo($payload);
+        } catch (Exception $e) {
+            Log::error('Kie.ai Wan 2.7 generation failed', [
+                'error'   => $e->getMessage(),
+                'user_id' => auth()->id(),
+            ]);
+
+            return $this->failedGenerationResponse(__('Wan 2.7 generation failed: ') . $e->getMessage(), $modelCreditCost);
+        }
+
+        if ($this->isErrorResponse($response)) {
+            return $this->failedGenerationResponse(
+                $response['error']['message'] ?? $response['message'] ?? $response['msg'] ?? __('Wan 2.7 generation failed'),
+                $modelCreditCost
+            );
+        }
+
+        $normalizedResponse = $response;
+        if (isset($response['data']['taskId'])) {
+            $normalizedResponse['request_id'] = $response['data']['taskId'];
+            $normalizedResponse['status'] = 'IN_QUEUE';
+        }
+
+        $this->createUserFall(
+            auth()->id(),
+            $validated['prompt'] ?? null,
+            $entityEnum->value,
+            $normalizedResponse,
+            null,
+            $modelCreditCost
+        );
+
+        return $this->successResponse(__('Wan 2.7 video generation started successfully.'));
+    }
+
+    private function handleWan27ImageToVideo(array $validated, EntityEnum $entityEnum, int $modelCreditCost = 0): RedirectResponse
+    {
+        $duration = (int) ($validated['wan27_duration'] ?? 5);
+        if ($duration < 2 || $duration > 15) {
+            return $this->failedGenerationResponse(__('Duration must be between 2 and 15 seconds for Wan 2.7.'), $modelCreditCost);
+        }
+
+        $prompt = trim($validated['prompt'] ?? '');
+        if ($prompt === '') {
+            return $this->failedGenerationResponse(__('Prompt is required for Wan 2.7 Image to Video.'), $modelCreditCost);
+        }
+
+        $payload = [
+            'feature'               => $validated['feature'] ?? EntityEnum::WAN_2_7_IMAGE_TO_VIDEO->value,
+            'prompt'                => $prompt,
+            'wan27_duration'        => $duration,
+            'wan27_resolution'      => $validated['wan27_resolution'] ?? '1080p',
+            'wan27_negative_prompt' => $validated['wan27_negative_prompt'] ?? '',
+            'wan27_watermark'       => $validated['wan27_watermark'] ?? false,
+        ];
+
+        if (isset($validated['wan27_seed']) && $validated['wan27_seed'] !== '' && $validated['wan27_seed'] !== null) {
+            $payload['wan27_seed'] = $validated['wan27_seed'];
+        }
+
+        $firstFrame = $validated['wan27_first_frame_url'] ?? null;
+        if ($firstFrame instanceof UploadedFile) {
+            try {
+                $payload['wan27_first_frame_url'] = KieAIService::uploadWan27I2VImage($firstFrame);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        $lastFrame = $validated['wan27_last_frame_url'] ?? null;
+        if ($lastFrame instanceof UploadedFile) {
+            try {
+                $payload['wan27_last_frame_url'] = KieAIService::uploadWan27I2VImage($lastFrame);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        $firstClip = $validated['wan27_first_clip_url'] ?? null;
+        if ($firstClip instanceof UploadedFile) {
+            try {
+                $payload['wan27_first_clip_url'] = KieAIService::uploadWan27I2VClip($firstClip);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        $drivingAudio = $validated['wan27_driving_audio_url'] ?? null;
+        if ($drivingAudio instanceof UploadedFile) {
+            try {
+                $payload['wan27_driving_audio_url'] = KieAIService::uploadWan27DrivingAudio($drivingAudio);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        try {
+            $response = KieAIService::generateWan27ImageToVideo($payload);
+        } catch (Exception $e) {
+            Log::error('Kie.ai Wan 2.7 Image to Video generation failed', [
+                'error'   => $e->getMessage(),
+                'user_id' => auth()->id(),
+            ]);
+
+            return $this->failedGenerationResponse(__('Wan 2.7 generation failed: ') . $e->getMessage(), $modelCreditCost);
+        }
+
+        if ($this->isErrorResponse($response)) {
+            return $this->failedGenerationResponse(
+                $response['error']['message'] ?? $response['message'] ?? $response['msg'] ?? __('Wan 2.7 generation failed'),
+                $modelCreditCost
+            );
+        }
+
+        $normalizedResponse = $response;
+        if (isset($response['data']['taskId'])) {
+            $normalizedResponse['request_id'] = $response['data']['taskId'];
+            $normalizedResponse['status'] = 'IN_QUEUE';
+        }
+
+        $imageUrl = $payload['wan27_first_frame_url'] ?? $payload['wan27_last_frame_url'] ?? null;
+
+        $this->createUserFall(
+            auth()->id(),
+            $validated['prompt'] ?? null,
+            $entityEnum->value,
+            $normalizedResponse,
+            $imageUrl,
+            $modelCreditCost
+        );
+
+        return $this->successResponse(__('Wan 2.7 video generation started successfully.'));
+    }
+
+    private function handleWan27R2v(array $validated, EntityEnum $entityEnum, int $modelCreditCost = 0): RedirectResponse
+    {
+        $duration = (int) ($validated['wan27_duration'] ?? 5);
+        if ($duration < 2 || $duration > 10) {
+            return $this->failedGenerationResponse(__('Duration must be between 2 and 10 seconds for Wan 2.7 Reference to Video.'), $modelCreditCost);
+        }
+
+        $prompt = trim($validated['prompt'] ?? '');
+        if ($prompt === '') {
+            return $this->failedGenerationResponse(__('Prompt is required for Wan 2.7 Reference to Video.'), $modelCreditCost);
+        }
+
+        $payload = [
+            'feature'               => $validated['feature'] ?? EntityEnum::WAN_2_7_R2V->value,
+            'prompt'                => $prompt,
+            'wan27_duration'        => $duration,
+            'wan27_resolution'      => $validated['wan27_resolution'] ?? '1080p',
+            'wan27_ratio'           => $validated['wan27_ratio'] ?? '16:9',
+            'wan27_negative_prompt' => $validated['wan27_negative_prompt'] ?? '',
+            'wan27_watermark'       => $validated['wan27_watermark'] ?? false,
+        ];
+
+        if (isset($validated['wan27_seed']) && $validated['wan27_seed'] !== '' && $validated['wan27_seed'] !== null) {
+            $payload['wan27_seed'] = $validated['wan27_seed'];
+        }
+
+        $referenceImages = [];
+        $rawImages = $validated['wan27_reference_image'] ?? [];
+        if (! is_array($rawImages)) {
+            $rawImages = $rawImages ? [$rawImages] : [];
+        }
+        foreach (array_slice($rawImages, 0, 5) as $file) {
+            if ($file instanceof UploadedFile) {
+                try {
+                    $referenceImages[] = KieAIService::uploadWan27R2VImage($file);
+                } catch (RuntimeException $e) {
+                    return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+                }
+            }
+        }
+        if ($referenceImages !== []) {
+            $payload['wan27_reference_image'] = $referenceImages;
+        }
+
+        $referenceVideos = [];
+        $rawVideos = $validated['wan27_reference_video'] ?? [];
+        if (! is_array($rawVideos)) {
+            $rawVideos = $rawVideos ? [$rawVideos] : [];
+        }
+        foreach (array_slice($rawVideos, 0, 5) as $file) {
+            if ($file instanceof UploadedFile) {
+                try {
+                    $referenceVideos[] = KieAIService::uploadWan27R2VVideo($file);
+                } catch (RuntimeException $e) {
+                    return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+                }
+            }
+        }
+        if ($referenceVideos !== []) {
+            $payload['wan27_reference_video'] = $referenceVideos;
+        }
+
+        if (count($referenceImages) + count($referenceVideos) < 1) {
+            return $this->failedGenerationResponse(__('At least one reference image or reference video is required.'), $modelCreditCost);
+        }
+
+        $firstFrame = $validated['wan27_first_frame'] ?? null;
+        if ($firstFrame instanceof UploadedFile) {
+            try {
+                $payload['wan27_first_frame'] = KieAIService::uploadWan27R2VFirstFrame($firstFrame);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        $referenceVoice = $validated['wan27_reference_voice'] ?? null;
+        if ($referenceVoice instanceof UploadedFile) {
+            try {
+                $payload['wan27_reference_voice'] = KieAIService::uploadWan27R2VVoice($referenceVoice);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        try {
+            $response = KieAIService::generateWan27R2v($payload);
+        } catch (Exception $e) {
+            Log::error('Kie.ai Wan 2.7 Reference to Video generation failed', [
+                'error'   => $e->getMessage(),
+                'user_id' => auth()->id(),
+            ]);
+
+            return $this->failedGenerationResponse(__('Wan 2.7 generation failed: ') . $e->getMessage(), $modelCreditCost);
+        }
+
+        if ($this->isErrorResponse($response)) {
+            return $this->failedGenerationResponse(
+                $response['error']['message'] ?? $response['message'] ?? $response['msg'] ?? __('Wan 2.7 generation failed'),
+                $modelCreditCost
+            );
+        }
+
+        $normalizedResponse = $response;
+        if (isset($response['data']['taskId'])) {
+            $normalizedResponse['request_id'] = $response['data']['taskId'];
+            $normalizedResponse['status'] = 'IN_QUEUE';
+        }
+
+        $imageUrl = $payload['wan27_first_frame'] ?? ($referenceImages[0] ?? null);
+
+        $this->createUserFall(
+            auth()->id(),
+            $validated['prompt'] ?? null,
+            $entityEnum->value,
+            $normalizedResponse,
+            $imageUrl,
+            $modelCreditCost
+        );
+
+        return $this->successResponse(__('Wan 2.7 video generation started successfully.'));
+    }
+
+    private function handleWan27VideoEdit(array $validated, EntityEnum $entityEnum, int $modelCreditCost = 0): RedirectResponse
+    {
+        $videoFile = $validated['wan27_video'] ?? null;
+        if (! $videoFile instanceof UploadedFile) {
+            return $this->failedGenerationResponse(__('Source video is required for Wan 2.7 Video Edit.'), $modelCreditCost);
+        }
+
+        $videoEditDurationConfig = $this->getVideoDurationValidationConfig('wan27-video-edit');
+        if ($videoEditDurationConfig !== null) {
+            $videoPath = $videoFile->getRealPath();
+            $videoUrl = request()->input('wan27_video_url') ?: request()->input('video_url');
+            $knownDuration = request()->input('wan27_video_known_duration');
+            $knownDuration = is_numeric($knownDuration) ? (float) $knownDuration : null;
+            if (is_string($videoPath) && $videoPath !== '') {
+                $durationError = $this->validateVideoDurationWithConfig(
+                    $videoPath,
+                    $videoEditDurationConfig,
+                    null,
+                    is_string($videoUrl) ? $videoUrl : null,
+                    $knownDuration
+                );
+                if ($durationError !== null) {
+                    return $this->failedGenerationResponse($durationError, $modelCreditCost);
+                }
+            }
+        }
+
+        $duration = (int) ($validated['wan27_duration'] ?? 5);
+        if ($duration !== 0 && ($duration < 2 || $duration > 10)) {
+            return $this->failedGenerationResponse(__('Output duration must be 0 (full video) or between 2 and 10 seconds.'), $modelCreditCost);
+        }
+
+        $payload = [
+            'feature'               => $validated['feature'] ?? EntityEnum::WAN_2_7_VIDEO_EDIT->value,
+            'wan27_duration'        => $duration,
+            'wan27_resolution'      => $validated['wan27_resolution'] ?? '1080p',
+            'wan27_ratio'           => $validated['wan27_ratio'] ?? '16:9',
+            'wan27_negative_prompt' => $validated['wan27_negative_prompt'] ?? '',
+            'wan27_audio_setting'   => $validated['wan27_audio_setting'] ?? 'auto',
+            'wan27_watermark'       => $validated['wan27_watermark'] ?? false,
+        ];
+
+        $prompt = trim($validated['prompt'] ?? '');
+        if ($prompt !== '') {
+            $payload['prompt'] = $prompt;
+        }
+
+        if (isset($validated['wan27_seed']) && $validated['wan27_seed'] !== '' && $validated['wan27_seed'] !== null) {
+            $payload['wan27_seed'] = $validated['wan27_seed'];
+        }
+
+        try {
+            $payload['wan27_video_url'] = KieAIService::uploadWan27VideoEditVideo($videoFile);
+        } catch (RuntimeException $e) {
+            return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+        }
+
+        $referenceImage = $validated['wan27_reference_image'] ?? null;
+        if ($referenceImage instanceof UploadedFile) {
+            try {
+                $payload['wan27_reference_image'] = KieAIService::uploadWan27VideoEditReferenceImage($referenceImage);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+        }
+
+        try {
+            $response = KieAIService::generateWan27VideoEdit($payload);
+        } catch (Exception $e) {
+            Log::error('Kie.ai Wan 2.7 Video Edit generation failed', [
+                'error'   => $e->getMessage(),
+                'user_id' => auth()->id(),
+            ]);
+
+            return $this->failedGenerationResponse(__('Wan 2.7 generation failed: ') . $e->getMessage(), $modelCreditCost);
+        }
+
+        if ($this->isErrorResponse($response)) {
+            return $this->failedGenerationResponse(
+                $response['error']['message'] ?? $response['message'] ?? $response['msg'] ?? __('Wan 2.7 generation failed'),
+                $modelCreditCost
+            );
+        }
+
+        $normalizedResponse = $response;
+        if (isset($response['data']['taskId'])) {
+            $normalizedResponse['request_id'] = $response['data']['taskId'];
+            $normalizedResponse['status'] = 'IN_QUEUE';
+        }
+
+        $this->createUserFall(
+            auth()->id(),
+            $validated['prompt'] ?? null,
+            $entityEnum->value,
+            $normalizedResponse,
+            $payload['wan27_reference_image'] ?? null,
+            $modelCreditCost
+        );
+
+        return $this->successResponse(__('Wan 2.7 video generation started successfully.'));
+    }
+
     private function handleInfinitalk(array $validated, EntityEnum $entityEnum, $driver, int $modelCreditCost = 0): RedirectResponse
     {
         $imageFile = $validated['image_url'] ?? null;
@@ -2136,15 +3051,22 @@ class AiVideoProController extends Controller
                         if (! $file instanceof \Illuminate\Http\UploadedFile) {
                             continue;
                         }
-                        $uploadedUrl = $this->uploadSingleFile(['image' => $file], 'image', true);
-                        if (! $uploadedUrl) {
-                            continue;
-                        }
                         $mime = $file->getMimeType() ?? '';
-                        if (str_starts_with($mime, 'video/')) {
-                            $videos[] = $uploadedUrl;
-                        } elseif (str_starts_with($mime, 'image/')) {
-                            $images[] = $uploadedUrl;
+
+                        try {
+                            // Upload element media to KIE (kieai.redpandaai.co), same as other Kie-backed models.
+                            if (str_starts_with($mime, 'video/')) {
+                                $videos[] = KieAIService::uploadFileStream($file, 'videos/kling-3-elements', 50 * 1024 * 1024);
+                            } elseif (str_starts_with($mime, 'image/')) {
+                                $images[] = KieAIService::uploadFileStream($file, 'images/kling-3-elements', 10 * 1024 * 1024);
+                            }
+                        } catch (Exception $e) {
+                            Log::error('Kling 3 element media upload to KIE failed', [
+                                'error'   => $e->getMessage(),
+                                'user_id' => auth()->id(),
+                            ]);
+
+                            return $this->errorResponse(__('Failed to upload element media: ') . $e->getMessage());
                         }
                     }
                 }
@@ -2626,6 +3548,199 @@ class AiVideoProController extends Controller
         );
 
         return $this->successResponse(__('Runway video generation started successfully.'));
+    }
+
+    private function handleHappyhorse(array $validated, EntityEnum $entityEnum, $driver, int $modelCreditCost = 0): RedirectResponse
+    {
+        $feature = $validated['feature'] ?? '';
+        $isVideoEdit = str_contains($feature, 'video-edit');
+        $isR2V = str_contains($feature, 'reference-to-video');
+        $isI2V = str_contains($feature, 'image-to-video') && ! $isR2V && ! $isVideoEdit;
+
+        $payload = [
+            'feature'              => $feature,
+            'happyhorse_resolution'=> $validated['happyhorse_resolution'] ?? '1080p',
+        ];
+
+        $uploadedImageUrl = null;
+        $uploadedVideoUrl = null;
+
+        if ($isVideoEdit) {
+            $prompt = trim($validated['prompt'] ?? '');
+            if ($prompt === '') {
+                return $this->failedGenerationResponse(__('Prompt is required for HappyHorse Video Edit.'), $modelCreditCost);
+            }
+
+            $videoFile = $validated['happyhorse_video'] ?? null;
+            if (! $videoFile instanceof UploadedFile) {
+                return $this->failedGenerationResponse(__('Source video is required for HappyHorse Video Edit.'), $modelCreditCost);
+            }
+
+            $videoEditDurationConfig = $this->getVideoDurationValidationConfig('happyhorse-video-edit');
+            if ($videoEditDurationConfig !== null) {
+                $videoPath = $videoFile->getRealPath();
+                $videoUrl = request()->input('happyhorse_video_url') ?: request()->input('video_url');
+                $knownDuration = request()->input('happyhorse_video_known_duration');
+                $knownDuration = is_numeric($knownDuration) ? (float) $knownDuration : null;
+                if (is_string($videoPath) && $videoPath !== '') {
+                    $durationError = $this->validateVideoDurationWithConfig(
+                        $videoPath,
+                        $videoEditDurationConfig,
+                        null,
+                        is_string($videoUrl) ? $videoUrl : null,
+                        $knownDuration
+                    );
+                    if ($durationError !== null) {
+                        return $this->failedGenerationResponse($durationError, $modelCreditCost);
+                    }
+                }
+            }
+
+            try {
+                $uploadedVideoUrl = KieAIService::uploadHappyhorseVideoEditVideo($videoFile);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+
+            $referenceImages = [];
+            $rawFiles = $validated['happyhorse_edit_reference_image'] ?? [];
+            if (! is_array($rawFiles)) {
+                $rawFiles = $rawFiles ? [$rawFiles] : [];
+            }
+            $rawFiles = array_values(array_filter($rawFiles, fn ($file) => $file instanceof UploadedFile));
+            if (count($rawFiles) > 5) {
+                return $this->failedGenerationResponse(__('You can upload at most 5 reference images.'), $modelCreditCost);
+            }
+            foreach (array_slice($rawFiles, 0, 5) as $file) {
+                try {
+                    $referenceImages[] = KieAIService::uploadHappyhorseVideoEditReferenceImage($file);
+                } catch (RuntimeException $e) {
+                    return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+                }
+            }
+
+            $payload['prompt'] = $prompt;
+            $payload['video_url'] = $uploadedVideoUrl;
+            if (! empty($referenceImages)) {
+                $payload['happyhorse_edit_reference_image'] = $referenceImages;
+            }
+            $payload['happyhorse_audio_setting'] = $validated['happyhorse_audio_setting'] ?? 'auto';
+        } elseif ($isR2V) {
+            $duration = (int) ($validated['happyhorse_duration'] ?? 5);
+            if ($duration < 3 || $duration > 15) {
+                return $this->failedGenerationResponse(__('Duration must be between 3 and 15 seconds for HappyHorse.'), $modelCreditCost);
+            }
+            $payload['happyhorse_duration'] = $duration;
+            $prompt = trim($validated['prompt'] ?? '');
+            if ($prompt === '') {
+                return $this->failedGenerationResponse(__('Prompt is required for HappyHorse Reference to Video.'), $modelCreditCost);
+            }
+
+            $rawFiles = $validated['happyhorse_reference_image'] ?? [];
+            if (! is_array($rawFiles)) {
+                $rawFiles = $rawFiles ? [$rawFiles] : [];
+            }
+            $rawFiles = array_values(array_filter($rawFiles, fn ($file) => $file instanceof UploadedFile));
+            if (empty($rawFiles)) {
+                return $this->failedGenerationResponse(__('At least one reference image is required for HappyHorse Reference to Video.'), $modelCreditCost);
+            }
+            if (count($rawFiles) > 9) {
+                return $this->failedGenerationResponse(__('You can upload at most 9 reference images.'), $modelCreditCost);
+            }
+
+            $referenceImages = [];
+            foreach (array_slice($rawFiles, 0, 9) as $file) {
+                try {
+                    $referenceImages[] = KieAIService::uploadHappyhorseReferenceImage($file);
+                } catch (RuntimeException $e) {
+                    return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+                }
+            }
+
+            $payload['prompt'] = $prompt;
+            $payload['happyhorse_reference_image'] = $referenceImages;
+            $payload['aspect_ratio'] = $validated['aspect_ratio'] ?? '16:9';
+            $uploadedImageUrl = $referenceImages[0] ?? null;
+        } elseif ($isI2V) {
+            $duration = (int) ($validated['happyhorse_duration'] ?? 5);
+            if ($duration < 3 || $duration > 15) {
+                return $this->failedGenerationResponse(__('Duration must be between 3 and 15 seconds for HappyHorse.'), $modelCreditCost);
+            }
+            $payload['happyhorse_duration'] = $duration;
+            $imageFile = $validated['image_url'] ?? null;
+            if (! $imageFile instanceof UploadedFile) {
+                return $this->failedGenerationResponse(__('Image is required for HappyHorse Image to Video.'), $modelCreditCost);
+            }
+            try {
+                $uploadedImageUrl = KieAIService::uploadHappyhorseI2VImage($imageFile);
+            } catch (RuntimeException $e) {
+                return $this->failedGenerationResponse($e->getMessage(), $modelCreditCost);
+            }
+            $payload['image_url'] = $uploadedImageUrl;
+            $prompt = trim($validated['prompt'] ?? '');
+            if ($prompt !== '') {
+                $payload['prompt'] = $prompt;
+            }
+        } else {
+            $duration = (int) ($validated['happyhorse_duration'] ?? 5);
+            if ($duration < 3 || $duration > 15) {
+                return $this->failedGenerationResponse(__('Duration must be between 3 and 15 seconds for HappyHorse.'), $modelCreditCost);
+            }
+            $payload['happyhorse_duration'] = $duration;
+            $prompt = trim($validated['prompt'] ?? '');
+            if ($prompt === '') {
+                return $this->failedGenerationResponse(__('Prompt is required for HappyHorse Text to Video.'), $modelCreditCost);
+            }
+            $payload['prompt'] = $prompt;
+            $payload['aspect_ratio'] = $validated['aspect_ratio'] ?? '16:9';
+        }
+
+        if (isset($validated['happyhorse_seed']) && $validated['happyhorse_seed'] !== '' && $validated['happyhorse_seed'] !== null) {
+            $payload['happyhorse_seed'] = $validated['happyhorse_seed'];
+        }
+
+        $mode = $isVideoEdit ? 'vedit' : ($isR2V ? 'r2v' : ($isI2V ? 'i2v' : 'ttv'));
+
+        try {
+            $response = match ($mode) {
+                'vedit' => KieAIService::generateHappyhorseVideoEdit($payload),
+                'r2v' => KieAIService::generateHappyhorseReferenceToVideo($payload),
+                'i2v' => KieAIService::generateHappyhorseImageToVideo($payload),
+                default => KieAIService::generateHappyhorseTextToVideo($payload),
+            };
+        } catch (Exception $e) {
+            Log::error('Kie.ai HappyHorse generation failed', [
+                'error'   => $e->getMessage(),
+                'user_id' => auth()->id(),
+                'mode'    => $mode,
+            ]);
+
+            return $this->failedGenerationResponse(__('HappyHorse generation failed: ') . $e->getMessage(), $modelCreditCost);
+        }
+
+        if ($this->isErrorResponse($response)) {
+            return $this->failedGenerationResponse(
+                $response['error']['message'] ?? $response['message'] ?? $response['msg'] ?? __('HappyHorse generation failed'),
+                $modelCreditCost
+            );
+        }
+
+        $normalizedResponse = $response;
+        if (isset($response['data']['taskId'])) {
+            $normalizedResponse['request_id'] = $response['data']['taskId'];
+            $normalizedResponse['status'] = 'IN_QUEUE';
+        }
+
+        $this->createUserFall(
+            auth()->id(),
+            $validated['prompt'] ?? null,
+            $entityEnum->value,
+            $normalizedResponse,
+            $uploadedImageUrl ?? $uploadedVideoUrl,
+            $modelCreditCost
+        );
+
+        return $this->successResponse(__('HappyHorse video generation started successfully.'));
     }
 
     private function handleKling(array $validated, EntityEnum $entityEnum, $driver, int $modelCreditCost = 0): RedirectResponse
@@ -3351,9 +4466,53 @@ class AiVideoProController extends Controller
         return redirect()
             ->route('dashboard.user.ai-video-pro.index')
             ->with([
-            'message' => $message,
+            'message' => KieAIService::mapUserFacingError($message),
             'type'    => 'error',
         ]);
+    }
+
+    private function failedGenerationResponse(string $message, int $refundAmount = 0): RedirectResponse
+    {
+        if ($refundAmount > 0 && auth()->check()) {
+            auth()->user()->increment('video_credits', $refundAmount);
+        }
+
+        return $this->errorResponse($message);
+    }
+
+    private function handleUncaughtGenerationFailure(Throwable $e, array $validated, int $refundAmount): RedirectResponse
+    {
+        Log::error('Video generation failed', [
+            'error'   => $e->getMessage(),
+            'action'  => $validated['action'] ?? null,
+            'feature' => $validated['feature'] ?? null,
+            'user_id' => auth()->id(),
+        ]);
+
+        if ($refundAmount > 0 && auth()->check()) {
+            auth()->user()->increment('video_credits', $refundAmount);
+        }
+
+        return $this->errorResponse($this->formatGenerationErrorMessage($e));
+    }
+
+    private function formatGenerationErrorMessage(Throwable $e): string
+    {
+        if ($e instanceof ConnectionException) {
+            return __('Generation failed: The operation took too long. Please try again.');
+        }
+
+        $message = $e->getMessage();
+        if (stripos($message, 'maximum execution time') !== false || stripos($message, 'timed out') !== false) {
+            return __('Generation failed: The operation took too long. Please try again.');
+        }
+
+        $mapped = KieAIService::mapUserFacingError($message);
+        if ($mapped !== $message) {
+            return $mapped;
+        }
+
+        return __('Generation failed: ') . $message;
     }
 
     private function createUserFall(
@@ -3479,6 +4638,7 @@ class AiVideoProController extends Controller
                     str_starts_with($model, 'bytedance/v1-pro-fast-image-to-video') => $this->handleKieEntry($entry),
                     str_starts_with($model, 'bytedance/v1-lite-image-to-video') => $this->handleKieEntry($entry),
                     str_starts_with($model, 'runway')                    => $this->handleKieEntry($entry),
+                    str_starts_with($model, 'happyhorse/')               => $this->handleKieEntry($entry),
                     str_starts_with($model, 'kling-3')                   => $this->handleKieEntry($entry),
                     str_starts_with($model, 'xai/grok-imagine-video/')  => $this->handleGrokImagineVideoEntry($entry),
                     // Other Kling models (2.5, etc.) use PiAPI for status
@@ -3608,8 +4768,10 @@ class AiVideoProController extends Controller
             || (str_contains($model, 'runway') && $status === 'failed');
 
         if ($isFailed) {
-            $failMsg = $response['errorMessage'] ?? $response['data']['errorMessage']
-                ?? $response['failMsg'] ?? $response['msg'] ?? $response['message'] ?? $response['data']['failMsg'] ?? __('Generation failed');
+            $failMsg = KieAIService::mapUserFacingError(
+                (string) ($response['errorMessage'] ?? $response['data']['errorMessage']
+                    ?? $response['failMsg'] ?? $response['msg'] ?? $response['message'] ?? $response['data']['failMsg'] ?? __('Generation failed'))
+            );
             $this->restoreCreditForEntry($entry);
             $entry->update(['status' => 'failed', 'fail_msg' => $failMsg, 'video_url' => null]);
             return $this->renderFailedVideoItem($entry);
@@ -4248,45 +5410,7 @@ class AiVideoProController extends Controller
      */
     private function getUserFriendlyErrorMessage(string $technicalError): string
     {
-        // Pattern matching for common error scenarios
-        $patterns = [
-            // Subscription/Account issues
-            '/no available client with a paid subscription/i' => __('Connection was not established.'),
-            '/subscription/i' => __('Connection was not established.'),
-            '/account.*issues/i' => __('Connection was not established.'),
-            '/account.*not.*active/i' => __('Connection was not established.'),
-            
-            // API/Connection errors
-            '/connection.*failed/i' => __('Connection was not established. Please try again.'),
-            '/timeout/i' => __('Request timed out. Please try again.'),
-            '/rate.*limit/i' => __('Too many requests. Please wait a moment and try again.'),
-            '/quota.*exceeded/i' => __('Service quota exceeded. Please try again later.'),
-            
-            // Authentication errors
-            '/unauthorized/i' => __('Authentication failed. Please check your API configuration.'),
-            '/invalid.*key/i' => __('Authentication failed. Please check your API configuration.'),
-            '/forbidden/i' => __('Access denied. Please check your permissions.'),
-            
-            // Content/Input errors
-            '/prompt.*not.*allowed/i' => __('Your prompt was rejected. Please try a different prompt.'),
-            '/content.*policy/i' => __('Content violates policy. Please modify your prompt.'),
-            '/moderation.*failed/i' => __('Content violates policy. Please modify your prompt.'),
-            '/field required/i' => __('Video generation request failed. Please try again later.'),
-            '/body.*prompt.*required/i' => __('Video generation request failed. Please try again later.'),
-            
-            // Server errors
-            '/internal.*server.*error/i' => __('Service temporarily unavailable. Please try again later.'),
-            '/service.*unavailable/i' => __('Service temporarily unavailable. Please try again later.'),
-        ];
-
-        foreach ($patterns as $pattern => $friendlyMessage) {
-            if (preg_match($pattern, $technicalError)) {
-                return $friendlyMessage;
-            }
-        }
-
-        // Default fallback message
-        return __('Video generation failed. Please try again or contact support.');
+        return VideoGenerationUserMessages::map($technicalError);
     }
 
     /**
