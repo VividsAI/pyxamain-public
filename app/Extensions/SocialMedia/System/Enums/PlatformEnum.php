@@ -27,19 +27,44 @@ enum PlatformEnum: string
 
     case bluesky = 'bluesky';
 
-    public function contentCharacterLength(): int
+    case snapchat = 'snapchat';
+
+    case googlebusiness = 'googlebusiness';
+
+    public function contentCharacterLength(?string $publishingType = null): int
     {
+        return $this->contentCharacterLimit($publishingType ?? PostTypeEnum::Post->value);
+    }
+
+    public function contentCharacterLimit(string $publishingType = 'post'): int
+    {
+        $publishingType = strtolower($publishingType);
+
+        if ($this === self::snapchat) {
+            return match ($publishingType) {
+                PostTypeEnum::Story->value => 0,
+                PostTypeEnum::Post->value => 45,
+                PostTypeEnum::Spotlight->value => 160,
+                default => 160,
+            };
+        }
+
+        if ($this === self::reddit && $publishingType === PostTypeEnum::Post->value) {
+            return 300;
+        }
+
         return match ($this) {
             self::facebook  => 63206,
             self::instagram => 2200,
             self::x         => 280,
-            self::linkedin  => 2900,
-            self::tiktok    => 2900,
+            self::linkedin  => 3000,
+            self::tiktok    => 2200,
             self::youtube   => 5000,
             self::pinterest => 500,
             self::threads   => 500,
-            self::reddit    => 10000,
             self::bluesky   => 300,
+            self::googlebusiness => 1500,
+            default => 2000,
         };
     }
 
@@ -56,6 +81,8 @@ enum PlatformEnum: string
             self::threads->value,
             self::reddit->value,
             self::bluesky->value,
+            self::snapchat->value,
+            self::googlebusiness->value,
         ];
     }
 
@@ -72,6 +99,8 @@ enum PlatformEnum: string
             self::threads,
             self::reddit,
             self::bluesky,
+            self::snapchat,
+            self::googlebusiness,
         ];
     }
 
@@ -94,6 +123,8 @@ enum PlatformEnum: string
             self::threads   => $platforms->where('platform', self::threads->value)->first(),
             self::reddit    => $platforms->where('platform', self::reddit->value)->first(),
             self::bluesky   => $platforms->where('platform', self::bluesky->value)->first(),
+            self::snapchat  => $platforms->where('platform', self::snapchat->value)->first(),
+            self::googlebusiness => $platforms->where('platform', self::googlebusiness->value)->first(),
         };
     }
 
@@ -148,6 +179,14 @@ enum PlatformEnum: string
                 'bluesky_app_id'     => setting('BLUESKY_APP_ID'),
                 'bluesky_app_secret' => setting('BLUESKY_APP_SECRET'),
             ],
+            self::snapchat => [
+                'snapchat_app_id'     => setting('SNAPCHAT_APP_ID'),
+                'snapchat_app_secret' => setting('SNAPCHAT_APP_SECRET'),
+            ],
+            self::googlebusiness => [
+                'googlebusiness_client_id'     => setting('GOOGLEBUSINESS_CLIENT_ID'),
+                'googlebusiness_client_secret' => setting('GOOGLEBUSINESS_CLIENT_SECRET'),
+            ],
         };
     }
 
@@ -164,6 +203,8 @@ enum PlatformEnum: string
             self::threads   => 'Threads',
             self::reddit    => 'Reddit',
             self::bluesky   => 'Bluesky',
+            self::snapchat  => 'Snapchat',
+            self::googlebusiness => 'Google Business',
         };
     }
 }

@@ -12,5 +12,7 @@ enum StatusEnum: string
 
     case scheduled = 'scheduled';
 
+    case partial = 'partial';
+
     case failed = 'failed';
 }

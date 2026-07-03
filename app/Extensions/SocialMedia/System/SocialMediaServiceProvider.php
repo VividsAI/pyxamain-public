@@ -161,9 +161,9 @@ class SocialMediaServiceProvider extends ServiceProvider implements UninstallExt
                     ->prefix('dashboard/user/social-media')
                     ->group(function (Router $router) {
                         $router->get(
-                            'analytics/{post}',
+                            'post/{post}/analytics',
                             [SocialMediaPostController::class, 'analytics']
-                        )->name('analytics');
+                        )->name('post.analytics');
 
                         $router->get(
                             'logs/{post}',

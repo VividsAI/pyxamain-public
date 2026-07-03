@@ -36,7 +36,41 @@ class SocialMediaPlatform extends Model
 
     public function username(): string
     {
-        return $this->credentials['name'] ?? ($this->credentials['username'] ?? 'John Doe');
+        return $this->displayName();
+    }
+
+    public function displayName(): string
+    {
+        $credentials = $this->credentials ?? [];
+
+        foreach (['username', 'display_name', 'name'] as $key) {
+            $value = trim((string) ($credentials[$key] ?? ''));
+
+            if ($value !== '' && strtolower($value) !== 'test') {
+                return $value;
+            }
+        }
+
+        return $this->platformLabel();
+    }
+
+    public function avatarUrl(): ?string
+    {
+        $credentials = $this->credentials ?? [];
+
+        $picture = trim((string) (
+            $credentials['picture']
+            ?? $credentials['profile_image_url']
+            ?? data_get($credentials, 'metadata.profilePictureUrl')
+            ?? data_get($credentials, 'metadata.picture')
+            ?? ''
+        ));
+
+        if ($picture === '' || strtolower($picture) === 'test') {
+            return null;
+        }
+
+        return $picture;
     }
 
     public function label(): string

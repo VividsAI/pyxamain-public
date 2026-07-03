@@ -30,7 +30,13 @@
     $repeat_time = '';
     $status = '';
     $scheduled_at = '';
+    $post_type = $current_platform === 'youtube' ? 'video' : 'post';
     $social_media_platform_id = $currentPlatform->platform()?->getKey();
+
+    $story_platforms = collect(\App\Extensions\SocialMedia\System\Enums\PostTypeEnum::storyPlatforms())
+        ->map(fn ($platform) => $platform->value)
+        ->values()
+        ->all();
 
     $companies_list = $companies->pluck('name', 'id')->toArray();
     $campaigns_list = $campaigns->pluck('name', 'id')->toArray();
@@ -86,16 +92,7 @@
     >
         <div class="lqd-social-media-post-create-header border-b py-5">
             <div class="container">
-                @php
-                    $grid_cols = count($platforms);
-                    $grid_cols_classname = 'lg:grid-cols-' . $grid_cols;
-                @endphp
-
-                <div @class([
-                    'grid',
-                    $grid_cols_classname,
-                    'grid-cols-1 gap-x-7 gap-y-3 md:grid-cols-5',
-                ])>
+                <div class="flex flex-wrap items-center gap-2 md:gap-3">
                     @foreach (\App\Extensions\SocialMedia\System\Enums\PlatformEnum::cases() as $platform)
                         @php
                             $is_connected = $platform->platform()?->isConnected() && $currentPlatform === $platform;
@@ -103,7 +100,7 @@
 
                         <x-button
                             @class([
-                                'text-sm font-medium [&.active]:bg-secondary [&.active]:text-secondary-foreground [&.active]:outline-secondary',
+                                'shrink-0 text-sm font-medium [&.active]:bg-secondary [&.active]:text-secondary-foreground [&.active]:outline-secondary',
                                 'active' => $is_connected && $current_platform === $platform->name,
                             ])
                             type="button"
@@ -131,7 +128,7 @@
                                     alt="{{ $platform->name }}"
                                 />
                             @endif
-                            {{ str($platform->name)->replace('_', ' ')->title() }}
+                            {{ $platform->label() }}
 
                             <span
                                 @class([
@@ -481,6 +478,39 @@
                                 </template>
                             </x-forms.input>
 
+                            <div x-show="publishingTypeOptions().length > 1">
+                                <x-forms.input
+                                    class:label="text-heading-foreground"
+                                    type="select"
+                                    size="lg"
+                                    name="post_type"
+                                    label="{{ __('Publishing type') }}"
+                                    x-model="postType"
+                                >
+                                    <template x-for="option in publishingTypeOptions()" :key="option.value">
+                                        <option :value="option.value" x-text="option.label"></option>
+                                    </template>
+                                </x-forms.input>
+                            </div>
+                            <div
+                                class="mb-4"
+                                x-show="publishingTypeOptions().length === 1"
+                                x-cloak
+                            >
+                                <p class="mb-1 text-2xs font-medium text-heading-foreground">
+                                    {{ __('Publishing type') }}
+                                </p>
+                                <p
+                                    class="mb-0 rounded-xl border border-input-border bg-input-background px-4 py-2.5 text-sm text-heading-foreground"
+                                    x-text="publishingTypeLabel(publishingTypeOptions()[0]?.value || 'post')"
+                                ></p>
+                                <input
+                                    type="hidden"
+                                    name="post_type"
+                                    :value="postType"
+                                >
+                            </div>
+
                             {{-- Tone dropdown --}}
                             <x-forms.input
                                 class:label="text-heading-foreground"
@@ -533,10 +563,10 @@
                                    {{ __('Character limit: ') }} {{ $limit ?? 2000 }} 
                             @endif
                             <br>
-                            <span class="text-2xs opacity-60" x-show="!isVideoOnlyPlatform()">
+                            <span class="text-2xs opacity-60" x-show="allowsBothMedia()">
                             Only one media type per post is allowed on this platform. Selecting a video will clear the image (and vice-versa).
                             </span>                             <br>
-                            <div x-show="!isVideoOnlyPlatform()">
+                            <div x-show="allowsImage()">
                                 <div class="mb-2 flex items-center justify-between">
                                     <label class="flex items-center gap-1.5 text-2xs font-medium text-heading-foreground">
                                         @lang('Select Image(s)')
@@ -578,7 +608,7 @@
                                     </div>
                                 </div>
                             </div>
-                            <div x-show="!isImageOnlyPlatform()">
+                            <div x-show="allowsVideo()">
                                 <div class="mb-2">
                                     <label class="flex items-center gap-1.5 text-2xs font-medium text-heading-foreground">
                                         @lang('Select Custom Video')
@@ -825,6 +855,10 @@
                     companies: @json($companies_list),
                     campaigns: @json($campaigns_list),
                     tone: '{{ $tone }}',
+                    postType: '{{ $post_type }}',
+                    storyPlatforms: @json($story_platforms),
+                    platformCapabilities: @json($platformCapabilities),
+                    platformPublishingTypes: @json($platformPublishingTypes),
                     socialMediaPlatformId: '{{ $social_media_platform_id }}',
                     generatingImage: false,
                     generatingVideo: false,
@@ -840,12 +874,104 @@
                         }
 
                         this.$watch('currentPlatform', this.onPlatformChange);
+                        this.$watch('postType', () => this.enforceMediaRules());
+                        this.$nextTick(() => this.enforceMediaRules());
+                    },
+                    getPlatformCapabilities() {
+                        return this.platformCapabilities?.[this.currentPlatform] ?? {};
+                    },
+                    allowsImage() {
+                        const type = this.postType || 'post';
+                        return Boolean(this.getPlatformCapabilities()?.image?.[type]);
+                    },
+                    allowsVideo() {
+                        const type = this.postType || 'post';
+                        return Boolean(this.getPlatformCapabilities()?.video?.[type]);
+                    },
+                    allowsBothMedia() {
+                        return this.allowsImage() && this.allowsVideo();
                     },
                     isImageOnlyPlatform() {
-                        return ['bluesky'].includes(this.currentPlatform);
+                        return this.allowsImage() && !this.allowsVideo();
                     },
                     isVideoOnlyPlatform() {
-                        return ['tiktok', 'youtube'].includes(this.currentPlatform);
+                        return this.allowsVideo() && !this.allowsImage();
+                    },
+                    isVideoOnlyPublishingType() {
+                        return ['reel', 'spotlight', 'video', 'shorts'].includes(this.postType || 'post');
+                    },
+                    isYoutubePlatform() {
+                        return this.currentPlatform === 'youtube';
+                    },
+                    enforcePublishingTypeForPlatform() {
+                        if (this.isYoutubePlatform() && !['video', 'shorts'].includes(this.postType || '')) {
+                            this.postType = 'video';
+                            return;
+                        }
+
+                        if (!this.isYoutubePlatform() && ['video', 'shorts'].includes(this.postType || '')) {
+                            this.postType = 'post';
+                        }
+                    },
+                    platformSupportsPublishingType(type) {
+                        const supported = this.platformPublishingTypes?.[this.currentPlatform] || [];
+
+                        return supported.includes(type);
+                    },
+                    publishingTypeLabel(type) {
+                        if (type === 'post' && this.currentPlatform === 'snapchat') {
+                            return @json(__('Saved Story'));
+                        }
+
+                        const labels = {
+                            post: @json(__('Post')),
+                            video: @json(__('Video')),
+                            shorts: @json(__('Shorts')),
+                            story: @json(__('Story')),
+                            reel: @json(__('Reel')),
+                            spotlight: @json(__('Spotlight')),
+                        };
+
+                        return labels[type] || type;
+                    },
+                    publishingTypeOptions() {
+                        return (this.platformPublishingTypes?.[this.currentPlatform] || [])
+                            .map(type => ({
+                                value: type,
+                                label: this.publishingTypeLabel(type),
+                            }));
+                    },
+                    enforceMediaRules() {
+                        this.enforcePublishingTypeForPlatform();
+
+                        if (!this.platformSupportsPublishingType(this.postType || 'post')) {
+                            this.postType = this.isYoutubePlatform() ? 'video' : 'post';
+                        }
+
+                        if (this.isVideoOnlyPublishingType() && this.image) {
+                            this.clearImage();
+                            toastr.info('{{ __("Image removed because this publishing type requires video only.") }}');
+                        }
+
+                        if (!this.allowsImage() && this.image) {
+                            this.clearImage();
+                            toastr.info('{{ __("Image removed because this platform does not support images.") }}');
+                        }
+
+                        if (!this.allowsVideo() && this.video) {
+                            this.clearVideo();
+                            toastr.info('{{ __("Video removed because this platform does not support video.") }}');
+                        }
+
+                        if (this.isVideoOnlyPlatform() && this.image) {
+                            this.clearImage();
+                            toastr.info('{{ __("Your selected image has been cleared.") }}');
+                        }
+
+                        if (this.allowsBothMedia() && this.image && this.video) {
+                            this.clearVideo();
+                            toastr.info('{{ __("Only one media type is allowed. Video has been cleared.") }}');
+                        }
                     },
                     clearImage() {
                         if (!this.image) return;
@@ -863,23 +989,8 @@
                    onPlatformChange(value) {
                         this.currentPlatform = value;
                         window.history.replaceState(null, null, `?platform=${value}`);
-                       // enforce media rules when switching platforms
-                        if (this.isVideoOnlyPlatform()) {
-                            if (this.image) { toastr.info('{{ __("Your selected image has been cleared.") }}'); }
-                            this.image = '';
-                        } else if (this.isImageOnlyPlatform()) {
-                            if (this.video) {
-                                this.video = '';
-                                if (this.$refs.uploadVideo) this.$refs.uploadVideo.value = '';
-                                toastr.info('{{ __("Video has been cleared.") }}');
-                            }
-                        } else {
-                            if (this.image && this.video) {
-                                this.video = '';
-                                if (this.$refs.uploadVideo) this.$refs.uploadVideo.value = '';
-                                toastr.info('{{ __("Only one media type is allowed. Video has been cleared.") }}');
-                            }
-                        }
+                        this.enforcePublishingTypeForPlatform();
+                        this.enforceMediaRules();
                     },
 
                     getUserPlatforms() {
@@ -887,14 +998,42 @@
                             this.currentPlatform);
                     },
 
-                    async postNow() {
-                        // client-side guard: non-TikTok must not send both media types
-                        if (!this.isVideoOnlyPlatform() && this.image && this.video) {
-                            toastr.error('{{ __("Please select either an image or a video, not both.") }}');
-                            return;
+                    validateMediaSelection() {
+                        if (!this.allowsImage() && this.image) {
+                            toastr.error('{{ __("This platform does not support images.") }}');
+                            return false;
                         }
-                        if (this.isImageOnlyPlatform() && this.video) {
-                            toastr.error('{{ __("Please remove the video.") }}');
+
+                        if (!this.allowsVideo() && this.video) {
+                            toastr.error('{{ __("This platform does not support video.") }}');
+                            return false;
+                        }
+
+                        if (this.allowsBothMedia() && this.image && this.video) {
+                            toastr.error('{{ __("Please select either an image or a video, not both.") }}');
+                            return false;
+                        }
+
+                        if (this.isVideoOnlyPlatform() && !this.video) {
+                            toastr.error('{{ __("This platform requires a video.") }}');
+                            return false;
+                        }
+
+                        if (this.isVideoOnlyPublishingType() && !this.video) {
+                            toastr.error('{{ __("Reels and Spotlight require a video.") }}');
+                            return false;
+                        }
+
+                        if (this.postType === 'story' && !this.image && !this.video) {
+                            toastr.error('{{ __("Stories require an image or video.") }}');
+                            return false;
+                        }
+
+                        return true;
+                    },
+
+                    async postNow() {
+                        if (!this.validateMediaSelection()) {
                             return;
                         }
                         this.postNowLoader = true;
@@ -935,12 +1074,7 @@
                         }
                     },
                     async schedulePost() {
-                        if (this.isImageOnlyPlatform() && this.video) {
-                            toastr.error('{{ __("Please remove the video.") }}');
-                            return;
-                        }
-                        if (!this.isVideoOnlyPlatform() && this.image && this.video) {
-                            toastr.error('{{ __("Please select either an image or a video, not both.") }}');
+                        if (!this.validateMediaSelection()) {
                             return;
                         }
                         this.postNowLoader = true;
@@ -990,6 +1124,12 @@
 
                         if (!file) return;
 
+                        if (!this.allowsVideo()) {
+                            if (this.$refs.uploadVideo) this.$refs.uploadVideo.value = '';
+                            toastr.error('{{ __("Video upload is not allowed for this platform.") }}');
+                            return;
+                        }
+
                         if (this.image) {
                             this.image = '';
                             if (this.$refs.uploadImage) this.$refs.uploadImage.value = '';
@@ -1000,11 +1140,6 @@
                             }
                         }
 
-                        if (this.isImageOnlyPlatform()) {
-                            if (this.$refs.uploadVideo) this.$refs.uploadVideo.value = '';
-                            toastr.error('{{ __("Video upload is not allowed.") }}');
-                            return;
-                        }
                         let formData = new FormData();
                         formData.append('upload_video', file);
                         formData.append('_token', '{{ csrf_token() }}');
@@ -1019,6 +1154,7 @@
 
                             if (data && data.video_path) {
                                 this.video = data.video_path;
+                                if (this.$refs.uploadVideo) this.$refs.uploadVideo.value = '';
                             } else {
                                 console.error('Expected data not returned from server', data);
                                 toastr.error(
@@ -1036,8 +1172,13 @@
 
                         if (!file) return;
 
-                           // if not TikTok, pick one: choosing image clears video
-                        if (!this.isVideoOnlyPlatform() && this.video) {
+                        if (!this.allowsImage()) {
+                            if (this.$refs.uploadImage) this.$refs.uploadImage.value = '';
+                            toastr.error('{{ __("Image upload is not allowed for this platform.") }}');
+                            return;
+                        }
+
+                        if (this.allowsBothMedia() && this.video) {
                             this.video = '';
                             if (this.$refs.uploadVideo) this.$refs.uploadVideo.value = '';
                             toastr.info('{{ __("Video removed because only one media type is allowed.") }}');
@@ -1056,6 +1197,7 @@
 
                             if (data && data.image_path) {
                                 this.image = data.image_path;
+                                if (this.$refs.uploadImage) this.$refs.uploadImage.value = '';
                             } else {
                                 console.error('Expected data not returned from server', data);
                                 toastr.error(

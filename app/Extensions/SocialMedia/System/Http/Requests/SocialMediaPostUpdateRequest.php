@@ -2,24 +2,28 @@
 
 namespace App\Extensions\SocialMedia\System\Http\Requests;
 
-use App\Extensions\SocialMedia\System\Enums\PlatformEnum;
+use App\Extensions\SocialMedia\System\Enums\PostTypeEnum;
 use App\Extensions\SocialMedia\System\Enums\StatusEnum;
+use App\Extensions\SocialMedia\System\Http\Requests\Concerns\ValidatesSocialMediaPostContent;
 use App\Extensions\SocialMedia\System\Models\SocialMediaPlatform;
+use App\Extensions\SocialMedia\System\Support\PlatformPublishingCapability;
 use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use RuntimeException;
 
 class SocialMediaPostUpdateRequest extends FormRequest
 {
+    use ValidatesSocialMediaPostContent;
+
     public string $platform;
 
     public function rules(): array
     {
-        $limit = config('social-media.' . $this->platform . '.requirements.text.limit', 2000);
-
-
-        $videoRule = $this->get('social_media_platform') === PlatformEnum::tiktok->value ? 'required' : 'sometimes';
+        $platform = (string) $this->get('social_media_platform');
+        $postType = (string) ($this->get('post_type') ?? PostTypeEnum::Post->value);
+        $mediaRules = PlatformPublishingCapability::mediaFieldRules($platform, $postType);
 
         return [
             'user_id'                  => 'required',
@@ -32,39 +36,21 @@ class SocialMediaPostUpdateRequest extends FormRequest
             'repeat_time'              => 'required_if:post_now,0|sometimes',
             'social_media_platform_id' => 'required',
             'social_media_platform'    => 'required',
+            'post_type'                => 'nullable|string|in:'.implode(',', PostTypeEnum::values()),
             'link'                     => 'sometimes',
             'is_personalized_content'  => 'sometimes',
             'platform'                 => 'required',
             'tone'                     => 'required',
-            'content'                  => [
-                'required',
-                'string',
-                function ($attribute, $value, $fail) use ($limit) {
-                    // Normalize literal backslash-escaped newlines coming from the client
-                    // e.g. client sent "\\r\\n" or "\\n" in the JSON body
-                    if (is_string($value)) {
-                        $normalized = str_replace(["\\r\\n", "\\n", "\\r"], ["\r\n", "\n", "\r"], $value);
-                    } else {
-                        $normalized = (string) $value;
-                    }
-
-                    // Remove zero-width characters if you want to ignore them in length checks:
-                    // $normalized = preg_replace('/\p{Cf}+/u', '', $normalized);
-
-                    // Multibyte-safe length
-                    $len = (function_exists('mb_strlen')) ? mb_strlen($normalized) : strlen($normalized);
-
-                    // Debug log (temporary - remove in production)
-
-                    if ($len > $limit) {
-                        $fail("Content may not be greater than {$limit} characters. Current length: {$len}");
-                    }
-                },
-            ],
-            'image'                    => 'sometimes',
-            'video'                    => $videoRule,
+            'content'                  => 'nullable|string',
+            'image'                    => $mediaRules['image'],
+            'video'                    => $mediaRules['video'],
             'status'                   => 'sometimes',
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $this->appendSocialMediaPostValidation($validator);
     }
 
     public function messages(): array
@@ -111,5 +97,18 @@ class SocialMediaPostUpdateRequest extends FormRequest
             'status'                  => StatusEnum::scheduled->value,
             'is_personalized_content' => $this->request->has('is_personalized_content'),
         ]);
+    }
+
+    /**
+     * @return Collection<int, SocialMediaPlatform>
+     */
+    protected function resolveUpdateValidationPlatforms(): Collection
+    {
+        $platform = SocialMediaPlatform::query()
+            ->where('id', $this->input('social_media_platform_id'))
+            ->where('user_id', Auth::id())
+            ->first();
+
+        return $platform ? collect([$platform]) : collect();
     }
 }

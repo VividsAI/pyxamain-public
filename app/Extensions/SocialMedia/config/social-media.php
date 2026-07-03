@@ -19,7 +19,7 @@ return [
         ],
         'requirements' => [
             'text' => [
-                'limit' => 1000,
+                'limit' => 63206,
             ],
             'images' => [
                 'limit'  => 10,
@@ -57,7 +57,7 @@ return [
         ],
         'requirements' => [
             'text' => [
-                'limit' => 1000,
+                'limit' => 2200,
             ],
             'images' => [
                 'limit'  => 10,
@@ -90,7 +90,7 @@ return [
         ],
         'requirements' => [
             'text' => [
-                'limit' => 1300,
+                'limit' => 3000,
             ],
         ],
     ],
@@ -144,7 +144,7 @@ return [
         ],
         'requirements' => [
             'text' => [
-                'limit' => 1000, // official TikTok caption limit
+                'limit' => 2200,
             ],
         ],
     ],
@@ -296,7 +296,7 @@ return [
 
         'requirements' => [
             'text' => [
-                'limit' => 10000, // Reddit supports long text
+                'limit' => 300,
             ],
             'images' => [
                 'limit'  => 20,
@@ -343,6 +343,45 @@ return [
             'videos' => [
                 'limit' => 1,
                 'size'  => 200 * 1024, // 200 MB
+            ],
+        ],
+    ],
+
+    'snapchat' => [
+        'redirect_uri' => '/social-media/oauth/callback/snapchat',
+        'requirements' => [
+            'text' => [
+                'limit' => 160,
+                'limits_by_type' => [
+                    'post' => 45,
+                    'story' => 0,
+                    'spotlight' => 160,
+                ],
+            ],
+            'images' => [
+                'limit' => 1,
+                'width'  => 1080,
+                'height' => 1920,
+                'size'   => 20 * 1024,
+            ],
+            'videos' => [
+                'limit' => 1,
+                'size'  => 500 * 1024,
+            ],
+        ],
+    ],
+
+    'googlebusiness' => [
+        'redirect_uri' => '/social-media/oauth/callback/googlebusiness',
+        'requirements' => [
+            'text' => [
+                'limit' => 1500,
+            ],
+            'images' => [
+                'limit' => 1,
+                'width'  => 1200,
+                'height' => 900,
+                'size'   => 5 * 1024,
             ],
         ],
 ],

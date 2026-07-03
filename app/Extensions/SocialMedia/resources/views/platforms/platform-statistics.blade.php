@@ -21,7 +21,7 @@
                     <x-tabler-chevron-right class="ms-1 inline size-4 -translate-x-1 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />
                 </span>
 				<span class="flex font-heading text-[23px]/none font-semibold">
-                    {{ $lateUnlimited ? 'Unlimited' : $lateProfile}}
+                    {{ $lateUnlimited ? 'Unlimited' : data_get($summary ?? [], 'profile_limit', $lateProfile) }}
                 </span>
 			</a>
 			<a
@@ -34,7 +34,7 @@
                     <x-tabler-chevron-right class="ms-1 inline size-4 -translate-x-1 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />
                 </span>
 				<span class="flex font-heading text-[23px]/none font-semibold">
-                    {{ $lateUnlimited ? 'Unlimited' : $lateProfile * count(\App\Extensions\SocialMedia\System\Enums\PlatformEnum::all()) }}
+                    {{ $lateUnlimited ? __('Unlimited') : data_get($summary ?? [], 'total_accounts', $userPlatforms?->count() ?? 0) }}
                 </span>
 			</a>
 
@@ -49,9 +49,7 @@
                     <x-tabler-chevron-right class="ms-1 inline size-4 -translate-x-1 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />
                 </span>
 				<span class="flex font-heading text-[23px]/none font-semibold">
-                    {{ $userPlatforms?->filter(function ($item) {
-						return $item->connected_at && $item->expires_at && $item->expires_at->gt(now());
-					})?->count() }}
+                    {{ data_get($summary ?? [], 'active_accounts', 0) }}
                 </span>
 			</a>
 
@@ -64,9 +62,7 @@
 					{{-- <x-tabler-chevron-right class="ms-1 inline size-4 -translate-x-1 opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100" />--}}
                 </span>
 				<span class="flex font-heading text-[23px]/none font-semibold">
-              		{{ $userPlatforms?->filter(function ($item) {
-						return !($item->connected_at && $item->expires_at && $item->expires_at->gt(now()));
-					})?->count() }}
+              		{{ $lateUnlimited ? __('Unlimited') : data_get($summary ?? [], 'inactive_accounts', 0) }}
                 </span>
 			</a>
 		</div>

@@ -3,6 +3,7 @@
 namespace App\Extensions\SocialMedia\System\Models;
 
 use App\Extensions\SocialMedia\System\Enums\PlatformEnum;
+use App\Extensions\SocialMedia\System\Enums\PostTypeEnum;
 use App\Extensions\SocialMedia\System\Enums\StatusEnum;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
@@ -20,6 +21,7 @@ class SocialMediaPost extends Model
         'campaign_id',
         'social_media_platform_id',
         'social_media_platform',
+        'post_type',
         'is_personalized_content',
         'tone',
         'content',
@@ -34,10 +36,12 @@ class SocialMediaPost extends Model
         'status',
         'scheduled_at',
         'posted_at',
+        'social_media_agent_post_id',
     ];
 
     protected $casts = [
         'social_media_platform' => PlatformEnum::class,
+        'post_type'             => PostTypeEnum::class,
         'has_replicate'         => 'boolean',
         'status'                => StatusEnum::class,
         'scheduled_at'          => 'datetime',

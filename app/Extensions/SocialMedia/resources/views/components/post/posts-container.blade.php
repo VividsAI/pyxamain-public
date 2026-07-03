@@ -99,54 +99,73 @@
     id="analyticsModal"
     class="fixed inset-0 z-[9999] hidden"
     aria-hidden="true"
+    role="dialog"
+    aria-labelledby="analyticsModalTitle"
 >
-    {{-- Backdrop --}}
     <div
         id="analyticsBackdrop"
-        class="absolute inset-0 bg-black/40 opacity-0 transition-opacity duration-200"
+        class="absolute inset-0 bg-black/50 opacity-0 backdrop-blur-sm transition-opacity duration-300"
     ></div>
 
-    {{-- CENTER WRAPPER --}}
-    <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
-
-        {{-- Card (centered) --}}
+    <div class="absolute inset-0 flex items-center justify-center p-4 pointer-events-none sm:p-6">
         <x-card
             id="analyticsCard"
-            class="relative pointer-events-auto w-full max-w-3xl mx-3 
-                   translate-y-4 opacity-0 transition-all duration-200
-                   text-heading-foreground shadow-2xl rounded-2xl"
-            class:body="p-6 sm:p-8 rounded-[inherit] flex flex-col"
+            class="relative pointer-events-auto flex max-h-[min(90vh,820px)] w-full max-w-4xl translate-y-3 scale-[0.98] flex-col overflow-hidden opacity-0 shadow-2xl transition-all duration-300 text-heading-foreground rounded-2xl"
+            class:body="flex min-h-0 flex-1 flex-col p-0 rounded-[inherit]"
         >
             <x-outline-glow class="rounded-[inherit] opacity-100" />
 
-            {{-- Header --}}
-            <div class="flex items-start justify-between gap-4 mb-5">
-                <h2 class="text-xl font-semibold">@lang('Post Analytics')</h2>
+            <div class="flex shrink-0 items-start justify-between gap-4 border-b border-heading-foreground/8 px-6 py-5 sm:px-8">
+                <div class="min-w-0">
+                    <div class="mb-2 inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-primary">
+                        <x-tabler-chart-bar class="size-3.5" />
+                        @lang('Performance')
+                    </div>
+                    <h2 id="analyticsModalTitle" class="m-0 text-xl font-semibold tracking-tight text-heading-foreground">
+                        @lang('Post Analytics')
+                    </h2>
+                    <p id="analyticsPostMeta" class="mb-0 mt-1 line-clamp-2 text-sm text-heading-foreground/55"></p>
+                </div>
+
                 <button
                     type="button"
-                    class="inline-flex items-center justify-center size-9 rounded-full border bg-background
-                           text-inherit shadow-sm transition-all hover:bg-primary hover:text-primary-foreground"
+                    class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-heading-foreground/10 bg-background text-heading-foreground/70 transition hover:border-heading-foreground/20 hover:bg-heading-foreground/5 hover:text-heading-foreground"
                     onclick="closeAnalyticsModal()"
-                    aria-label="Close"
+                    aria-label="{{ __('Close') }}"
                 >
                     <x-tabler-x class="size-5" />
                 </button>
             </div>
 
-            {{-- Content --}}
-            <div id="analyticsContent" class="min-h-[140px]">
-                <div class="animate-pulse">
-                    <div class="h-4 w-40 rounded bg-black/10 dark:bg-white/10 mb-3"></div>
-                    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                        <div class="h-20 rounded-lg bg-black/10 dark:bg-white/10"></div>
-                        <div class="h-20 rounded-lg bg-black/10 dark:bg-white/10"></div>
-                        <div class="h-20 rounded-lg bg-black/10 dark:bg-white/10"></div>
-                        <div class="h-20 rounded-lg bg-black/10 dark:bg-white/10"></div>
+            <div id="analyticsContent" class="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8 sm:py-6">
+                <div class="animate-pulse space-y-5">
+                    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                        @foreach (range(1, 4) as $i)
+                            <div class="h-28 rounded-2xl bg-heading-foreground/5"></div>
+                        @endforeach
+                    </div>
+                    <div class="grid grid-cols-2 gap-3 lg:grid-cols-3">
+                        @foreach (range(1, 3) as $i)
+                            <div class="h-24 rounded-2xl bg-heading-foreground/5"></div>
+                        @endforeach
+                    </div>
+                    <div class="h-4 w-40 rounded-full bg-heading-foreground/5"></div>
+                    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                        @foreach (range(1, 5) as $i)
+                            <div class="h-20 rounded-2xl bg-heading-foreground/5"></div>
+                        @endforeach
                     </div>
                 </div>
             </div>
-        </x-card>
 
+            <div
+                id="analyticsFooter"
+                class="hidden shrink-0 items-center justify-between gap-3 border-t border-heading-foreground/8 px-6 py-4 text-xs text-heading-foreground/50 sm:px-8"
+            >
+                <span id="analyticsLastUpdated"></span>
+                <span>@lang('Synced from connected platforms')</span>
+            </div>
+        </x-card>
     </div>
 </div>
 

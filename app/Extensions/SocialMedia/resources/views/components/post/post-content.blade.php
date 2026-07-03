@@ -90,6 +90,7 @@
             'lqd-post-content-type inline-grid w-auto mb-4 place-items-center justify-self-start whitespace-nowrap text-[12px] font-medium leading-none',
             'text-green-500' => $post['status'] === 'published',
             'text-yellow-700' => $post['status'] === 'scheduled',
+            'text-orange-600' => $post['status'] === 'partial',
         ])>
             <span
 				class="col-start-1 col-end-1 row-start-1 row-end-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-1"
@@ -100,6 +101,8 @@
 					<x-tabler-check class="size-4" />
 				@elseif ($post['status'] === \App\Extensions\SocialMedia\System\Enums\StatusEnum::scheduled)
 					<x-tabler-clock class="size-4" />
+				@elseif ($post['status'] === \App\Extensions\SocialMedia\System\Enums\StatusEnum::partial)
+					<x-tabler-alert-triangle class="size-4" />
 				@else
 					<x-tabler-circle-dashed class="size-4" />
 				@endif

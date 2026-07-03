@@ -46,6 +46,17 @@ class SocialMediaLogMessageFormatter
 
             $platform = (string) data_get($result, 'platform', '');
             $technical = (string) (data_get($result, 'error') ?? data_get($result, 'errorMessage') ?? '');
+            $platformError = data_get($result, 'platformError');
+
+            if ($technical === '' && is_array($platformError)) {
+                $technical = (string) (
+                    $platformError['error_user_msg']
+                    ?? $platformError['message']
+                    ?? $platformError['error']
+                    ?? ''
+                );
+            }
+
             if ($platform === '' || $technical === '') {
                 continue;
             }
@@ -260,6 +271,8 @@ class SocialMediaLogMessageFormatter
             'threads'   => 'Threads',
             'reddit'    => 'Reddit',
             'bluesky'   => 'Bluesky',
+            'snapchat'  => 'Snapchat',
+            'googlebusiness' => 'Google Business',
         ];
 
         return $labels[$normalized] ?? Str::headline(str_replace('-', ' ', $normalized));

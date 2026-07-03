@@ -97,11 +97,20 @@
                 <x-tabler-file-text class="size-5" />
             </button>
         @elseif ($post->post_id)
+            @php
+                $analyticsMeta = [
+                    'content' => str()->limit(trim(strip_tags((string) $post->content)), 100),
+                    'platform' => $post->platform?->platformLabel(),
+                ];
+            @endphp
             <button
                 type="button"
-                class="z-10 size-9 flex items-center justify-center rounded-md border bg-background hover:bg-primary hover:text-white transition"
-                onclick="openAnalyticsModal('{{ $post->post_id }}')"
-                title="View Analytics"
+                class="z-10 inline-flex size-9 items-center justify-center rounded-xl border border-heading-foreground/10 bg-background text-heading-foreground/70 transition hover:border-primary/30 hover:bg-primary/10 hover:text-primary"
+                data-analytics-post-id="{{ $post->id }}"
+                data-analytics-content="{{ $analyticsMeta['content'] }}"
+                data-analytics-platform="{{ $analyticsMeta['platform'] }}"
+                onclick="openAnalyticsModal(this.dataset.analyticsPostId, { content: this.dataset.analyticsContent, platform: this.dataset.analyticsPlatform })"
+                title="{{ __('View Analytics') }}"
             >
                 <x-tabler-chart-bar class="size-5" />
             </button>

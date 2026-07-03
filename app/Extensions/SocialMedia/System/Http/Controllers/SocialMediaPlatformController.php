@@ -4,6 +4,7 @@ namespace App\Extensions\SocialMedia\System\Http\Controllers;
 
 use App\Extensions\SocialMedia\System\Enums\PlatformEnum;
 use App\Extensions\SocialMedia\System\Models\SocialMediaPlatform;
+use App\Extensions\SocialMedia\System\Support\SocialMediaAccountSummary;
 use App\Http\Controllers\Controller;
 use App\Services\LateManager;
 use Exception;
@@ -30,15 +31,28 @@ class SocialMediaPlatformController extends Controller
             : json_decode($user->plan_ai_tools, true);
         $lateUnlimited = isset($planAiTools['late_unlimited']) && $planAiTools['late_unlimited'] ? true : false;
 
+        $allUserPlatforms = SocialMediaPlatform::query()
+            ->where('user_id', Auth::id())
+            ->get();
+
+        $summary = SocialMediaAccountSummary::fromPlatforms($user, $allUserPlatforms, $lateUnlimited);
+
         return view('social-media::platforms', [
             'platforms'     => PlatformEnum::all(),
-            'userPlatforms' => SocialMediaPlatform::query()
-                ->when(request('active') === 'on', fn($q) => $q->where('expires_at', '>', now()))
-                ->when(request('inactive') === 'on', fn($q) => $q->where('expires_at', '<', now()))
-                ->when(request('search'), fn($q, $search) => $q->where('credentials', 'like', "%{$search}%"))
-                ->where('user_id', Auth::id())->get(),
+            'userPlatforms' => $allUserPlatforms
+                ->when(request('active') === 'on', fn ($items) => $items->filter(
+                    fn ($platform) => $platform->connected_at && $platform->expires_at && $platform->expires_at->gt(now())
+                ))
+                ->when(request('inactive') === 'on', fn ($items) => $items->filter(
+                    fn ($platform) => ! ($platform->connected_at && $platform->expires_at && $platform->expires_at->gt(now()))
+                ))
+                ->when(request('search'), fn ($items, $search) => $items->filter(
+                    fn ($platform) => str_contains(json_encode($platform->credentials ?? []), (string) $search)
+                ))
+                ->values(),
             'lateProfile' => $user->lateProfiles->count(),
-            'lateUnlimited' => $lateUnlimited
+            'lateUnlimited' => $lateUnlimited,
+            'summary' => $summary,
         ]);
     }
 

@@ -3,6 +3,8 @@
 namespace App\Extensions\SocialMedia\System\Http\Controllers;
 
 use App\Extensions\SocialMedia\System\Enums\PlatformEnum;
+use App\Extensions\SocialMedia\System\Enums\PostTypeEnum;
+use App\Extensions\SocialMedia\System\Enums\StatusEnum;
 use App\Extensions\SocialMedia\System\Http\Requests\SocialMediaPostStoreRequest;
 use App\Extensions\SocialMedia\System\Http\Requests\SocialMediaPostUpdateRequest;
 use App\Extensions\SocialMedia\System\Enums\LogStatusEnum;
@@ -14,6 +16,9 @@ use App\Extensions\SocialMedia\System\Services\SocialMediaLogMessageFormatter;
 use App\Extensions\SocialMedia\System\Services\Publisher\Contracts\BasePublisherService;
 use App\Extensions\SocialMedia\System\Services\Publisher\PublisherDriver;
 use App\Extensions\SocialMedia\System\Services\SocialMediaShareService;
+use App\Extensions\SocialMedia\System\Support\PlatformContentValidator;
+use App\Extensions\SocialMedia\System\Support\PlatformPublishingCapability;
+use App\Extensions\SocialMedia\System\Support\SocialMediaPrePublishValidator;
 use App\Helpers\Classes\Helper;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
@@ -24,6 +29,7 @@ use Illuminate\Support\Facades\Auth;
 use Carbon\Carbon;
 use Exception;
 use App\Services\LateManager;
+use App\Services\LatePostAnalyticsService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
@@ -131,15 +137,18 @@ class SocialMediaPostController extends Controller
             ->get();
 
         $platform = $request->platform;
-        $limit = config('social-media.' . $platform . '.requirements.text.limit', null);
+        $limit = PlatformContentValidator::characterLimit((string) $platform, PostTypeEnum::Post->value);
 
         return view('social-media::post.create', [
-            'companies'       => Company::query()->where('user_id', Auth::id())->get(),
-            'campaigns'       => SocialMediaCampaign::query()->where('user_id', Auth::id())->get(),
-            'platforms'       => PlatformEnum::all(),
-            'currentPlatform' => $currentPlatform,
-            'userPlatforms'   => $userPlatforms,
-            'limit' => $limit
+            'companies'              => Company::query()->where('user_id', Auth::id())->get(),
+            'campaigns'              => SocialMediaCampaign::query()->where('user_id', Auth::id())->get(),
+            'platforms'              => PlatformEnum::all(),
+            'currentPlatform'        => $currentPlatform,
+            'userPlatforms'          => $userPlatforms,
+            'platformCapabilities'   => PlatformPublishingCapability::matrix(),
+            'platformPublishingTypes' => PlatformPublishingCapability::publishingTypesByPlatform(),
+            'contentLimitsByPlatform' => PlatformContentValidator::limitsByPlatform(),
+            'limit'                  => $limit,
         ]);
     }
 
@@ -165,17 +174,21 @@ class SocialMediaPostController extends Controller
         ->first();
 
         $platform = $post->social_media_platform->value;
-        $limit = config('social-media.' . $platform . '.requirements.text.limit', null);
+        $postType = strtolower((string) ($post->post_type ?? PostTypeEnum::Post->value));
+        $limit = PlatformContentValidator::characterLimit($platform, $postType);
 
         return view('social-media::post.edit', [
-            'companies'       => Company::query()->where('user_id', Auth::id())->get(),
-            'campaigns'       => SocialMediaCampaign::query()->where('user_id', Auth::id())->get(),
-            'platforms'       => PlatformEnum::all(),
-            'currentPlatform' => $post->social_media_platform,
-            'editingPost'     => $post,
-            'userPlatforms'   => $userPlatforms,
-            'platformDetail' => $platformDetail,
-            'limit' => $limit
+            'companies'              => Company::query()->where('user_id', Auth::id())->get(),
+            'campaigns'              => SocialMediaCampaign::query()->where('user_id', Auth::id())->get(),
+            'platforms'              => PlatformEnum::all(),
+            'currentPlatform'        => $post->social_media_platform,
+            'editingPost'            => $post,
+            'userPlatforms'          => $userPlatforms,
+            'platformDetail'         => $platformDetail,
+            'platformCapabilities'   => PlatformPublishingCapability::matrix(),
+            'platformPublishingTypes' => PlatformPublishingCapability::publishingTypesByPlatform(),
+            'contentLimitsByPlatform' => PlatformContentValidator::limitsByPlatform(),
+            'limit'                  => $limit,
         ]);
     }
 
@@ -213,6 +226,9 @@ class SocialMediaPostController extends Controller
             }
 
             $validated = $request->validated();
+            $late = app(LateManager::class);
+            $postType = $late->normalizePostType($validated['post_type'] ?? PostTypeEnum::Post->value);
+            $validated['post_type'] = $postType;
 
             // Normalize scheduled time to UTC for DB
             if (!empty($validated['scheduled_at'])) {
@@ -225,8 +241,6 @@ class SocialMediaPostController extends Controller
 
             // Create post record(s) in DB
             $posts = $this->service->storeBulk($validated);
-
-            $late = app(LateManager::class);
 
             // Fetch all selected platforms
             $selectedPlatforms = SocialMediaPlatform::whereIn('id', $validated['selectedUserPlatforms'])
@@ -264,10 +278,9 @@ class SocialMediaPostController extends Controller
                 $mediaType = 'video';
             }
 
-            // Make URL absolute if it starts with /
-            if (!empty($mediaUrl) && Str::startsWith($mediaUrl, '/')) {
+            if (! empty($mediaUrl)) {
                 $base = rtrim(config('app.url') ?: $request->getSchemeAndHttpHost(), '/');
-                $mediaUrl = $base . $mediaUrl;
+                $mediaUrl = PlatformContentValidator::absolutizeMediaUrl($mediaUrl, $base);
             }
 
             // --- Build platforms array (multiple accountIds for same platform)
@@ -278,40 +291,36 @@ class SocialMediaPostController extends Controller
                 $lateAccountId = data_get($platform->credentials, 'late_account_id');
                 if (!$lateAccountId) continue;
 
-                $platformName = $platform->platform === 'x' ? 'twitter' : $platform->platform;
+                $mediaError = PlatformPublishingCapability::mediaValidationError(
+                    (string) $platform->platform,
+                    $mediaType,
+                    ! empty($mediaUrl),
+                    $postType
+                );
 
-                $entry = [
-                    'accountId' => $lateAccountId,
-                    'platform'  => $platformName,
-                ];
+                if ($mediaError !== null) {
+                    return response()->json([
+                        'status'  => 'error',
+                        'message' => $mediaError,
+                    ]);
+                }
 
                 if ($platform->platform === 'tiktok') {
                     $hasTikTok = true;
-                    $entry['options'] = [
-                        'duetEnabled'   => false,
-                        'stitchEnabled' => false,
-                    ];
-                    $entry['tiktok'] = [
-                        'duetEnabled'   => false,
-                        'stitchEnabled' => false,
-                    ];
                 }
 
-                $platformsArray[] = $entry;
+                $platformsArray[] = $late->buildLatePlatformEntry(
+                    (string) $lateAccountId,
+                    (string) $platform->platform,
+                    $postType,
+                    $platform->platform === 'tiktok'
+                );
             }
 
             if (empty($platformsArray)) {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'No valid connected platforms found.'
-                ]);
-            }
-
-            // TikTok validation (requires video)
-            if ($hasTikTok && $mediaType !== 'video') {
-                return response()->json([
-                    'status'  => 'error',
-                    'message' => 'TikTok requires a video. Please upload a video instead of an image.',
                 ]);
             }
 
@@ -356,29 +365,38 @@ class SocialMediaPostController extends Controller
                 ];
             }
 
+            $publishBaseUrl = rtrim(config('app.url') ?: $request->getSchemeAndHttpHost(), '/');
+            $payload = PlatformContentValidator::absolutizePayloadMedia($payload, $publishBaseUrl);
+
+            if ($prePublishError = $this->prePublishValidationResponse($late, $payload, $mediaUrl, $publishBaseUrl)) {
+                return $prePublishError;
+            }
+
             $response = $late->createPost($payload);
 
             if (!is_array($response)) {
                 return response()->json([
                     'status'  => 'error',
-                    'message' => 'Post failed',
-                ]);
+                    'message' => __('Unable to reach the publishing service. Please try again.'),
+                ], 503);
             }
             $statusCode = $response['status'] ?? 0;
             $rawBody    = $response['body'] ?? [];
+            $outcomes = [];
 
             foreach ($posts as $post) {
-                $late->finishPostNormalized($post, [
-                'status_code' => $statusCode,
-                'raw'         => $rawBody,
-                'ok'          => $response['ok'] ?? in_array($statusCode, [200,201,202,207]),
-                ], ($request->boolean('post_now') ? true : false));
+                $platformSlug = (string) ($post->platform?->platform ?? $post->social_media_platform?->value ?? '');
+                $outcomes[] = $late->finishPostNormalized($post, [
+                    'status_code' => $statusCode,
+                    'raw'         => $rawBody,
+                ], $request->boolean('post_now'), $platformSlug);
             }
-            return response()->json([
-                'status'  => 'success',
-                'message' => trans('Post created successfully.'),
-                'payload' => $payload, // optional debug preview
-            ]);
+
+            return $this->respondToPublishOutcomes(
+                $outcomes,
+                trans('Post created successfully.'),
+                __('Some platforms published successfully, but others failed.')
+            );
         } catch (\Throwable $e) {
             Log::error('SocialMediaPostController@store exception', ['error' => $e->getMessage()]);
             return response()->json([
@@ -398,6 +416,9 @@ class SocialMediaPostController extends Controller
             }
 
             $validated = $request->validated();
+            $late = app(LateManager::class);
+            $postType = $late->normalizePostType($validated['post_type'] ?? $post->post_type ?? PostTypeEnum::Post->value);
+            $validated['post_type'] = $postType;
 
             // Normalize scheduled time to UTC for DB
             if (!empty($validated['scheduled_at'])) {
@@ -412,8 +433,6 @@ class SocialMediaPostController extends Controller
             $this->service->update($post, $validated);
 
             // If "Post Now" => publish immediately via Late
-                $late = app(LateManager::class);
-
                 $platform = $post->platform;
                 if (!$platform) {
                     return response()->json(['status' => 'error', 'message' => 'No connected platform on this post.']);
@@ -446,35 +465,38 @@ class SocialMediaPostController extends Controller
                     $mediaType = 'video';
                 }
 
-                if (!empty($mediaUrl) && Str::startsWith($mediaUrl, '/')) {
+                if (! empty($mediaUrl) && Str::startsWith($mediaUrl, '/')) {
                     $base = rtrim(config('app.url') ?: $request->getSchemeAndHttpHost(), '/');
-                    $mediaUrl = $base . $mediaUrl;
+                    $mediaUrl = PlatformContentValidator::absolutizeMediaUrl($mediaUrl, $base);
                 }
 
-                // ---- Platform entry
-                $platformName  = $platform->platform === 'x' ? 'twitter' : $platform->platform;
-                $platformEntry = [
-                    'accountId' => $lateAccountId,
-                    'platform'  => $platformName,
-                ];
+                if (empty($mediaUrl)) {
+                    $mediaUrl = $post->video ?: $post->image;
+                    $mediaType = $post->video ? 'video' : ($post->image ? 'image' : null);
+                }
 
                 $isTikTok = $platform->platform === 'tiktok';
-                if ($isTikTok) {
-                    if ($mediaType === 'image') {
-                        return response()->json([
-                            'status'  => 'error',
-                            'message' => 'TikTok requires a video. Please upload a video instead of an image.',
-                        ]);
-                    }
-                    $platformEntry['options'] = [
-                        'duetEnabled'   => false,
-                        'stitchEnabled' => false,
-                    ];
-                    $platformEntry['tiktok'] = [
-                        'duetEnabled'   => false,
-                        'stitchEnabled' => false,
-                    ];
+
+                $mediaError = PlatformPublishingCapability::mediaValidationError(
+                    (string) $platform->platform,
+                    $mediaType,
+                    ! empty($mediaUrl),
+                    $postType
+                );
+
+                if ($mediaError !== null) {
+                    return response()->json([
+                        'status'  => 'error',
+                        'message' => $mediaError,
+                    ]);
                 }
+
+                $platformEntry = $late->buildLatePlatformEntry(
+                    (string) $lateAccountId,
+                    (string) $platform->platform,
+                    $postType,
+                    $isTikTok
+                );
 
                 // ---- Payload
                 $payload = [
@@ -515,29 +537,36 @@ class SocialMediaPostController extends Controller
                     ];
                 }
 
+                $publishBaseUrl = rtrim(config('app.url') ?: $request->getSchemeAndHttpHost(), '/');
+                $payload = PlatformContentValidator::absolutizePayloadMedia($payload, $publishBaseUrl);
+
+                if ($prePublishError = $this->prePublishValidationResponse($late, $payload, $mediaUrl, $publishBaseUrl)) {
+                    return $prePublishError;
+                }
+
                 // ---- Send to Late
                 $response = $late->createPost($payload);
                 if (!is_array($response)) {
                     return response()->json([
                         'status'  => 'error',
-                        'message' => 'Post failed',
+                        'message' => __('Unable to reach the publishing service. Please try again.'),
                         'type'    => 'error',
-                    ]);
+                    ], 503);
                 }
 
                 $statusCode = $response['status'] ?? 0;
                 $rawBody    = $response['body'] ?? [];
-                // ---- Finalize
-                $late->finishPostNormalized($post, [
-                'status_code' => $statusCode,
-                'raw'         => $rawBody,
-                'ok'          => $response['ok'] ?? in_array($statusCode, [200,201,202,207]),
-                ], $publish);
+                $platformSlug = (string) ($post->platform?->platform ?? $post->social_media_platform?->value ?? '');
+                $outcome = $late->finishPostNormalized($post, [
+                    'status_code' => $statusCode,
+                    'raw'         => $rawBody,
+                ], $publish, $platformSlug);
 
-            return response()->json([
-                'status'  => 'success',
-                'message' => trans('Post updated successfully.'),
-            ]);
+                return $this->respondToPublishOutcomes(
+                    [$outcome],
+                    trans('Post updated successfully.'),
+                    __('Post was partially published.')
+                );
         } catch (\Throwable $e) {
             Log::error('SocialMediaPostController@update exception', ['error' => $e->getMessage()]);
             return response()->json([
@@ -571,39 +600,107 @@ class SocialMediaPostController extends Controller
             'message' => trans('Post deleted successfully'),
         ]);
     }
-    public function analytics($latePostId): JsonResponse
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function prePublishValidationResponse(LateManager $late, array $payload, ?string $mediaUrl, ?string $baseUrl = null): ?JsonResponse
     {
-        try {
-            if (!$latePostId) {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'No Late post ID found.'
-                ]);
-            }
+        $result = SocialMediaPrePublishValidator::validate($late, $payload, $mediaUrl, $baseUrl);
 
-            $late = app(LateManager::class);
-            $res = $late->fetchPostAnalytics($latePostId);
+        if (($result['ok'] ?? false) === true) {
+            return null;
+        }
 
-            if (!($res['success'] ?? false)) {
-                if (!empty($res['rate_limited'])) {
-                    return response()->json(['status' => 'rate_limit', 'message' => 'Rate limit exceeded'], 429);
-                }
-                return response()->json(['success' => false, 'message' => $res['message'] ?? 'Failed'], 422);
-            }
+        return response()->json([
+            'status'            => $result['status'],
+            'message'           => $result['message'],
+            'validation_errors' => $result['validation_errors'] ?? null,
+            'warnings'          => $result['warnings'] ?? null,
+        ], $result['http_status']);
+    }
 
-             return response()->json([
-                'success' => true,
-                'analytics' => $res['analytics'],
-                'message' => $res['message'] ?? null,
-                'platformAnalytics' => $res['platformAnalytics'] ?? null,
-                'syncStatus' => $res['syncStatus'] ?? null,
-            ]);
-        } catch (\Throwable $e) {
+    /**
+     * @param  array<int, array<string, mixed>>  $outcomes
+     */
+    private function respondToPublishOutcomes(array $outcomes, string $successMessage, string $partialMessage): JsonResponse
+    {
+        if ($outcomes === []) {
+            return response()->json([
+                'status'  => 'error',
+                'message' => __('Post failed'),
+            ], 422);
+        }
+
+        $late = app(LateManager::class);
+        $successful = collect($outcomes)->filter(fn (array $outcome) => (bool) ($outcome['success'] ?? false));
+        $failed = collect($outcomes)->reject(fn (array $outcome) => (bool) ($outcome['success'] ?? false));
+
+        if ($successful->isEmpty()) {
+            return $late->publishErrorJsonResponse($outcomes[0], 'social');
+        }
+
+        $hasPartial = $successful->contains(
+            fn (array $outcome) => ($outcome['status'] ?? '') === StatusEnum::partial->value
+        );
+
+        if ($failed->isNotEmpty() || $hasPartial) {
+            return response()->json([
+                'status'  => 'partial',
+                'message' => $partialMessage,
+                'details' => $failed->pluck('message')->filter()->unique()->values()->all(),
+            ], 207);
+        }
+
+        return response()->json([
+            'status'  => 'success',
+            'message' => $successMessage,
+        ]);
+    }
+
+    public function analytics(SocialMediaPost $post, LatePostAnalyticsService $analyticsService): JsonResponse
+    {
+        if ($post->user_id !== Auth::id()) {
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage()
-            ]);
+                'message' => __('You are not authorized to view analytics for this post.'),
+            ], 403);
         }
+
+        $result = $analyticsService->fetchForSocialPost($post);
+
+        if (! ($result['success'] ?? false)) {
+            if (! empty($result['rate_limited'])) {
+                return response()->json([
+                    'success' => false,
+                    'status'  => 'rate_limit',
+                    'message' => $result['message'] ?? __('Rate limit exceeded.'),
+                ], 429);
+            }
+
+            if (! empty($result['addon_required'])) {
+                return response()->json([
+                    'success' => false,
+                    'status'  => 'addon_required',
+                    'message' => $result['message'] ?? __('Analytics add-on required on your Late account.'),
+                ], 402);
+            }
+
+            return response()->json([
+                'success' => false,
+                'message' => $result['message'] ?? __('Failed to load analytics.'),
+            ], 422);
+        }
+
+        return response()->json([
+            'success'           => true,
+            'analytics'         => $result['analytics'] ?? [],
+            'metrics'           => $result['metrics'] ?? [],
+            'message'           => $result['message'] ?? null,
+            'platformAnalytics' => $result['platformAnalytics'] ?? null,
+            'syncStatus'        => $result['syncStatus'] ?? null,
+            'fetched_at'        => $result['fetched_at'] ?? null,
+        ]);
     }
 
     public function logs(Request $request, SocialMediaPost $post): JsonResponse
